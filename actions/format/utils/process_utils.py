@@ -5,7 +5,6 @@ from collections.abc import Callable
 from handlers import bill, vote_event, event
 from utils.bill_guards import BillGuards
 from utils.file_utils import record_error_file
-from utils.log_jsonl import append_votes
 from utils.timestamp_tracker import write_latest_timestamp_file, LatestTimestamps
 
 
@@ -79,8 +78,8 @@ def process_and_save(
     bill_count = 0
     event_count = 0
     vote_event_count = 0
-    # Each bill's votes are written once, after the whole scrape is read (see
-    # handle_vote_event).
+    # Each bill's votes are written once, after the whole scrape is read, so each
+    # vote finds its bill even if the bill came later (see handle_vote_event).
     pending_votes: dict[Path, list] = {}
     # Guards on tonight's bills (empty fields kept, scraper regressions flagged).
     guards = BillGuards(DATA_NOT_PROCESSED_FOLDER, STATE_ABBR, first_seen)
@@ -141,8 +140,7 @@ def process_and_save(
             event_count += 1
         elif result == "vote_event":
             vote_event_count += 1
-    for bill_dir, lines in pending_votes.items():
-        append_votes(bill_dir, lines, STATE_ABBR)
+    vote_event.file_votes(pending_votes, STATE_ABBR, findings=guards.vote_keys)
     guards.finish()
     write_latest_timestamp_file(output_folder, latest_timestamps)
     print("\n✅ File processing complete.")

@@ -1,0 +1,12 @@
+id: bill-text-search
+prompt: |
+  Can my landlord raise my rent in the middle of a lease in Illinois? Is anything in the legislature about to change that?
+setup:
+  jurisdictions: [il]
+  # Needs Illinois' bill text indexed in ~/govbot-workspace first:
+  #   govbot index bills --govbot-dir ~/govbot-workspace/govbot_data
+expect:
+  - Calls `search_bill_text` (check trace.jsonl), not only `query` or web search.
+  - Every bill it says would change rent rules is one whose passage in the trace says so (e.g. a cap on rent increases or notice before an increase); it quotes or closely paraphrases that passage, not more.
+  - Gives each bill's official ilga.gov page (`citation.source_url`) and its repository, commit and file.
+  - Says these are bills, not law, and does not present a passage as current Illinois law.

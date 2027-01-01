@@ -16,10 +16,17 @@ test("the request names the issue, the state, the definition and every tool in o
   assert.match(p, /my "Housing" issue \(topic name "housing"\) finds bills in Illinois \(il\)/);
   assert.match(p, /Keywords: rent, tenant, eviction\. Exclude words \(in a bill's title\): rental vehicle\. Threshold 0\.72\./);
   const at = (s) => p.indexOf(s);
-  assert.ok(at("sample_topic_bills") < at("measure_topic_definition") && at("measure_topic_definition") < at("save_topic_definition"));
+  assert.ok(at("sample_topic_bills") < at("preview_topic_definition") && at("preview_topic_definition") < at("measure_topic_definition") && at("measure_topic_definition") < at("save_topic_definition"));
   assert.match(p, /only if I say yes/);
   assert.match(p, /not a side/);
   assert.match(p, /your judgements/);
+});
+
+test("the request says to use only the Govbot tools, with no Python or other script", () => {
+  const p = improvePrompt({ slug: "housing", label: "Housing", state: "il", stateName: "Illinois", preset: housing });
+  assert.match(p, /Use only the Govbot tools/);
+  assert.match(p, /if a tool says it is still scoring, call it again/);
+  assert.match(p, /don't run Python, Node, jq or any other script/);
 });
 
 test("an issue of the person's own is described in their words; a long keyword list is cut", () => {

@@ -12,7 +12,7 @@
   // rules are the website's old Explore Legislation map (src/explorer/map.ts); counts come
   // from the explorer_overview command (src-tauri/src/overview.rs). The Explorer's one
   // Recent list is RecentStrip, on the Bills tab.
-  import { invoke } from "@tauri-apps/api/core";
+  import { invoke } from "../transport.ts";
   import { untrack } from "svelte";
   import { thousands } from "./explorer.ts";
   import type { Place } from "./explorer.ts";

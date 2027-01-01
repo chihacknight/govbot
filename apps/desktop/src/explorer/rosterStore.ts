@@ -6,7 +6,7 @@
 // data download fetches the roster in the background). Everything is dropped when the data
 // folder or what's downloaded in it changes (`resetRosters`).
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../transport.ts";
 import { indexRoster, type Roster, type RosterIndex } from "./people.ts";
 
 export type Loaded = { roster: Roster; index: RosterIndex };

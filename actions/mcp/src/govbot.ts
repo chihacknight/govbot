@@ -91,6 +91,8 @@ export interface RunOptions {
   stdin?: string;
   /** Called with each chunk of stderr, for progress reporting. */
   onProgress?: (chunk: string) => void;
+  /** Aborting kills the process; the promise then rejects with a GovbotError. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -104,6 +106,10 @@ export function run(args: string[], options: RunOptions = {}): Promise<CommandRe
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   return new Promise((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new GovbotError(`\`govbot ${args[0] ?? ""}\` was cancelled.`));
+      return;
+    }
     const child = spawn(binary, args, {
       cwd: options.cwd,
       // Inherit the environment so GOVBOT_DIR and friends keep working, but
@@ -128,6 +134,15 @@ export function run(args: string[], options: RunOptions = {}): Promise<CommandRe
       );
     }, timeoutMs);
 
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      reject(new GovbotError(`\`govbot ${args[0] ?? ""}\` was cancelled.`));
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString();
     });
@@ -138,6 +153,7 @@ export function run(args: string[], options: RunOptions = {}): Promise<CommandRe
     });
 
     child.on("error", (error: NodeJS.ErrnoException) => {
+      options.signal?.removeEventListener("abort", onAbort);
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -156,6 +172,7 @@ export function run(args: string[], options: RunOptions = {}): Promise<CommandRe
     });
 
     child.on("close", (code) => {
+      options.signal?.removeEventListener("abort", onAbort);
       if (settled) return;
       settled = true;
       clearTimeout(timer);

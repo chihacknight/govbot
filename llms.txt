@@ -23,8 +23,11 @@ Everything is plain JSON that you can fetch over HTTPS. There is nothing to down
 
 Who did the hard work: state and federal legislation is gathered by the Open States scrapers
 (https://openstates.org); Chicago City Council by DataMade's chicago-council-scrapers, the engine
-behind Councilmatic (https://datamade.us); executive orders come from the Federal Register and
-campaign money straight from the FEC (https://www.fec.gov). When you use this data, credit them.
+behind Councilmatic (https://datamade.us); Chicago ward, police-district and neighborhood maps from the
+City of Chicago Data Portal (https://data.cityofchicago.org); Chicago school board subdistricts from
+Chalkbeat's 2026 map (https://www.chalkbeat.org); county shapes and address-to-district
+lookups from the U.S. Census Bureau (https://www.census.gov); executive orders come from the Federal
+Register and campaign money straight from the FEC (https://www.fec.gov). When you use this data, credit them.
 `catalog.json` also lists these non-legislature datasets in `datasets[]` (each has one
 `download_url`, null where Govbot publishes no copy).
 
@@ -81,6 +84,21 @@ country:us/state:{code}/sessions/{session}/bills/{bill_id}/metadata.json
   - In both files the last line for an `id` is current (its wording or version);
     earlier lines are the history. A reworded action isn't new: use the first
     line's `first_seen` for it. A corrected vote is: use the correction's.
+  - **Count a roll call once.** The same roll call can sit under more than one `id`:
+    an id ending in `~` and eight hex characters (e.g. `…pass.lower~77326a2d`) is often a
+    later scrape of a roll call whose first id already exists, but not always: a
+    different vote can share the base id (Illinois HB4340's `~fce6908f` is a separate
+    committee vote). So never drop those lines; group them. "The last line per id"
+    over-counts votes in some states (in Illinois, 40% of the votes read were repeats).
+    Group `vote_event_logs.jsonl` lines by the scraper's `vote_event.dedupe_key` when
+    both lines have one and take the newest line of each group. Two different keys are
+    two roll calls, even on one bill and one day. Exceptions: a key that changed form
+    (say from a short code to a web address) is a rename of the same roll call, and
+    California's key (the vote's place on the bill's page, `#0`, `#1`) is not an identity
+    at all. With no usable key, group by `vote_event.identifier`, the day of
+    `start_date` and `motion_text`; with no key and no identifier either (Chicago,
+    Michigan), the `id` alone. `govbot` and the Desktop app already do this, so their
+    numbers are right; only reading the raw files needs the rule.
   - Repositories not yet moved to this layout instead have a `logs/` folder with
     one JSON file per action or vote, named by date
     (`20250114T210515Z_…json`). If `action_logs.jsonl` is missing, look there.

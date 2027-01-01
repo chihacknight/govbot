@@ -35,10 +35,11 @@ jobs:
             "report-publisher:actions/report-publisher"
             "pipeline-manager:actions/pipeline-manager"
             "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml actions/pipeline-manager/archive-repos.json"
-            "format:actions/format"
+            "format:actions/format actions/substance/build.py"
             "scrape:actions/scrape"
             "state-auditor:actions/state-auditor actions/pipeline-manager/jurisdictions.py"
-            "extract:actions/extract"
+            # a rebuild token PR changes only states.json; its sessions are checked against jurisdictions.yml
+            "extract:actions/extract actions/substance/states.json actions/pipeline-manager/jurisdictions.yml"
             # the builder reads extract's HTML/XML readers for fetched documents
             "substance:actions/substance schemas/govbot.substance.schema.json actions/extract/utils"
             # fleet-monitor also watches pipeline-manager: its render-snapshots.sh
@@ -121,6 +122,7 @@ jobs:
           python3 test_moved.py
           python3 test_jurisdictions.py
           python3 test_archive_repos.py
+          python3 ../openstates-scrape-audits/test_daily_digest.py
           python3 archive_repos.py --check
           python3 ../../scripts/build_catalog.py --check
 
@@ -163,7 +165,7 @@ jobs:
       - name: Tests (made-up repos and a local git server)
         working-directory: actions/extract
         run: |
-          pip install requests pdfplumber beautifulsoup4 click -r ../substance/requirements.txt
+          pip install requests pdfplumber beautifulsoup4 click pyyaml -r ../substance/requirements.txt
           python3 -m unittest test_two_branch test_original_bytes test_files_branch test_extractor_header test_pdf_memory
 
   state-auditor-snapshots:
@@ -302,6 +304,12 @@ jobs:
 
       - name: scrape-ca.sh copies nothing from a failed scrape (offline, fake docker)
         run: bash actions/scrape/test_scrape_ca.sh
+
+      - name: merge_keep_scrape.sh never commits conflict markers (offline, git repos)
+        run: bash actions/scrape/test_merge_keep_scrape.sh
+
+      - name: the nightly release is updated in place, with its errors shown (offline, fake gh)
+        run: bash actions/scrape/test_nightly_release.sh
 
   format-snapshots:
     runs-on: ubuntu-latest

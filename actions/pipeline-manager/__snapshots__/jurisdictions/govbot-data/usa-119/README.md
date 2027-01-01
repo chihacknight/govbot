@@ -26,6 +26,17 @@ The documents as the states sent them (PDFs and web pages), and the text read fr
   - All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then `git show refs/govbot/files:<path>`.
 - **An older repo** (no `.windycivi/layout`) keeps them on `main`, so the clone above already has them.
 
+## Where this data comes from
+
+**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until OpenStates releases the fix.
+
+- **The fix:** Reads each bill's subjects, summaries and policy area from Congress's current bill-status files, adds roll-call votes on amendments, and links each Senate vote to its bill.
+- **Its code:** [`tamara-builds/openstates-scrapers` commit `22318d82d`](https://github.com/tamara-builds/openstates-scrapers/commit/22318d82d8c22bfe48399b2337427024c103c3ff) on branch [`fix/usa-billstatus-3`](https://github.com/tamara-builds/openstates-scrapers/tree/fix/usa-billstatus-3), built on OpenStates' [`eb7fcdccb`](https://github.com/openstates/openstates-scrapers/commit/eb7fcdccb5d2a5f5672d07b9e00fdb81f7c8c999).
+- **The image:** `ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:005083830162e34fd11b7c334fdb311fce5ef7763bff77f23a2852cfc1d2c000`
+- **At OpenStates:** not sent yet. This session goes back to OpenStates' own image once the fix is merged and released.
+
+Sources, dates and known gaps: [PROVENANCE.md](PROVENANCE.md).
+
 ---
 
 ## ⚙️ Where This Repo Fits

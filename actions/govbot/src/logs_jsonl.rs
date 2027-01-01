@@ -11,7 +11,11 @@
 //!
 //! Readers show the last line per id (the current wording or version); earlier lines
 //! are the history. An action keeps its first line's `first_seen`, a vote takes the
-//! correction's.
+//! correction's. A vote is also the same vote as an earlier line with another id when
+//! [`vote_identity`] says so: a correction the writer once failed to match (IL's
+//! 2026-12-05 re-scrape renamed committee motions, so 7,082 roll calls got a second id;
+//! Congress moved a Senate vote from 09:40 to 21:40). The writer
+//! (`actions/format/utils/log_jsonl.py`, `_find_vote`) uses the same rule.
 //!
 //! Each line is `{"id", "first_seen", "chamber", "action" | "vote_event", "bill_id"}`.
 //!
@@ -170,6 +174,9 @@ fn read_jsonl(path: &Path, kind: LogKind) -> Vec<LogRecord> {
 
     let mut records: Vec<LogRecord> = Vec::new();
     let mut index_of: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    // Votes only: each record's identity, and where each identity sits.
+    let mut identities: Vec<Option<VoteIdentity>> = Vec::new();
+    let mut identity_of: std::collections::HashMap<VoteIdentity, usize> = std::collections::HashMap::new();
     for (index, raw) in contents.lines().enumerate() {
         if raw.trim().is_empty() {
             continue;
@@ -215,20 +222,78 @@ fn read_jsonl(path: &Path, kind: LogKind) -> Vec<LogRecord> {
         // - An action correction is the scraper rewording an action it already
         //   published (MT "(H) First Reading" -> "(H) 1st Reading"); that isn't news,
         //   so it keeps the first line's first_seen.
-        if let Some(&at) = id.as_ref().and_then(|id| index_of.get(id)) {
+        // A vote is also matched by its identity (see vote_identity). Two different keys of
+        // one form under one id are two votes (IL HB 4340: two committee roll call PDFs, one
+        // day, equal counts); a key that changed form is the scraper renaming its keys, and
+        // the id decides (NC moved from `[H]-285` to the roll call transcript's URL).
+        let identity = if kind == LogKind::VoteEvent { vote_identity(&record.value) } else { None };
+        let by_id = id.as_ref().and_then(|id| index_of.get(id)).copied().filter(|&at| {
+            !matches!((&identities[at], &identity), (Some(VoteIdentity::Document(a)), Some(VoteIdentity::Document(b))) if a != b && key_form(a) == key_form(b))
+        });
+        if let Some(at) = by_id.or_else(|| identity.as_ref().and_then(|i| identity_of.get(i)).copied()) {
             let first_seen = records[at].first_seen.clone();
             records[at] = record;
             if kind == LogKind::Action {
                 records[at].first_seen = first_seen;
+            }
+            if let Some(id) = id {
+                index_of.insert(id, at);
+            }
+            if let Some(identity) = identity {
+                identity_of.insert(identity.clone(), at);
+                identities[at] = Some(identity);
             }
             continue;
         }
         if let Some(id) = id {
             index_of.insert(id, records.len());
         }
+        if let Some(identity) = &identity {
+            identity_of.insert(identity.clone(), records.len());
+        }
+        identities.push(identity);
         records.push(record);
     }
     records
+}
+
+/// What makes two logged votes the same roll call, whatever their ids.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum VoteIdentity {
+    /// The scraper's `dedupe_key`: Open States' own identity for a roll call (IL, CA: the
+    /// roll call's own document). Two votes that both have one are the same exactly when
+    /// it matches.
+    Document(String),
+    /// The roll-call identifier with the day (not the time: Congress corrected 09:40 to
+    /// 21:40) and the motion (spaces squashed): some scrapers reuse one identifier across
+    /// different votes (VA's document number, MT's committee and floor votes).
+    Identifier(String, String, String),
+}
+
+/// `dedupe_key`s that are a vote's place in a list, not an identity: CA's is the bill's
+/// vote page plus `#0`, `#1`... (0 to 13 in 2025-26), and the numbers move when a vote is
+/// added or dropped (AB 1685 `#6` was "Set For Hearing" on 06-30, later "Placed on suspense
+/// file" on 08-03). The writer skips the same keys (`POSITIONAL_DEDUPE_KEYS` in
+/// `actions/format/utils/log_jsonl.py`).
+const POSITIONAL_DEDUPE_KEYS: &[&str] = &["leginfo.legislature.ca.gov/faces/billVotesClient.xhtml"];
+
+/// A `dedupe_key`'s form: its website for a URL, else "" (NC's `[H]-285`).
+fn key_form(key: &str) -> String {
+    key.split_once("://").map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase()).unwrap_or_default()
+}
+
+/// A vote's identity, if it has one; a vote with neither a `dedupe_key` nor an
+/// identifier is matched by its id alone.
+fn vote_identity(vote: &Value) -> Option<VoteIdentity> {
+    let text = |k: &str| vote.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let document = text("dedupe_key").filter(|k| !POSITIONAL_DEDUPE_KEYS.iter().any(|p| k.contains(p)));
+    if let Some(key) = document {
+        return Some(VoteIdentity::Document(key.to_string()));
+    }
+    let identifier = text("identifier")?;
+    let day = text("start_date")?.get(..10)?;
+    let motion = text("motion_text").unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(VoteIdentity::Identifier(identifier.to_string(), day.to_string(), motion))
 }
 
 /// Every log entry for one bill folder, in either layout: the `.jsonl` files if
@@ -360,5 +425,97 @@ mod tests {
         assert_eq!(records[0].timestamp.as_deref(), Some("20250131T030931Z"), "dotted names get a timestamp too");
         assert_eq!(records[1].kind, LogKind::VoteEvent);
         assert!(read_log_records(&copy).is_none(), "the session-level folder is not a bill log");
+    }
+
+    fn vote_line(id: &str, seen: &str, vote: Value) -> String {
+        serde_json::json!({ "id": id, "first_seen": seen, "chamber": "lower", "vote_event": vote, "bill_id": "SF0001" }).to_string() + "\n"
+    }
+
+    fn votes_read(bill: &Path, lines: &[String]) -> Vec<Value> {
+        std::fs::write(bill.join(VOTE_EVENT_LOG_FILE), lines.concat()).unwrap();
+        bill_log_records(bill).into_iter().filter(|r| r.kind == LogKind::VoteEvent).map(|r| r.value).collect()
+    }
+
+    #[test]
+    fn one_roll_call_logged_under_two_ids_is_read_once_as_its_newest_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bill = bill(tmp.path());
+        let pdf = "https://ilga.gov/Documents/legislation/votehistory/104/house/committeevotes/10400HB2146_42108.pdf";
+        let other_pdf = "https://ilga.gov/Documents/legislation/votehistory/104/house/committeevotes/10400HB2146SFA1_42109.pdf";
+        let il = |motion: &str, key: &str, yes: u64| serde_json::json!({ "identifier": "", "motion_text": motion, "start_date": "2025-03-12", "dedupe_key": key, "result": "pass", "counts": [{ "option": "yes", "value": yes }], "votes": [] });
+        // IL: the re-scrape renamed the committee motion, so the writer logged the correction
+        // under a new id. Read once, as the newest version, where it first appeared.
+        let read = votes_read(&bill, &[
+            vote_line("20250312T000000Z.vote_event.pass.lower", "2025-11-27T09:18:39+00:00", il("Executive", pdf, 11)),
+            vote_line("20250313T000000Z.vote_event.pass.lower", "2025-11-27T09:18:39+00:00", serde_json::json!({ "identifier": "", "motion_text": "Third Reading", "start_date": "2025-03-13", "result": "pass", "votes": [] })),
+            vote_line("20250312T000000Z.vote_event.pass.lower~77326a2d", "2026-12-05T18:35:20Z", il("Do Pass", pdf, 12)),
+        ]);
+        assert_eq!(read.len(), 2, "{read:?}");
+        assert_eq!(read[0]["motion_text"], "Do Pass");
+        assert_eq!(read[0]["counts"][0]["value"], 12);
+        assert_eq!(read[1]["motion_text"], "Third Reading");
+
+        // Two roll calls their own documents tell apart stay two, even under one id (IL HB4340:
+        // two committee votes the same day, same motion and counts).
+        let read = votes_read(&bill, &[
+            vote_line("20260520T000000Z.vote_event.pass.upper", "2026-07-13T17:55:28-05:00", il("Executive", pdf, 11)),
+            vote_line("20260520T000000Z.vote_event.pass.upper", "2026-07-13T17:55:28-05:00", il("Executive", other_pdf, 11)),
+        ]);
+        assert_eq!(read.len(), 2, "{read:?}");
+        // NC renamed its keys (`[H]-285` became the transcript's URL) under the same ids,
+        // with a correction (abstain became not voting): the same vote, read once.
+        let nc = |key: &str, option: &str| serde_json::json!({ "identifier": "", "motion_text": "Second Reading", "start_date": "2025-03-11T16:22:00-04:00", "dedupe_key": key, "counts": [{ "option": "yes", "value": 115 }], "votes": [{ "option": option, "voter_name": "Cairns" }] });
+        let read = votes_read(&bill, &[
+            vote_line("20250311T162200Z.vote_event.pass.lower", "2025-11-27T09:18:39+00:00", nc("[H]-285", "abstain")),
+            vote_line("20250311T162200Z.vote_event.pass.lower", "2026-11-28T09:00:00Z", nc("https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285", "not voting")),
+        ]);
+        assert_eq!(read.len(), 1, "{read:?}");
+        assert_eq!(read[0]["dedupe_key"], "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285");
+        // ...and a later correction of either still lands on it, by id or by document.
+        let read = votes_read(&bill, &[
+            vote_line("x", "2026-01-01T00:00:00Z", il("Do Pass", pdf, 9)),
+            vote_line("x", "2026-01-01T00:00:00Z", il("Do Pass, Amendment 1", other_pdf, 9)),
+            vote_line("y", "2026-02-01T00:00:00Z", il("Do Pass, Amendment 1", other_pdf, 10)),
+        ]);
+        assert_eq!(read.len(), 2, "{read:?}");
+        assert_eq!(read[1]["counts"][0]["value"], 10);
+
+        // CA's key is the vote's place on the bill's page, and places move: not one vote.
+        let ca = "http://leginfo.legislature.ca.gov/faces/billVotesClient.xhtml?bill_id=202520260AB1685#6";
+        let read = votes_read(&bill, &[
+            vote_line("20260630T070000Z.vote_event.pass.lower", "2026-07-01T00:00:00Z", serde_json::json!({ "identifier": "", "motion_text": "Set For Hearing [06-30-2026]", "start_date": "2026-06-30T07:00:00+00:00", "dedupe_key": ca, "votes": [] })),
+            vote_line("20260803T070000Z.vote_event.pass.lower", "2026-08-04T00:00:00Z", serde_json::json!({ "identifier": "", "motion_text": "Placed on suspense file", "start_date": "2026-08-03T07:00:00+00:00", "dedupe_key": ca, "votes": [] })),
+        ]);
+        assert_eq!(read.len(), 2, "{read:?}");
+    }
+
+    #[test]
+    fn congress_corrects_a_votes_time_under_a_new_id_and_it_is_read_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bill = bill(tmp.path());
+        let senate = |at: &str, id: &str, motion: &str| serde_json::json!({ "identifier": id, "motion_text": motion, "start_date": at, "result": "pass", "votes": [] });
+        let motion = "On the Motion (Motion to Concur in the House Amendment to the Senate Amendment to H.R. 6644 with an Amendment (SA 5823))";
+        let read = votes_read(&bill, &[
+            vote_line("20260622T094000Z.vote_event.pass.upper", "2026-07-13T22:40:54-05:00", senate("2026-06-22T09:40:00+00:00", "us-2026-upper-182", motion)),
+            vote_line("20260622T214000Z.vote_event.pass.upper", "2026-11-27T21:19:19Z", senate("2026-06-22T21:40:00+00:00", "us-2026-upper-182", &format!("  {motion} "))),
+        ]);
+        assert_eq!(read.len(), 1, "{read:?}");
+        assert_eq!(read[0]["start_date"], "2026-06-22T21:40:00+00:00");
+
+        // Not the same vote: another identifier, another day, or another motion under one
+        // reused identifier (VA's document number on every procedural entry of a day).
+        let read = votes_read(&bill, &[
+            vote_line("a", "2026-01-01T00:00:00Z", senate("2026-06-22T09:40:00+00:00", "us-2026-upper-182", motion)),
+            vote_line("b", "2026-01-01T00:00:00Z", senate("2026-06-22T10:40:00+00:00", "us-2026-upper-183", motion)),
+            vote_line("c", "2026-01-01T00:00:00Z", senate("2026-06-23T09:40:00+00:00", "us-2026-upper-182", motion)),
+            vote_line("d", "2026-01-01T00:00:00Z", senate("2026-01-13", "26200060D", "Presented")),
+            vote_line("e", "2026-01-01T00:00:00Z", senate("2026-01-13", "26200060D", "Laid on Clerk's Desk")),
+        ]);
+        assert_eq!(read.len(), 5, "{read:?}");
+
+        // No document key and no identifier: matched by id alone, as before.
+        let bare = |n: u64| serde_json::json!({ "motion_text": "Third Reading", "start_date": "2026-03-01", "counts": [{ "option": "yes", "value": n }], "votes": [] });
+        let read = votes_read(&bill, &[vote_line("p", "2026-01-01T00:00:00Z", bare(1)), vote_line("q", "2026-01-02T00:00:00Z", bare(2)), vote_line("p", "2026-01-03T00:00:00Z", bare(3))]);
+        assert_eq!(read.iter().map(|v| v["counts"][0]["value"].as_u64().unwrap()).collect::<Vec<_>>(), vec![3, 2]);
     }
 }

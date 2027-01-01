@@ -4,6 +4,7 @@ Text extraction orchestrator - coordinates extraction from XML, HTML, and PDF fi
 This module imports specialized extractors and provides high-level orchestration functions.
 """
 
+import hashlib
 import re
 import time
 import random
@@ -13,6 +14,7 @@ import json
 from datetime import datetime
 
 # Import all common functions from common.py
+from .two_branch import VERSIONS_NOT_HELD, mark_versions_not_held
 from .common import (
     download_with_retry,
     download_bill_text,
@@ -59,7 +61,28 @@ def create_safe_filename(
         name, ext = filename.rsplit(".", 1)
         filename = f"{name}_{safe_version}.{ext}"
 
-    return filename
+    return cap_filename(filename)
+
+
+# A file name's limit on every filesystem extract runs on (NAME_MAX), in bytes. The extracted text's name is the
+# original's with "_extracted.txt" in place of ".<ext>", so that one is the longer.
+NAME_MAX = 255
+TEXT_SUFFIX = "_extracted.txt"
+
+
+def cap_filename(filename: str) -> str:
+    """The name as it is if it and its extracted text's name fit in NAME_MAX bytes (so every file already held
+    keeps its name); else its stem cut to fit, with '_' and 12 hex digits of the full name's sha256, so two long
+    names that share a start stay apart. Same as actions/substance/build.py cap_filename."""
+    name, dot, ext = filename.rpartition(".")
+    if not dot:
+        name, ext = filename, ""
+    if len((name + TEXT_SUFFIX).encode("utf-8")) <= NAME_MAX and len(filename.encode("utf-8")) <= NAME_MAX:
+        return filename
+    tag = "_" + hashlib.sha256(filename.encode("utf-8")).hexdigest()[:12]
+    room = NAME_MAX - max(len(TEXT_SUFFIX), len(dot + ext)) - len(tag)
+    stem = name.encode("utf-8")[:room].decode("utf-8", "ignore")
+    return f"{stem}{tag}{dot}{ext}"
 
 
 def download_congress_gov_content(url: str) -> bytes:
@@ -170,6 +193,78 @@ def download_congress_gov_content(url: str) -> bytes:
         return None
 
 
+# Media type preference order (best to worst)
+MEDIA_TYPE_PREFERENCE = [
+    "text/xml",  # Best: Structured XML data
+    "text/html",  # Good: HTML content
+    "application/pdf",  # Acceptable: PDF files
+    "text/plain",  # Basic: Plain text
+]
+
+
+def version_candidates(links):
+    """The (url, media_type) to try for one versions[]/documents[] entry, best media type first (one candidate per
+    type -- first link seen of each type wins, matching the old single-best selection)."""
+    candidates = []
+    seen_types = set()
+    for preferred_type in MEDIA_TYPE_PREFERENCE:
+        for link in links:
+            media_type = link.get("media_type", "")
+            url = link.get("url")
+            if not url or preferred_type in seen_types:
+                continue
+            if preferred_type in media_type.lower():
+                candidates.append((url, media_type))
+                seen_types.add(preferred_type)
+                break
+    return candidates
+
+
+def candidate_paths(url: str, media_type: str, item_note: str, files_dir: Path, array_name: str = "versions"):
+    """(file_extension, filename, text_filename, target_dir) where a candidate is saved. Each versions[]/documents[]
+    entry has its own URL, so an existing file here is a direct, correct signal that we already have this exact
+    document -- unlike inferring "did anything change" from the bill's actions[] (e.g. a vote), which says nothing
+    about whether a new document actually exists."""
+    file_extension = (
+        "xml"
+        if "xml" in media_type.lower()
+        else "html" if "html" in media_type.lower() else "pdf"
+    )
+    filename = create_safe_filename(url, item_note, file_extension)
+    # Handle both lowercase and uppercase extensions (e.g., .html vs .HTM)
+    if filename.endswith(f".{file_extension}"):
+        text_filename = filename.replace(f".{file_extension}", "_extracted.txt")
+    elif filename.endswith(f".{file_extension.upper()}"):
+        text_filename = filename.replace(f".{file_extension.upper()}", "_extracted.txt")
+    else:
+        # Fallback: just append _extracted.txt
+        text_filename = filename.rsplit(".", 1)[0] + "_extracted.txt"
+    # Documents (e.g. amendments) live in a separate subfolder; versions in the main files directory
+    target_dir = files_dir / "documents" if array_name == "documents" else files_dir
+    return file_extension, filename, text_filename, target_dir
+
+
+def versions_not_held(metadata_file: Path, files_dir: Path) -> list:
+    """The notes of the bill's versions[] extract would download but holds no copy of: none of its candidates has
+    both its file and its extracted text in files_dir (the test extract itself makes before downloading). A version
+    whose only link is text/plain is left out: extract doesn't download that type."""
+    with open(metadata_file, "r", encoding="utf-8") as f:
+        metadata = json.load(f)
+    missing = []
+    for item in metadata.get("versions") or []:
+        # a text/plain link alone isn't one extract downloads: marking it would send the bill down the full path for nothing
+        candidates = [c for c in version_candidates(item.get("links") or []) if "text/plain" not in c[1].lower()]
+        held = False
+        for url, media_type in candidates:
+            _, filename, text_filename, target_dir = candidate_paths(url, media_type, item.get("note", ""), files_dir)
+            if (target_dir / filename).exists() and (target_dir / text_filename).exists():
+                held = True
+                break
+        if candidates and not held:
+            missing.append(item.get("note", ""))
+    return missing
+
+
 def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
     """
     Extract bill text for a single bill from its metadata.json file.
@@ -206,14 +301,6 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
             # Try to extract from file path as fallback
             bill_id = metadata_file.parent.name
 
-        # Define media type preference order (best to worst)
-        MEDIA_TYPE_PREFERENCE = [
-            "text/xml",  # Best: Structured XML data
-            "text/html",  # Good: HTML content
-            "application/pdf",  # Acceptable: PDF files
-            "text/plain",  # Basic: Plain text
-        ]
-
         # Process only versions array (primary bill text)
         # Skip documents array (contains amendments/supporting materials that often fail to download)
         arrays_to_process = []
@@ -240,22 +327,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                 if not links:
                     continue  # Skip items without links
 
-                # Build the ordered list of candidates to try, best media
-                # type first (one candidate per type -- first link seen of
-                # each type wins, matching the old single-best selection).
-                candidates = []
-                seen_types = set()
-                for preferred_type in MEDIA_TYPE_PREFERENCE:
-                    for link in links:
-                        media_type = link.get("media_type", "")
-                        url = link.get("url")
-                        if not url or preferred_type in seen_types:
-                            continue
-                        if preferred_type in media_type.lower():
-                            candidates.append((url, media_type))
-                            seen_types.add(preferred_type)
-                            break
-
+                candidates = version_candidates(links)
                 if not candidates:
                     continue  # Skip if no suitable link found
 
@@ -263,41 +335,10 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                 saw_placeholder_html = False
 
                 for url, media_type in candidates:
-                    # Compute where this specific version/document would be
-                    # saved *before* touching the network. Each
-                    # versions[]/documents[] entry has its own URL, so an
-                    # existing file here is a direct, correct signal that we
-                    # already have this exact document -- unlike inferring
-                    # "did anything change" from the bill's actions[] (e.g. a
-                    # vote), which says nothing about whether a new document
-                    # actually exists.
-                    file_extension = (
-                        "xml"
-                        if "xml" in media_type.lower()
-                        else "html" if "html" in media_type.lower() else "pdf"
-                    )
-                    filename = create_safe_filename(url, item_note, file_extension)
-                    # Handle both lowercase and uppercase extensions (e.g., .html vs .HTM)
-                    if filename.endswith(f".{file_extension}"):
-                        text_filename = filename.replace(
-                            f".{file_extension}", "_extracted.txt"
-                        )
-                    elif filename.endswith(f".{file_extension.upper()}"):
-                        text_filename = filename.replace(
-                            f".{file_extension.upper()}", "_extracted.txt"
-                        )
-                    else:
-                        # Fallback: just append _extracted.txt
-                        text_filename = filename.rsplit(".", 1)[0] + "_extracted.txt"
-
-                    # Determine target directory
-                    if array_name == "documents":
-                        # Documents (e.g. amendments) live in a separate subfolder
-                        target_dir = files_dir / "documents"
-                    else:
-                        # Versions live in the main files directory
-                        target_dir = files_dir
-
+                    # Where this specific version/document would be saved, computed *before* touching the network
+                    # (candidate_paths: an existing file there means we already have this exact document)
+                    file_extension, filename, text_filename, target_dir = candidate_paths(
+                        url, media_type, item_note, files_dir, array_name)
                     content_file = target_dir / filename
                     text_file = target_dir / text_filename
 
@@ -571,6 +612,12 @@ def process_bills_in_batch(
     success_count = 0
     error_count = 0
     skipped_count = 0
+    rebuilt_count = 0  # two-branch mode: rebuilt only, for a changed rebuild token (utils/two_branch.py)
+    not_held_count = 0  # of those, bills with versions files doesn't hold: marked for the next extract
+    not_held_bills = set()  # ...which, so a bill whose rebuild then fails isn't counted
+    rebuilds = []  # ...collected in the loop and rebuilt after it, so they can't hold up new and changed bills
+    rebuild_failed_before = []  # bills whose rebuild failed under this token on an earlier run (not tried again)
+    failed_bills_rebuild = []  # bills a rebuild couldn't read (an error tonight; tried again next run)
     unavailable_count = 0
     unavailable_bills = []
 
@@ -591,6 +638,12 @@ def process_bills_in_batch(
             try:
                 # Check if we should skip this bill in incremental mode
                 if incremental and should_skip_bill_for_text_extraction(metadata_file, two_branch=two_branch is not None):
+                    if two_branch is not None and two_branch.needs_rebuild(metadata_file):
+                        rebuilds.append(metadata_file)  # rebuilt after the loop
+                        continue
+                    if two_branch is not None and two_branch.rebuild_failed_before(metadata_file):
+                        rebuild_failed_before.append(metadata_file.parent.name)
+                        two_branch.marked_before(metadata_file)  # counts towards the marks a token may have
                     skipped_count += 1
                     processed_count += 1
                     continue
@@ -603,6 +656,7 @@ def process_bills_in_batch(
                 # ...and which version of the bill it was: the skip check compares versions, not clocks (a
                 # version pushed after our checkout can carry an earlier time than handled_at)
                 from_logs = logs_update_of(metadata_file) if two_branch is not None else None
+                from_content = content_update_of(metadata_file) if two_branch is not None else None
                 if two_branch is not None:
                     files_dir = two_branch.files_dir(metadata_file)
                 else:
@@ -619,7 +673,7 @@ def process_bills_in_batch(
                     success_count += 1
                     # Update processing timestamp
                     if two_branch is not None:
-                        stamp = lambda mf=metadata_file, at=handled_at, v=from_logs: update_text_extraction_timestamp(mf, at, v)
+                        stamp = lambda mf=metadata_file, at=handled_at, v=from_logs, c=from_content: update_text_extraction_timestamp(mf, at, v, c)
                     else:
                         update_text_extraction_timestamp(metadata_file)
                 elif unavailable_reason:
@@ -630,7 +684,7 @@ def process_bills_in_batch(
                     # periodically in case the source document changes.
                     unavailable_count += 1
                     if two_branch is not None:
-                        stamp = lambda mf=metadata_file, why=unavailable_reason, at=handled_at, v=from_logs: mark_bill_unavailable(mf, why, at, v)
+                        stamp = lambda mf=metadata_file, why=unavailable_reason, at=handled_at, v=from_logs, c=from_content: mark_bill_unavailable(mf, why, at, v, c)
                     else:
                         mark_bill_unavailable(metadata_file, unavailable_reason)
                     unavailable_bills.append(
@@ -664,7 +718,48 @@ def process_bills_in_batch(
         print(
             f"✅ Batch {batch_num} complete. Success: {success_count}, Errors: {error_count}, "
             f"Unavailable: {unavailable_count}, Skipped: {skipped_count}"
+            + (f", Rebuilds waiting for the end of the run: {len(rebuilds)}" if rebuilds else "")
         )
+
+    if two_branch is not None and rebuilds:
+        # Our settings or builder changed (the rebuild token), these bills didn't: build their substance.jsonl again
+        # from their originals on `files`, after the new and changed bills are flushed (the action's last step
+        # saves them, whatever happens here). Nothing is downloaded or retried (an unavailable bill stays marked)
+        # and their extraction stamps stay as they are; the flush records the token. A batch the builder fails on
+        # is built again bill by bill, and a bill that still fails is left out (two_branch.TwoBranch.flush).
+        two_branch.flush()
+        two_branch.isolate = True
+        print(f"\n🔁 Rebuilding {len(rebuilds)} bill(s) for new substance settings (nothing downloaded)")
+        for metadata_file in rebuilds:
+            try:
+                print(f"   🔁 {metadata_file.parent.name}: substance settings changed "
+                      f"({two_branch.token_for(metadata_file) or 'no token'}) - rebuilding its substance only")
+                files_dir = two_branch.files_dir(metadata_file)
+                stamp = None
+                if not unavailable(metadata_file):  # an unavailable bill has its own recheck
+                    missing = versions_not_held(metadata_file, files_dir)
+                    if missing:
+                        print(f"   📌 {metadata_file.parent.name}: {len(missing)} version(s) not downloaded yet "
+                              f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}) - "
+                              "the next extract tries once to fetch them")
+                        stamp = lambda mf=metadata_file: mark_versions_not_held(mf)
+                        not_held_bills.add(two_branch.rel(metadata_file))
+                two_branch.done(metadata_file, stamp=stamp)
+                rebuilt_count += 1
+                processed_count += 1
+            except Exception as e:
+                if isinstance(e, two_branch_errors()):
+                    raise  # the builder, a save or refs/govbot/files failed: stop
+                # one bill that can't be read: an error tonight, nothing of it recorded, and the rest go on
+                two_branch.dropped(metadata_file)
+                print(f"❌ Error rebuilding {metadata_file}: {e}")
+                error_count += 1
+                processed_count += 1
+                failed_bills_rebuild.append({"bill_id": metadata_file.parent.name, "error_type": "rebuild",
+                                             "error_message": f"{type(e).__name__}: {e}"[-500:]})
+        not_held_count = len(not_held_bills)
+        print(f"✅ Rebuilt for new settings: {rebuilt_count}"
+              + (f" ({not_held_count} with versions to fetch next run)" if not_held_count else ""))
 
     if two_branch is not None:
         two_branch.finish()
@@ -675,6 +770,14 @@ def process_bills_in_batch(
         for category in ("failed_downloads", "failed_parsing", "failed_saves")
         for r in failed_summary[category]
     ]
+    failed_bills += failed_bills_rebuild
+    for bill, why in (two_branch.rebuild_failed if two_branch is not None else []):
+        # an error tonight; marked, so not tried again for this token (it shows as "rebuild failed earlier" after)
+        error_count += 1
+        rebuilt_count -= 1
+        if bill in not_held_bills:  # its not-held mark went with its stamp: not counted
+            not_held_count -= 1
+        failed_bills.append({"bill_id": bill.rsplit("/", 1)[-1], "error_type": "rebuild", "error_message": why[-500:]})
 
     return {
         "total_bills": total_bills,
@@ -683,6 +786,9 @@ def process_bills_in_batch(
         "errors": error_count,
         "unavailable": unavailable_count,
         "skipped": skipped_count,
+        "rebuilt_only": rebuilt_count,
+        "rebuilt_versions_not_held": not_held_count,
+        "rebuild_failed_before": rebuild_failed_before,
         "failed_bills": failed_bills,
         "unavailable_bills": unavailable_bills,
     }
@@ -718,6 +824,12 @@ def two_branch_errors():
     return (StepFailed, Refused, GitFailed)
 
 
+def unavailable(metadata_file: Path) -> bool:
+    """The bill is marked durably unavailable (text_extraction_unavailable)."""
+    with open(metadata_file, "r", encoding="utf-8") as f:
+        return bool((json.load(f).get("_processing") or {}).get("text_extraction_unavailable"))
+
+
 def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool = False) -> bool:
     """
     Check if a bill should be skipped for text extraction in incremental mode.
@@ -737,6 +849,11 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
 
         processing_info = metadata.get("_processing", {})
         logs_timestamp = processing_info.get("logs_latest_update")
+        # Two-branch mode: format's second stamp, bumped when a field the substance builder reads changes
+        # without a new action (actions/format/handlers/bill.py, CONTENT_FIELDS). Compared like the logs
+        # version, but missing counts as "": a bill format never stamped, extracted before this stamp existed,
+        # isn't rebuilt for it.
+        content_version = processing_info.get("content_latest_update") or ""
 
         # Bills durably marked unavailable (dead link, no text layer, JS-only
         # placeholder) skip the normal per-run retry, but not forever: if the
@@ -749,6 +866,9 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
         if unavailable_info:
             checked_at = unavailable_info.get("checked_at")
             checked_version = unavailable_info.get("from_logs_update")
+            if two_branch and content_version != (unavailable_info.get("from_content_update") or ""):
+                print(f"   🔍 {bill_id}: Bill's data changed with no new action since marked unavailable - processing")
+                return False
             if two_branch and checked_version is not None:
                 # the version checked is recorded: compare versions, not clocks
                 if (logs_timestamp or "") != checked_version:
@@ -789,6 +909,12 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
         elif logs_timestamp and logs_timestamp > text_extraction_timestamp:
             # Bill has been updated since last text extraction - needs processing
             print(f"   🔍 {bill_id}: Bill updated since last extraction - processing")
+            return False
+        if two_branch and processing_info.get("text_extraction_from_content_update") == VERSIONS_NOT_HELD:
+            print(f"   🔍 {bill_id}: Versions not downloaded yet (found by a substance rebuild) - processing")
+            return False
+        if two_branch and content_version != (processing_info.get("text_extraction_from_content_update") or ""):
+            print(f"   🔍 {bill_id}: Bill's data changed with no new action since last extraction - processing")
             return False
 
         if two_branch:
@@ -834,7 +960,14 @@ def logs_update_of(metadata_file: Path) -> Optional[str]:
         return (json.load(f).get("_processing") or {}).get("logs_latest_update")
 
 
-def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = None, from_logs=NOT_READ) -> None:
+def content_update_of(metadata_file: Path) -> Optional[str]:
+    """The bill's content_latest_update as the checkout has it now (None if it has none)."""
+    with open(metadata_file, "r", encoding="utf-8") as f:
+        return (json.load(f).get("_processing") or {}).get("content_latest_update")
+
+
+def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = None, from_logs=NOT_READ,
+                                     from_content=None) -> None:
     """
     Update the text extraction timestamp in the metadata file.
 
@@ -844,6 +977,8 @@ def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = No
         from_logs: two-branch mode: the logs_latest_update of the version extracted, kept as
             text_extraction_from_logs_update ("" if that version had none: a version logged later differs).
             A successful extraction also clears an earlier unavailable mark.
+        from_content: two-branch mode: the content_latest_update of that version, kept as
+            text_extraction_from_content_update ("" if it had none). Only with from_logs.
     """
     try:
         with open(metadata_file, "r", encoding="utf-8") as f:
@@ -858,6 +993,7 @@ def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = No
         )
         if from_logs is not NOT_READ:
             metadata["_processing"]["text_extraction_from_logs_update"] = from_logs or ""
+            metadata["_processing"]["text_extraction_from_content_update"] = from_content or ""
             metadata["_processing"].pop("text_extraction_unavailable", None)  # the text is there now
 
         # Write back to file
@@ -868,7 +1004,8 @@ def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = No
         print(f"   ⚠️ Error updating text extraction timestamp for {metadata_file}: {e}")
 
 
-def mark_bill_unavailable(metadata_file: Path, reason: str, at: Optional[str] = None, from_logs=NOT_READ) -> None:
+def mark_bill_unavailable(metadata_file: Path, reason: str, at: Optional[str] = None, from_logs=NOT_READ,
+                          from_content=None) -> None:
     """
     Record that this bill's text is durably unavailable for a content-shaped
     reason (dead link, no text layer, JS-only placeholder) -- not a bug in
@@ -889,6 +1026,7 @@ def mark_bill_unavailable(metadata_file: Path, reason: str, at: Optional[str] = 
         }
         if from_logs is not NOT_READ:  # two-branch mode: the version checked ("" if it had no logs time)
             metadata["_processing"]["text_extraction_unavailable"]["from_logs_update"] = from_logs or ""
+            metadata["_processing"]["text_extraction_unavailable"]["from_content_update"] = from_content or ""
 
         with open(metadata_file, "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=2)

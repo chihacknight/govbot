@@ -74,6 +74,10 @@ jobs:
     timeout-minutes: 720
     permissions:
       contents: write
+      # Read our private patched images on ghcr.io (the scrape action logs in only when
+      # docker_image is a ghcr.io one). The repo also needs Read in the package's
+      # "Manage Actions access" (see "Log in to ghcr.io" in actions/scrape/action.yml).
+      packages: read
 
     steps:
       - name: Checkout state repo
@@ -94,7 +98,7 @@ jobs:
           # so a locale temporarily on a custom test image (e.g. while a fix awaits upstream
           # merge) survives a template re-apply instead of reverting silently. A hand-edit
           # here used to do the same job but doesn't survive the next template push.
-          docker-image: openstates/scrapers:latest
+          docker-image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:5539e4ab4e79fd75de54847c4b37debc226738f39ddfda9b451dfc890eb1ca1e
           # locale.scrape_session / locale.scrapers (config; both default empty = the old
           # behaviour: OpenStates' active sessions, bills only). A manual run can name
           # another session. CT IA KS MA MD NM OR PR TX need "bills votes" for roll calls.

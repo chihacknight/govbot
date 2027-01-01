@@ -222,7 +222,9 @@ class SaveScript(unittest.TestCase):
                              "README.md": "# Florida: 2027 Regular Session\n\nMore words.\n"})
         ours = json.loads((self.ws / md).read_text())
         ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z",
-                               "text_extraction_from_logs_update": "2027-01-20T00:00:00Z"}
+                               "text_extraction_from_logs_update": "2027-01-20T00:00:00Z",
+                               "text_extraction_from_content_update": "2027-01-25T00:00:00Z",
+                               "substance_rebuild": "fl:t1"}
         write(self.ws / md, json.dumps(ours, indent=2))
         write(self.ws / BILLS / "HB1" / "substance.jsonl", '{"ours": 1}\n')
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "true")
@@ -232,7 +234,9 @@ class SaveScript(unittest.TestCase):
         self.assertEqual(got["title"], "A retitled bill")
         self.assertEqual(got["_processing"], {"logs_latest_update": "2027-02-01T00:00:00Z",
                                               "text_extraction_latest_update": "2027-02-02T00:00:00Z",
-                                              "text_extraction_from_logs_update": "2027-01-20T00:00:00Z"})
+                                              "text_extraction_from_logs_update": "2027-01-20T00:00:00Z",
+                                              "text_extraction_from_content_update": "2027-01-25T00:00:00Z",
+                                              "substance_rebuild": "fl:t1"})
         self.assertEqual(self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"), b'{"ours": 1}\n')
         self.assertIn(b"More words.", self.repo.show("main", "README.md"))
         self.assertEqual(git(self.ws, "rev-parse", "--is-shallow-repository"), "false")  # main's history fetched
@@ -587,6 +591,36 @@ class EndToEnd(unittest.TestCase):
         got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
         self.assertEqual(got["text_extraction_from_logs_update"], "2020-01-01T00:00:00Z")
 
+    def test_a_new_version_with_no_new_action_is_extracted(self):
+        # a scraper fix adds a version and no action: format bumps content_latest_update only
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_content_update"], "")
+        fmt = self.repo.checkout("format")
+        md = fmt / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}/HB1-v2.xml", "media_type": "text/xml"}]})
+        d["_processing"]["content_latest_update"] = "2027-02-01T10:00:00Z"
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(fmt, "commit", "-qam", "format: HB1 gained a version, no new action")
+        git(fmt, "push", "-q", "origin", "main")
+        git(self.ws, "pull", "-q", "--no-rebase", "origin", "main")
+        rc, out, last = self.extract()
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("HB1: Bill's data changed with no new action since last extraction - processing", out)
+        self.assertIn("HB2: Already extracted - skipping", out)
+        self.assertEqual(self.site.asked.count("/HB1-v2.xml"), 1)
+        self.assertIn(b"HB1-v2", self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"))
+        got = json.loads(self.repo.show("main", f"{BILLS}/HB1/metadata.json"))["_processing"]
+        self.assertEqual(got["text_extraction_from_content_update"], "2027-02-01T10:00:00Z")
+        self.assertEqual(got["content_latest_update"], "2027-02-01T10:00:00Z")  # format's, untouched
+        main = git(self.repo.bare, "rev-parse", "main")
+        rc, out, last = self.extract()  # and then it's done: nothing rebuilt, nothing pushed
+        self.assertIn("HB1: Already extracted - skipping", out)
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+
     def test_a_run_killed_during_a_flush_saves_no_stamp(self):
         # stamps reach main only with their bills' substance.jsonl
         hang = self.root / "hanging-builder"
@@ -625,6 +659,392 @@ class EndToEnd(unittest.TestCase):
         for b in ("HB1", "HB2"):
             self.assertIn("text_extraction_latest_update", json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))["_processing"])
             self.assertIn(f"{BILLS}/{b}/substance.jsonl", self.repo.tree("main"))
+
+    # Trigger 2: a rebuild token in states.json (utils/two_branch.py)
+
+    def tokens(self, **by_state):
+        """A states.json with these rebuild tokens ('_all' for every state's); extract reads it, the builder doesn't."""
+        s = {st: {"rebuild": v} for st, v in by_state.items() if st != "_all"}
+        if "_all" in by_state:
+            s["_rebuild"] = by_state["_all"]
+        path = self.root / "tokens.json"
+        write(path, json.dumps(s))
+        return {"EXTRACT_STATES_JSON": str(path)}
+
+    def processing(self, b):
+        return json.loads(self.repo.show("main", f"{BILLS}/{b}/metadata.json"))["_processing"]
+
+    def ok(self, got):
+        rc, out, last = got
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        return out
+
+    def test_a_changed_rebuild_token_rebuilds_every_bill_once_downloading_nothing(self):
+        self.ok(self.extract(**self.tokens()))
+        stamps = {b: self.processing(b) for b in ("HB1", "HB2")}
+        self.assertFalse([b for b in stamps if "substance_rebuild" in stamps[b]])  # no token set: none recorded
+        asked, files_tip = len(self.site.asked), git(self.repo.bare, "rev-parse", fb.REF)
+        out = self.ok(self.extract(**self.tokens(fl="2027-02-01-fl-settings")))
+        for b in ("HB1", "HB2"):
+            self.assertIn(f"{b}: substance settings changed (fl:2027-02-01-fl-settings) - rebuilding its substance only", out)
+            got = self.processing(b)
+            self.assertEqual(got.pop("substance_rebuild"), "fl:2027-02-01-fl-settings")
+            self.assertEqual(got, stamps[b])  # its extraction stamps as they were
+        self.assertEqual(len(self.site.asked), asked)  # nothing downloaded
+        self.assertEqual(git(self.repo.bare, "rev-parse", fb.REF), files_tip)  # no original added or changed
+        self.assertIn("Rebuilt for new settings (substance only, nothing downloaded): 2", out)
+        # the same token, or another state's changed: nothing rebuilt, nothing pushed
+        main = git(self.repo.bare, "rev-parse", "main")
+        for env in (self.tokens(fl="2027-02-01-fl-settings"), self.tokens(fl="2027-02-01-fl-settings", nj="x")):
+            out = self.ok(self.extract(**env))
+            self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+            self.assertNotIn("rebuilding", out)
+            self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+        # every state's token (a builder fix): rebuilt once more, both tokens recorded
+        out = self.ok(self.extract(**self.tokens(fl="2027-02-01-fl-settings", _all="2027-03-01-builder")))
+        self.assertEqual(out.count("rebuilding its substance only"), 2, out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild"], "all:2027-03-01-builder fl:2027-02-01-fl-settings")
+        self.assertEqual(len(self.site.asked), asked)
+
+    def test_a_token_for_some_sessions_rebuilds_those_only(self):
+        self.ok(self.extract(**self.tokens()))
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertEqual(out.count("rebuilding its substance only"), 2, out)
+        main = git(self.repo.bare, "rev-parse", "main")
+        # another session's token, "*" kept as the string it was: nothing rebuilt here
+        out = self.ok(self.extract(**self.tokens(fl={"*": "t1", "2025": "t2"})))
+        self.assertNotIn("rebuilding", out)
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+        # this session's: rebuilt once, recorded with the session
+        env = self.tokens(fl={"*": "t1", "2025": "t2", SESS: "t2"})
+        out = self.ok(self.extract(**env))
+        self.assertIn(f"HB1: substance settings changed (fl/{SESS}:t2) - rebuilding its substance only", out)
+        self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {f"fl/{SESS}:t2"})
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+        self.assertNotIn("rebuilding", out)
+
+    def test_a_bill_extracted_for_another_reason_records_the_token_and_isnt_rebuilt_again(self):
+        self.ok(self.extract(**self.tokens()))
+        self.push_from_ws("HB2", "updated")
+        env = self.tokens(fl="t1")
+        out = self.ok(self.extract(**env))
+        self.assertIn("HB2: Bill updated since last extraction - processing", out)
+        self.assertIn("HB1: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {"fl:t1"})
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+
+    def builder(self, name, script):
+        """A stand-in substance builder: `script` (sh), then the real one with the same arguments."""
+        path = self.root / name
+        real_python = os.environ.get("SUBSTANCE_PYTHON") or sys.executable  # outside the f-string: Python 3.11 can't nest these quotes
+        write(path, f'#!/bin/sh\n{script}\nexec "{real_python}" "$@"\n')
+        path.chmod(0o755)
+        return str(path)
+
+    def test_a_rebuild_stopped_part_way_resumes_with_the_bills_left(self):
+        self.ok(self.extract(**self.tokens()))
+        count = self.root / "builds"
+        # the second build stops extract as the 355-minute cap does (SIGTERM)
+        stops = self.builder("builder-stops-second", f'echo x >> "{count}"\n[ "$(wc -l < "{count}")" -eq 2 ] && {{ kill -TERM $PPID; exit 1; }}')
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=stops, **env)
+        self.assertNotEqual(rc, 0, out)  # stopped on the second bill
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        done = {b: self.processing(b).get("substance_rebuild") for b in ("HB1", "HB2")}
+        self.assertEqual(sorted(done.values(), key=str), [None, "fl:t1"], done)
+        left = next(b for b, v in done.items() if v is None)
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("rebuilding its substance only"), 1, out)  # only the bill left
+        self.assertIn(f"{left}: substance settings changed", out)
+        self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {"fl:t1"})
+
+    def fails_on(self, bill):
+        """A stand-in builder that fails on any batch with `bill` in it."""
+        return self.builder(f"builder-fails-{bill}", 'prev=""\nfor a; do [ "$prev" = --bills ] && grep -qx "%s" "$a" && exit 1; prev=$a; done' % bill)
+
+    def test_a_rebuild_the_builder_fails_on_is_left_out_and_not_tried_again_for_its_token(self):
+        # review of #645, 3: one old bill failing the builder stopped extract and failed the same way every night
+        self.ok(self.extract(**self.tokens()))
+        hb2_before = self.repo.show("main", f"{BILLS}/HB2/substance.jsonl")
+        fails = self.fails_on("HB2")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=fails, **self.tokens(fl="t1"))
+        self.assertNotEqual(rc, 0, out)  # an error tonight, and it says which bill
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("building them one at a time", out)
+        self.assertIn("HB2: its rebuild failed", out)
+        self.assertIn("HB2 (rebuild)", out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild"], "fl:t1")  # the rest of its batch is rebuilt
+        hb2 = self.processing("HB2")
+        self.assertNotIn("substance_rebuild", hb2)
+        self.assertEqual(hb2["substance_rebuild_failed"], "fl:t1")
+        self.assertEqual(self.repo.show("main", f"{BILLS}/HB2/substance.jsonl"), hb2_before)  # its old substance stays
+        # the next night, the same token: not tried again, said, and not an error
+        out = self.ok(self.extract(SUBSTANCE_PYTHON=fails, **self.tokens(fl="t1")))
+        self.assertNotIn("rebuilding", out)
+        self.assertIn("Rebuild failed on an earlier run (old substance kept, not tried again for this token): 1 (HB2)", out)
+        # a new token tries it again; once built, the mark goes
+        out = self.ok(self.extract(**self.tokens(fl="t2")))
+        self.assertEqual(out.count("rebuilding its substance only"), 2, out)
+        hb2 = self.processing("HB2")
+        self.assertEqual(hb2["substance_rebuild"], "fl:t2")
+        self.assertNotIn("substance_rebuild_failed", hb2)
+
+    def test_rebuilds_come_after_new_and_changed_bills(self):
+        # review of #645, 3: a rebuild the builder fails on can't hold up a bill with new work
+        self.ok(self.extract(**self.tokens()))
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["_processing"].pop("text_extraction_latest_update")  # new work for HB2: extract it again
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB2 needs extracting")
+        git(self.ws, "push", "-q", "origin", "main")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=self.fails_on("HB1"), **self.tokens(fl="t1"))
+        self.assertNotEqual(rc, 0, out)  # HB1's rebuild failed
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertLess(out.index("HB2: No extraction timestamp - processing"), out.index("🔁 Rebuilding 1 bill(s)"))
+        hb2 = self.processing("HB2")
+        self.assertIn("text_extraction_latest_update", hb2)  # HB2's work is saved
+        self.assertEqual(hb2["substance_rebuild"], "fl:t1")  # extracted under the new token: no rebuild needed
+        # HB1 was its batch's only rebuild: HB2, built this run, is the control; it builds, so HB1 is marked
+        self.assertIn("Checking the builder on HB2 (a control build: nothing is committed)", out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild_failed"], "fl:t1")
+
+    def test_an_unavailable_bill_is_rebuilt_without_retrying_its_download(self):
+        self.ok(self.extract(**self.tokens()))
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["_processing"].pop("text_extraction_latest_update")
+        mark = {"reason": "dead link", "checked_at": datetime.utcnow().isoformat() + "Z", "from_logs_update": "",
+                "from_content_update": ""}
+        d["_processing"]["text_extraction_unavailable"] = mark
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB2 marked unavailable")
+        git(self.ws, "push", "-q", "origin", "main")
+        asked = len(self.site.asked)
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertIn("HB2: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertEqual(len(self.site.asked), asked)  # not retried
+        got = self.processing("HB2")
+        self.assertEqual(got["text_extraction_unavailable"], mark)  # still marked, as it was
+        self.assertNotIn("text_extraction_latest_update", got)
+        self.assertEqual(got["substance_rebuild"], "fl:t1")
+
+    def add_version_without_a_stamp(self, bill, mark_unavailable=False):
+        """The scraper added a version with no new action, before format stamped content changes: extract skips it."""
+        md = self.ws / BILLS / bill / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"].append({"note": "Amended", "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}/{bill}-v2.xml", "media_type": "text/xml"}]})
+        if mark_unavailable:
+            d["_processing"].pop("text_extraction_latest_update")
+            d["_processing"]["text_extraction_unavailable"] = {
+                "reason": "dead link", "checked_at": datetime.utcnow().isoformat() + "Z", "from_logs_update": "",
+                "from_content_update": ""}
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", f"{bill} gained a version, no new action, no stamp")
+        git(self.ws, "push", "-q", "origin", "main")
+
+    def test_a_rebuild_marks_versions_not_held_and_the_next_extract_fetches_them(self):
+        self.ok(self.extract(**self.tokens()))
+        self.add_version_without_a_stamp("HB1")
+        out = self.ok(self.extract(**self.tokens()))
+        self.assertIn("HB1: Already extracted - skipping", out)  # the gap: nothing says it changed
+        self.assertNotIn("rebuilding", out)
+        asked, files_tip = len(self.site.asked), git(self.repo.bare, "rev-parse", fb.REF)
+        env = self.tokens(fl="t1")
+        out = self.ok(self.extract(**env))
+        self.assertIn("HB1: 1 version(s) not downloaded yet (Amended) - the next extract tries once to fetch them", out)
+        self.assertNotIn("HB2: 1 version", out)
+        self.assertIn("of those, with versions not downloaded yet (the next extract tries once to fetch them): 1", out)
+        self.assertEqual(len(self.site.asked), asked)  # the rebuild itself downloads nothing
+        self.assertEqual(git(self.repo.bare, "rev-parse", fb.REF), files_tip)
+        got = self.processing("HB1")
+        self.assertEqual(got["text_extraction_from_content_update"], "versions-not-held")
+        self.assertEqual(got["substance_rebuild"], "fl:t1")
+        self.assertEqual(self.processing("HB2").get("text_extraction_from_content_update"), "")
+        line = [json.loads(l) for l in self.repo.show("main", f"{BILLS}/HB1/substance.jsonl").splitlines()]
+        self.assertEqual([l["status"] for l in line if l.get("label") == "Amended" and l["source"] == "state_text"],
+                         ["link_only"])
+        # the next normal extract: down the full path, the new version downloaded once, the real stamp back
+        out = self.ok(self.extract(**env))
+        self.assertIn("HB1: Versions not downloaded yet (found by a substance rebuild) - processing", out)
+        self.assertIn("HB2: Already extracted - skipping", out)
+        self.assertNotIn("rebuilding", out)
+        self.assertEqual(self.site.asked[asked:], ["/HB1-v2.xml"])
+        got = self.processing("HB1")
+        self.assertEqual(got["text_extraction_from_content_update"], "")
+        line = [json.loads(l) for l in self.repo.show("main", f"{BILLS}/HB1/substance.jsonl").splitlines()]
+        self.assertEqual([l["status"] for l in line if l.get("label") == "Amended" and l["source"] == "state_text"],
+                         ["have"])
+        # and a night after that marks and fetches nothing
+        main = git(self.repo.bare, "rev-parse", "main")
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+        self.assertNotIn("not downloaded yet", out)
+        self.assertEqual(self.site.asked[asked:], ["/HB1-v2.xml"])
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+
+    # Review of #645, 10: a failure that isn't the bill's fault must not mark bills "don't try again"
+
+    def assert_nothing_marked_and_the_next_night_rebuilds_both(self, env):
+        for b in ("HB1", "HB2"):
+            got = self.processing(b)
+            self.assertNotIn("substance_rebuild_failed", got)
+            self.assertNotIn("substance_rebuild", got)
+        out = self.ok(self.extract(**env))  # the builder works again: both rebuilt
+        self.assertEqual(out.count("rebuilding its substance only"), 2, out)
+        self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {"fl:t1"})
+
+    def test_a_builder_killed_by_a_signal_stops_extract_and_marks_nothing(self):
+        self.ok(self.extract(**self.tokens()))
+        killed = self.builder("builder-killed", "kill -KILL $$")  # as an out-of-memory kill
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=killed, **env)
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("::error::Extraction stopped: the substance builder was killed by signal 9", out)
+        self.assertNotIn("building them one at a time", out)
+        self.assert_nothing_marked_and_the_next_night_rebuilds_both(env)
+
+    def test_a_builder_that_fails_on_every_rebuild_stops_extract_and_marks_nothing(self):
+        self.ok(self.extract(**self.tokens()))
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=self.builder("builder-fails", "exit 1"), **env)
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("building them one at a time", out)
+        self.assertIn("Checking the builder on", out)  # the other bill, the control, fails too
+        self.assertIn("::error::Extraction stopped: the substance builder failed on", out)
+        self.assertIn("its session has no other bill that builds", out)
+        self.assertNotIn("its rebuild failed", out)
+        self.assert_nothing_marked_and_the_next_night_rebuilds_both(env)
+
+    def test_a_broken_bill_alone_in_its_batch_is_marked_after_a_control_build(self):
+        # organiser's review of #645, 13: alone in its batch, a broken bill stopped extract every night
+        self.ok(self.extract(**self.tokens()))
+        main_before = {b: self.repo.show("main", f"{BILLS}/{b}/substance.jsonl") for b in ("HB1", "HB2")}
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=self.fails_on("HB1"), **env)
+        self.assertNotEqual(rc, 0, out)  # an error tonight, named
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("Checking the builder on HB2 (a control build: nothing is committed)", out)
+        self.assertIn("HB1: its rebuild failed", out)
+        self.assertIn("HB1 (rebuild)", out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild_failed"], "fl:t1")
+        self.assertEqual(self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"), main_before["HB1"])
+        self.assertEqual(self.processing("HB2")["substance_rebuild"], "fl:t1")  # rebuilt for real, once
+        out = self.ok(self.extract(SUBSTANCE_PYTHON=self.fails_on("HB1"), **env))  # the next night: green
+        self.assertNotIn("rebuilding", out)
+
+    def test_a_rebuild_whose_bill_cant_be_read_is_an_error_and_the_rest_are_rebuilt(self):
+        # review of #645, 11: one bill's error stopped every rebuild after it, every night
+        self.ok(self.extract(**self.tokens()))
+        md = self.ws / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"][0]["note"] = None
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB1: a version with a null note")
+        git(self.ws, "push", "-q", "origin", "main")
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(**env)
+        self.assertNotEqual(rc, 0, out)  # an error tonight, named
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("HB1 (rebuild)", out)
+        self.assertEqual(self.processing("HB2")["substance_rebuild"], "fl:t1")  # the rest go on
+        hb1 = self.processing("HB1")
+        self.assertNotIn("substance_rebuild", hb1)
+        self.assertNotIn("substance_rebuild_failed", hb1)  # not the builder's failure: tried again next run
+        self.assertIn("Rebuilt for new settings (substance only, nothing downloaded): 1", out)
+        rc, out, last = self.extract(**env)
+        self.assertIn("HB1: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertNotIn("HB2: substance settings changed", out)
+
+    def test_a_bill_whose_rebuild_fails_isnt_counted_as_having_versions_to_fetch(self):
+        # organiser's review of #645, 12
+        self.ok(self.extract(**self.tokens()))
+        self.add_version_without_a_stamp("HB1")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=self.fails_on("HB1"), **self.tokens(fl="t1"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("HB1: 1 version(s) not downloaded yet", out)  # found, then its rebuild failed
+        self.assertIn("HB1: its rebuild failed", out)  # HB2 built, so HB1 is marked
+        self.assertIn("Rebuilt for new settings (substance only, nothing downloaded): 1", out)
+        self.assertNotIn("of those, with versions not downloaded yet", out)
+        hb1 = self.processing("HB1")
+        self.assertEqual(hb1["substance_rebuild_failed"], "fl:t1")
+        self.assertNotEqual(hb1.get("text_extraction_from_content_update"), "versions-not-held")
+
+    def test_bills_marked_on_earlier_runs_count_towards_the_cap(self):
+        # Sartaj's review of #645 at 32758f3, 14, end to end with a cap of 1 (EXTRACT_MAX_MARKS)
+        self.ok(self.extract(**self.tokens()))
+        env = {**self.tokens(fl="t1"), "EXTRACT_MAX_MARKS": "1"}
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=self.fails_on("HB1"), **env)
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild_failed"], "fl:t1")  # 1 mark: the cap
+        # HB2 needs a rebuild again, and now breaks too: HB1's mark from the last run fills the cap
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["_processing"].pop("substance_rebuild")
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB2: no token recorded")
+        git(self.ws, "push", "-q", "origin", "main")
+        both = self.builder("builder-fails-both", 'prev=""\nfor a; do [ "$prev" = --bills ] && grep -qxE "HB1|HB2" "$a" && exit 1; prev=$a; done')
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=both, **env)
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("HB1: Already extracted - skipping", out)  # skipped, and counted
+        self.assertIn("::error::Extraction stopped: the substance builder failed on", out)
+        self.assertIn("1 bills are marked already for this token (fl:t1)", out)
+        self.assertNotIn("Checking the builder on", out)
+        self.assertNotIn("substance_rebuild_failed", self.processing("HB2"))  # left for the next run
+
+    def test_a_rebuild_leaves_an_unavailable_bill_to_its_own_recheck(self):
+        self.ok(self.extract(**self.tokens()))
+        self.add_version_without_a_stamp("HB2", mark_unavailable=True)
+        asked = len(self.site.asked)
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertIn("HB2: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertNotIn("not downloaded yet", out)
+        self.assertEqual(len(self.site.asked), asked)
+        self.assertNotEqual(self.processing("HB2").get("text_extraction_from_content_update"), "versions-not-held")
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertIn("HB2: Marked unavailable (dead link, checked 0d ago) - skipping", out)
+        self.assertEqual(len(self.site.asked), asked)
+
+
+# MP SLB24-01's T.L.L. 24-03: the URL's last part alone is 265 bytes ([Errno 36] File name too long, 12-29/30).
+# The same name in actions/substance/test_build.py: the builder's copy of the rule must agree.
+MP_LONG_URL = "https://cnmileg.net/documents/files/23rd%20update/TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3B%20and%20for%20other%20purposes).pdf"
+MP_CAPPED = "TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3_81c36096ad61.pdf"
+
+
+class FileNames(unittest.TestCase):
+    def test_a_name_too_long_for_the_filesystem_is_cut_with_a_hash(self):
+        name = create_safe_filename(MP_LONG_URL, "T.L.L. 24-03", "pdf")
+        self.assertEqual(name, MP_CAPPED)
+        self.assertLessEqual(len(name.encode()), 255)
+        self.assertLessEqual(len(name.replace(".pdf", "_extracted.txt").encode()), 255)  # its text's name too
+
+    def test_names_that_fit_are_kept_as_they_are(self):
+        # every file already held has such a name: none is fetched again under a new one
+        self.assertEqual(create_safe_filename("https://cnmileg.net/documents/senate/sen_lb/24/24-01.pdf", "SLB 24-01", "pdf"),
+                         "24-01_SLB_24_01.pdf")
+        self.assertEqual(create_safe_filename("https://example.org/", "", "html"), "bill_content.html")
+        fits = "x" * (255 - len("_extracted.txt")) + ".pdf"  # its text's name is exactly 255 bytes
+        self.assertEqual(create_safe_filename(f"https://example.org/{fits}", "", "pdf"), fits)
+        over = "x" * (256 - len("_extracted.txt")) + ".pdf"
+        self.assertNotEqual(create_safe_filename(f"https://example.org/{over}", "", "pdf"), over)
+
+    def test_long_names_that_share_a_start_stay_apart_and_utf8_is_cut_whole(self):
+        a = create_safe_filename("https://example.org/" + "é" * 200 + "A.pdf", "", "pdf")
+        b = create_safe_filename("https://example.org/" + "é" * 200 + "B.pdf", "", "pdf")
+        self.assertNotEqual(a, b)
+        for n in (a, b):
+            n.encode("utf-8")  # no half character
+            self.assertTrue(n.endswith(".pdf"))
+            self.assertLessEqual(len(n.replace(".pdf", "_extracted.txt").encode()), 255)
 
 
 if __name__ == "__main__":
@@ -668,6 +1088,39 @@ class SkipCheck(unittest.TestCase):
         self.assertTrue(self.skips({"logs_latest_update": "2027-01-10T09:00:00Z", **stamp,
                                     "text_extraction_from_logs_update": "2027-01-10T08:00:00Z"}, two_branch=False))
 
+    def test_content_changed(self):
+        stamp = {"logs_latest_update": "2027-01-10T09:00:00Z", "text_extraction_latest_update": "2027-01-10T10:00:00Z",
+                 "text_extraction_from_logs_update": "2027-01-10T09:00:00Z"}
+        # never stamped by format, extracted before the stamp existed: not rebuilt for it
+        self.assertTrue(self.skips(stamp))
+        self.assertTrue(self.skips({**stamp, "text_extraction_from_content_update": ""}))
+        # format stamped a change: rebuilt, whether the extraction recorded no stamp or another one
+        self.assertFalse(self.skips({**stamp, "content_latest_update": "2027-01-11T09:00:00Z"}))
+        self.assertFalse(self.skips({**stamp, "content_latest_update": "2027-01-11T09:00:00Z",
+                                     "text_extraction_from_content_update": "2027-01-10T09:00:00Z"}))
+        # the one extracted
+        self.assertTrue(self.skips({**stamp, "content_latest_update": "2027-01-11T09:00:00Z",
+                                    "text_extraction_from_content_update": "2027-01-11T09:00:00Z"}))
+        # extracted under the clock rule (no logs version recorded): the content stamp still counts
+        clock = {k: v for k, v in stamp.items() if k != "text_extraction_from_logs_update"}
+        self.assertFalse(self.skips({**clock, "content_latest_update": "2027-01-11T09:00:00Z"}))
+        # the old layout never reads it
+        os.remove(self.bill / "substance.jsonl")
+        write(self.bill / "files" / "a_extracted.txt", "words")
+        self.assertTrue(self.skips({**stamp, "content_latest_update": "2027-01-11T09:00:00Z"}, two_branch=False))
+
+    def test_unavailable_and_content_changed(self):
+        recent = datetime.utcnow().isoformat() + "Z"
+        mark = lambda **v: {"logs_latest_update": "2020-01-10T09:00:00Z", "text_extraction_unavailable":
+                            {"reason": "dead link", "checked_at": recent, "from_logs_update": "2020-01-10T09:00:00Z", **v}}
+        self.assertTrue(self.skips(mark()))
+        self.assertFalse(self.skips({**mark(), "content_latest_update": "2027-01-11T09:00:00Z"}))
+        self.assertTrue(self.skips({**mark(from_content_update="2027-01-11T09:00:00Z"),
+                                    "content_latest_update": "2027-01-11T09:00:00Z"}))
+        old_mark = {"logs_latest_update": "2020-01-10T09:00:00Z",
+                    "text_extraction_unavailable": {"reason": "dead link", "checked_at": recent}}
+        self.assertFalse(self.skips({**old_mark, "content_latest_update": "2027-01-11T09:00:00Z"}))
+
     def test_unavailable(self):
         recent = datetime.utcnow().isoformat() + "Z"
         mark = lambda **v: {"text_extraction_unavailable": {"reason": "dead link", "checked_at": recent, **v}}
@@ -687,7 +1140,185 @@ class SkipCheck(unittest.TestCase):
             mark_bill_unavailable(md, "dead link", "2027-01-01T00:00:00Z", *([None] if two_branch else []))
             got = json.loads(md.read_text())["_processing"]["text_extraction_unavailable"]
             self.assertEqual(got.get("from_logs_update"), "" if two_branch else None)
+            self.assertEqual(got.get("from_content_update"), "" if two_branch else None)
             update_text_extraction_timestamp(md, "2027-01-02T00:00:00Z", *([None] if two_branch else []))
             got = json.loads(md.read_text())["_processing"]
             # two-branch mode clears it; the old layout is left as it was
             self.assertEqual("text_extraction_unavailable" in got, not two_branch)
+
+
+class RebuildOneByOne(unittest.TestCase):
+    """TwoBranch.flush rebuilding a failed batch one bill at a time, with control builds (review of #645, 10 and
+    13), and a stand-in builder."""
+
+    def flush(self, fails, n=5, batch=None, before=0, unreadable=()):
+        """n bills in one session; `batch` (numbers, default all) fails as a batch and is rebuilt one by one. The
+        builder fails on any bill in `fails` ("all": every bill). `before`: bills marked under the token on earlier
+        runs; `unreadable`: bills whose metadata.json isn't JSON. Returns (stopped, built alone, controls, marked)."""
+        import collections
+        from utils import two_branch as tb
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ws = Path(tmp.name)
+        names = [f"HB{i}" for i in range(1, n + 1)]
+        for b in names:
+            write(ws / BILLS / b / "metadata.json", "{" if b in unreadable else json.dumps({"_processing": {}}))
+        built, controls = [], []
+        broken = lambda name: fails == "all" or name in fails
+
+        class Stub(tb.TwoBranch):
+            def __init__(self):  # no view, no builder: only what flush uses
+                self.workspace, self.scratch, self.isolate = ws, ws / "scratch", True
+                self.touched = [f"{BILLS}/HB{i}" for i in (batch or range(1, n + 1))]
+                self.stamps, self.rebuild_failed, self.last_built, self.control_failed = {}, [], {}, set()
+                self.marks = collections.Counter({"fl:t1": before})
+                self.view = type("View", (), {"release": lambda *a: None, "materialize": lambda *a: None})()
+
+            def token_for(self, metadata_file):
+                return "fl:t1"
+
+            def _flush_touched(self):
+                if len(self.touched) > 1:
+                    raise tb.BuildFailed("the batch failed")
+                name = self.touched[0].rsplit("/", 1)[1]
+                if broken(name):
+                    raise tb.BuildFailed(f"{name} failed")
+                built.append(name)
+                self.last_built[(ST, SESS)] = self.touched[0]
+                self.touched = []
+
+            def build(self, out, st, sess, names_, files_root=None):  # control builds only
+                controls.append(names_[0])
+                if broken(names_[0]):
+                    raise tb.BuildFailed(f"{names_[0]} failed")
+
+        tw = Stub()
+        try:
+            tw.flush()
+            stopped = None
+        except tb.StepFailed as e:
+            self.assertNotIsInstance(e, tb.BuildFailed)
+            stopped = str(e)
+        marked = [b for b in names if b not in unreadable and
+                  "substance_rebuild_failed" in json.loads((ws / BILLS / b / "metadata.json").read_text())["_processing"]]
+        self.assertEqual(marked, sorted((b.rsplit("/", 1)[1] for b, _ in tw.rebuild_failed), key=names.index))
+        return stopped, built, controls, marked
+
+    def test_a_broken_bill_alone_in_its_batch_is_marked(self):
+        stopped, built, controls, marked = self.flush({"HB1"}, n=3, batch=[1])
+        self.assertIsNone(stopped)
+        self.assertEqual(len(controls), 1)  # one other bill of the session builds
+        self.assertEqual(marked, ["HB1"])
+
+    def test_three_broken_neighbours_are_marked_and_the_bills_after_them_build(self):
+        stopped, built, controls, marked = self.flush({"HB1", "HB2", "HB3"})
+        self.assertIsNone(stopped)
+        self.assertEqual(marked, ["HB1", "HB2", "HB3"])
+        self.assertEqual(built, ["HB4", "HB5"])
+        self.assertLessEqual(len(controls), 5)  # a control that builds is used again: no new search
+
+    def test_the_last_bill_built_is_the_control(self):
+        stopped, built, controls, marked = self.flush({"HB3"})
+        self.assertEqual(controls, ["HB2"])
+        self.assertEqual(marked, ["HB3"])
+
+    def test_a_builder_that_always_fails_stops_and_marks_nothing(self):
+        stopped, built, controls, marked = self.flush("all")
+        self.assertIn("failed on " + BILLS + "/HB1 alone, and on 3 other bills of its session", stopped)
+        self.assertEqual(len(controls), 3)
+        self.assertEqual((built, marked), ([], []))
+
+    def test_marks_stop_at_the_cap_and_the_next_run_marks_none(self):
+        # Sartaj's review of #645 at 32758f3, 14: a mistake that breaks only some bills (all but the first) marked 59
+        broken = {f"HB{i}" for i in range(2, 61)}
+        stopped, built, controls, marked = self.flush(broken, n=60)
+        self.assertIn("10 bills are marked already for this token (fl:t1)", stopped)
+        self.assertEqual(built, ["HB1"])
+        self.assertEqual(marked, [f"HB{i}" for i in range(2, 12)])  # 10, and HB12 on stay unmarked
+        # the next run: the 10 marked are skipped and counted; the first failure stops it, marking none
+        stopped, built, controls, marked = self.flush(broken, n=60, batch=range(12, 61), before=10)
+        self.assertIn("10 bills are marked already for this token", stopped)
+        self.assertEqual((built, controls, marked), ([], [], []))  # not even a control build
+
+    def test_two_broken_bills_among_many_are_marked_and_the_run_goes_on(self):
+        stopped, built, controls, marked = self.flush({"HB5", "HB20"}, n=30)
+        self.assertIsNone(stopped)
+        self.assertEqual(marked, ["HB5", "HB20"])
+        self.assertEqual(len(built), 28)
+
+    def test_a_metadata_file_that_cant_be_read_is_no_control(self):
+        # Sartaj's review of #645 at 32758f3, 15
+        stopped, built, controls, marked = self.flush({"HB1"}, n=3, batch=[1], unreadable={"HB2"})
+        self.assertIsNone(stopped)
+        self.assertEqual((controls, marked), (["HB3"], ["HB1"]))
+        stopped, built, controls, marked = self.flush({"HB1"}, n=2, batch=[1], unreadable={"HB2"})
+        self.assertIn("its session has no other bill that builds (none to try)", stopped)
+
+    def test_a_bill_with_no_other_bill_to_check_on_stops_and_marks_nothing(self):
+        stopped, built, controls, marked = self.flush({"HB1"}, n=1)
+        self.assertIn("its session has no other bill that builds (none to try)", stopped)
+        self.assertEqual(marked, [])
+
+
+class RebuildTokens(unittest.TestCase):
+    def test_tokens_from_states_json(self):
+        from utils.two_branch import rebuild_tokens, rebuild_token
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "states.json"
+            write(p, json.dumps({"_about": "words", "_rebuild": "b1", "nj": {"rebuild": "n1", "fields": {}}, "ny": {}}))
+            tokens = rebuild_tokens(p)
+        self.assertEqual(tokens, {"": "b1", "nj": "n1", "ny": ""})
+        self.assertEqual(rebuild_token(tokens, "nj"), "all:b1 nj:n1")
+        self.assertEqual(rebuild_token(tokens, "ny"), "all:b1")
+        self.assertEqual(rebuild_token({"": "", "nj": "n1"}, "nj"), "nj:n1")
+        self.assertEqual(rebuild_token({"": ""}, "fl"), "")
+
+    def test_tokens_for_some_sessions(self):
+        from utils.two_branch import rebuild_tokens, rebuild_token
+        tokens = {"": "b1", "nj": {"*": "n1", "222": "n2"}, "ny": {"2025-2026": "y1"}}
+        self.assertEqual(rebuild_token(tokens, "nj", "222"), "all:b1 nj/222:n2")
+        self.assertEqual(rebuild_token(tokens, "nj", "221"), "all:b1 nj:n1")  # "*": as the string was
+        self.assertEqual(rebuild_token(tokens, "ny", "2025-2026"), "all:b1 ny/2025-2026:y1")
+        self.assertEqual(rebuild_token(tokens, "ny", "2027-2028"), "all:b1")  # no "*": none of its own
+        self.assertEqual(rebuild_token({"": {"119": "u1"}}, "usa", "119"), "all/119:u1")
+        self.assertEqual(rebuild_token({"": "", "nj": "n1"}, "nj", "222"), "nj:n1")  # a string: every session
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "states.json"
+            write(p, json.dumps({"nj": {"rebuild": {"*": "n1", "222": "n2"}}}))
+            self.assertEqual(rebuild_tokens(p), {"": "", "nj": {"*": "n1", "222": "n2"}})
+            for bad in ({"nj": {"rebuild": {"222": 5}}}, {"nj": {"rebuild": 5}}, {"_rebuild": ["x"]},
+                        {"nj": {"rebuild": {"222": "n2"}}}, {"_rebuild": {"119": "u1"}}):  # no "*": refused
+                write(p, json.dumps(bad))
+                with self.assertRaises(ValueError):
+                    rebuild_tokens(p)
+
+    @staticmethod
+    def token_problems(tokens):
+        """What's wrong with these tokens against jurisdictions.yml: a state that isn't one, a session that isn't one."""
+        import yaml
+        states = yaml.safe_load((HERE.parent / "pipeline-manager" / "jurisdictions.yml").read_text())["states"]
+        real = {st: {str(s["id"]) for s in v.get("sessions") or []} | {str(s) for s in (v.get("old_repos") or {}).get("sessions") or []}
+                for st, v in states.items()}
+        problems = []
+        for st, v in tokens.items():
+            if st and st not in real:
+                problems.append(f"states.json has a token for {st!r}, which isn't a jurisdiction")
+            if isinstance(v, dict):
+                known = real.get(st, set()) if st else set().union(*real.values())
+                for s in sorted(set(v) - {"*"} - known):
+                    problems.append(f"states.json {st or '_rebuild'}: session {s!r} isn't in jurisdictions.yml")
+        return problems
+
+    def test_the_real_states_json_reads(self):
+        # review of #645, 4: a token PR changes only states.json; CI runs this for it (validate-snapshots.yml)
+        from utils.two_branch import rebuild_tokens
+        tokens = rebuild_tokens()  # a token of the wrong type, or a map without "*", raises
+        self.assertIn("", tokens)
+        self.assertEqual(self.token_problems(tokens), [])
+
+    def test_a_mistyped_session_or_state_is_caught(self):
+        self.assertEqual(self.token_problems({"": "", "nj": {"*": "", "222": "x"}, "usa": {"*": "", "119": "y"}}), [])
+        self.assertEqual(self.token_problems({"": {"*": "", "2222": "x"}, "nj": {"*": "", "2222": "x"}, "zz": "t"}),
+                         ["states.json _rebuild: session '2222' isn't in jurisdictions.yml",
+                          "states.json nj: session '2222' isn't in jurisdictions.yml",
+                          "states.json has a token for 'zz', which isn't a jurisdiction"])

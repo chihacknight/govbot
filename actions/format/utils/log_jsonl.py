@@ -42,9 +42,11 @@ One line, vote_event_logs.jsonl:
 
 Duplicates: an action is the same action when its date, description (ignoring
 whitespace, since some scrapers start emitting line breaks inside descriptions)
-and chamber match. A vote is the same vote when its roll-call identifier, date and
-motion match (scrapers reuse identifiers across votes; see vote_keys),
-or, failing that, its date, motion, chamber and counts match. A vote seen again
+and chamber match. A vote is the same vote when both carry the scraper's
+`dedupe_key` (Open States' own identity for a roll call; IL's is the roll call's
+PDF) and it matches, and never when both carry different ones; otherwise when its
+roll-call identifier, day and motion match (scrapers reuse identifiers across
+votes; see vote_keys), or, failing that, its date, motion, chamber and counts match. A vote seen again
 with different substance (result, counts, member votes, motion) is a correction:
 it is appended as a new line with the same id, and readers take the last line
 for each id.
@@ -138,14 +140,16 @@ def vote_keys(vote: dict[str, Any]) -> tuple[Optional[tuple], tuple]:
     """(identifier key or None, fallback key). Two votes are the same vote when
     both have an identifier key and they match, or when their fallback keys match.
 
-    The identifier key is the roll-call identifier plus the date and motion,
+    The identifier key is the roll-call identifier plus the day and motion,
     because scrapers reuse one identifier across different votes: VA puts the
     bill's document number ("26200060D") on every procedural entry ("Presented",
     "Laid on Clerk's Desk", same day), and MT gives a committee vote and the later
     floor vote the same id ("2025-SB 80-562"). With the identifier alone those
     were read as one vote, re-logged as a "correction" every night (51,535 VA
     lines in the backfill). Within one identifier, date and motion, a change in
-    counts or member votes is still a correction.
+    counts or member votes is still a correction. The day, not the time: Congress
+    corrected a Senate vote from 09:40 to 21:40 (roll call 119-2 #182), and with the
+    full time the correction was logged as a second vote.
 
     The fallback includes the counts because date + motion + chamber alone is not
     unique: PA HB 1549 had two committee roll calls on one tabling motion at the
@@ -153,7 +157,7 @@ def vote_keys(vote: dict[str, Any]) -> tuple[Optional[tuple], tuple]:
     """
     identifier = (vote.get("identifier") or "").strip()
     motion = _squash(vote.get("motion_text"))
-    id_key = (identifier, vote.get("start_date"), motion) if identifier else None
+    id_key = (identifier, str(vote.get("start_date") or "")[:10], motion) if identifier else None
     counts = sorted((c.get("option"), c.get("value")) for c in vote.get("counts") or [])
     fallback = (vote.get("start_date"), motion, vote.get("organization"), tuple(counts))
     return id_key, fallback
@@ -419,33 +423,161 @@ def _append_actions_at(
     return len(to_add)
 
 
+# `dedupe_key`s that are a vote's place in a list, not an identity: CA's is the bill's vote
+# page plus `#0`, `#1`... and the numbers move when a vote is added or dropped (AB 1685 `#6`
+# was "Set For Hearing" on 06-30, later "Placed on suspense file" on 08-03). Readers skip the
+# same keys (POSITIONAL_DEDUPE_KEYS in actions/govbot/src/logs_jsonl.rs).
+POSITIONAL_DEDUPE_KEYS = ("leginfo.legislature.ca.gov/faces/billVotesClient.xhtml",)
+
+
+def _dedupe_key(vote: dict[str, Any]) -> str:
+    key = str(vote.get("dedupe_key") or "").strip()
+    return "" if any(p in key for p in POSITIONAL_DEDUPE_KEYS) else key
+
+
+def _key_form(key: str) -> str:
+    """A dedupe_key's form: its website for a URL, else "" (NC's "[H]-285")."""
+    _, sep, rest = key.partition("://")
+    return re.split(r"[/?#]", rest, maxsplit=1)[0].lower() if sep else ""
+
+
 def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """The last line recording the same vote, or None."""
+    """The last line recording the same vote, or None. Two votes that both carry a
+    `dedupe_key` are the same exactly when it matches: IL's 2026-12-05 re-scrape
+    renamed committee motions ("Executive" -> "Do Pass"), and matched on the motion
+    7,082 corrections were logged as second votes. Two different keys of one form are
+    two votes (IL HB 4340: two committee roll call PDFs of a day with equal counts); a
+    key that changed form is the scraper renaming its keys (NC moved from `[H]-285` to
+    the transcript's URL), and the vote is matched as before. Readers apply the same
+    rule (actions/govbot/src/logs_jsonl.rs, vote_identity)."""
+    key = _dedupe_key(vote)
     identifier, fallback = vote_keys(vote)
     for line in reversed(existing):
-        other_id, other_fallback = vote_keys(line.get("vote_event") or {})
+        other = line.get("vote_event") or {}
+        other_key = _dedupe_key(other)
+        if key and other_key:
+            if key == other_key:
+                return line
+            if _key_form(key) == _key_form(other_key):
+                continue
+        other_id, other_fallback = vote_keys(other)
         if (identifier and other_id and identifier == other_id) or fallback == other_fallback:
             return line
     return None
 
 
-def append_votes(bill_dir: Union[str, Path], new_lines: Iterable[dict[str, Any]], state: Optional[str] = None) -> int:
+def vote_key_finding(
+    existing: list[dict[str, Any]],
+    vote: dict[str, Any],
+    match: Optional[dict[str, Any]],
+    tonight_keys: frozenset = frozenset(),
+) -> Optional[dict[str, Any]]:
+    """A sign that a state's dedupe_key stopped meaning one roll call, or None. `match` is
+    what _find_vote found for `vote` in `existing`; `tonight_keys` are the keys in tonight's
+    scrape of the bill. Two signs, each seen once (the next night the key matches its own line):
+    - "renamed_key": a new key of the same form as a logged one, on an identical vote, and
+      the old key is gone from tonight's scrape. The scraper renamed its keys on the same
+      website (http to https, a path change), and readers would read the vote twice
+      (different keys of one form are two votes). Two real votes with identical substance
+      would both be in tonight's scrape, so they are not taken for a rename.
+    - "key_names_another_vote": the key matched a logged vote of another day, motion and
+      counts. The key is a place in a list that moved (CA's "#6"; NY's holds "Vote N", the
+      vote's place among the day's), and the correction merges two votes. A move within
+      one day is not caught: a same-day motion and count change is also how real
+      corrections look (IL renamed motions, NY fixed member lists).
+    """
+    key = _dedupe_key(vote)
+    if not key:
+        return None
+    if match is None:
+        substance = vote_substance(vote)
+        for line in existing:
+            other = line.get("vote_event") or {}
+            other_key = _dedupe_key(other)
+            if other_key and other_key != key and other_key not in tonight_keys \
+                    and _key_form(other_key) == _key_form(key) and vote_substance(other) == substance:
+                return {"kind": "renamed_key", "id": line.get("id"), "old_key": other_key, "new_key": key}
+        return None
+    other = match.get("vote_event") or {}
+    day = lambda v: str(v.get("start_date") or "")[:10]
+    counts = lambda v: sorted(json.dumps(c, sort_keys=True) for c in v.get("counts") or [])
+    if _dedupe_key(other) == key and day(other) != day(vote) and _squash(other.get("motion_text")) != _squash(vote.get("motion_text")) and counts(other) != counts(vote):
+        return {"kind": "key_names_another_vote", "id": match.get("id"), "key": key,
+                "was": f"{day(other)} {_squash(other.get('motion_text'))}", "now": f"{day(vote)} {_squash(vote.get('motion_text'))}"}
+    return None
+
+
+def _vote_identity(vote: dict[str, Any]) -> Optional[tuple]:
+    key = _dedupe_key(vote)
+    if key:
+        return ("document", key)
+    identifier = str(vote.get("identifier") or "").strip()
+    day = str(vote.get("start_date") or "").strip()[:10]
+    if identifier and len(day) == 10:
+        return ("identifier", identifier, day, _squash(vote.get("motion_text")))
+    return None
+
+
+def read_votes(path: Union[str, Path]) -> list[dict[str, Any]]:
+    """Each roll call in a vote_event_logs.jsonl once, as its newest version, in the order
+    the roll calls first appeared. The newest line per id, and also one roll call when two
+    ids share a dedupe_key, or an identifier, day and motion (see _find_vote); two keys of
+    one form under one id stay two. The same reading as the govbot CLI
+    (actions/govbot/src/logs_jsonl.rs, read_jsonl): use it, not "distinct ids", to count votes."""
+    votes: list[dict[str, Any]] = []
+    identities: list[Optional[tuple]] = []
+    index_of: dict[str, int] = {}
+    identity_of: dict[tuple, int] = {}
+    for line in read_lines(path):
+        vote = line.get("vote_event") or {}
+        line_id = line.get("id")
+        identity = _vote_identity(vote)
+        at = index_of.get(line_id) if line_id is not None else None
+        if at is not None and identities[at] and identity and identities[at][0] == identity[0] == "document" \
+                and identities[at] != identity and _key_form(identities[at][1]) == _key_form(identity[1]):
+            at = None  # two documents of one form: two roll calls (IL HB 4340)
+        if at is None and identity is not None:
+            at = identity_of.get(identity)
+        if at is None:
+            at = len(votes)
+            votes.append(vote)
+            identities.append(identity)
+        votes[at] = vote
+        if line_id is not None:
+            index_of[line_id] = at
+        if identity is not None:
+            identity_of[identity] = at
+            identities[at] = identity
+    return votes
+
+
+def append_votes(
+    bill_dir: Union[str, Path],
+    new_lines: Iterable[dict[str, Any]],
+    state: Optional[str] = None,
+    findings: Optional[list[dict[str, Any]]] = None,
+) -> int:
     """Append new votes and corrections to the bill's vote_event_logs.jsonl.
 
     `new_lines` is every vote tonight's scrape holds for the bill, in one call
     (see select_new_votes for why). A vote whose last line matches tonight's
     scrape is skipped; one that changed is appended again under the same id (a
-    correction). Returns how many lines were added.
+    correction). Returns how many lines were added. Signs that a dedupe_key changed
+    meaning (vote_key_finding) go to `findings` when given.
     """
-    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state)
+    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state, findings=findings)
 
 
 def _append_votes_at(
-    path: Path, new_lines: Iterable[dict[str, Any]], keep_order: bool = False, state: Optional[str] = None
+    path: Path,
+    new_lines: Iterable[dict[str, Any]],
+    keep_order: bool = False,
+    state: Optional[str] = None,
+    findings: Optional[list[dict[str, Any]]] = None,
 ) -> int:
     existing = read_lines(path)
     taken = {line.get("id") for line in existing}
-    to_add = select_new_votes(existing, taken, new_lines, state)
+    to_add = select_new_votes(existing, taken, new_lines, state, findings=findings)
     _append(path, to_add, "vote_event", keep_order)
     return len(to_add)
 
@@ -501,6 +633,7 @@ def select_new_votes(
     new_lines: Iterable[dict[str, Any]],
     state: Optional[str] = None,
     skipped: Optional[list[dict[str, Any]]] = None,
+    findings: Optional[list[dict[str, Any]]] = None,
 ) -> list[dict[str, Any]]:
     """The lines of `new_lines` that are new votes or corrections of a vote in
     `existing` (the file's lines, in file order). `new_lines` is everything one
@@ -518,16 +651,22 @@ def select_new_votes(
        matches an earlier one: a real revert (DE SB 315 pass -> fail -> pass).
        Only one correction per vote per night.
     A version `SCRAPER_FAILURES[state]` flags is treated as not scraped; those go
-    to `skipped` when given."""
+    to `skipped` when given. Signs that a dedupe_key changed meaning
+    (vote_key_finding) go to `findings`, with the bill, when given."""
     new_lines = list(new_lines)
     test = SCRAPER_FAILURES.get(state or "")
     # Which logged vote each of tonight's versions is, and tonight's substances.
     tonight = [(_find_vote(existing, l["vote_event"]), vote_substance(l["vote_event"])) for l in new_lines]
+    tonight_keys = frozenset(_dedupe_key(l["vote_event"]) for l in new_lines) - {""}
     to_add: list[dict[str, Any]] = []
     for line in new_lines:
         vote = line["vote_event"]
         lines = existing + to_add
         match = _find_vote(lines, vote)
+        if findings is not None:
+            finding = vote_key_finding(lines, vote, match, tonight_keys)
+            if finding is not None:
+                findings.append({**finding, "bill": line.get("bill_id")})
         last = None
         if match is not None:
             last = next(l for l in reversed(lines) if l.get("id") == match["id"])
@@ -676,7 +815,7 @@ def legacy_jsonl_to_lines(
     file, so its id is the filename the old writer would have given it.
     """
     try:
-        raw_lines = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+        raw_lines = read_lines(path)
     except Exception:
         return None
     out = []

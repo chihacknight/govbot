@@ -172,7 +172,8 @@ jobs:
           WaitFor 'the daemon is gone' 30 { (Daemons).Count -eq 0 }
           WaitFor 'the task starts it again' 330 { (Daemons).Count -eq 1 }
           WaitFor 'status says it runs again' 30 { Running }
-          if (@(Select-String '"event":"start"' "$h\events.jsonl").Count -lt 3) { throw 'expected three start events' }
+          # status says "runs" once the daemon holds its lock; it logs "start" just after, so wait for it.
+          WaitFor 'three start events' 30 { @(Select-String '"event":"start"' "$h\events.jsonl").Count -ge 3 }
 
           & $govbot contribute service uninstall; if ($LASTEXITCODE) { exit 1 }
           WaitFor 'uninstall stops the daemon' 30 { (Daemons).Count -eq 0 -and -not (Running) }

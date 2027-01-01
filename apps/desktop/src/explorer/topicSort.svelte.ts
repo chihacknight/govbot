@@ -3,8 +3,8 @@
 // remembered on this computer, so a place where none of the built-in topics matched a bill
 // isn't offered again. A place is keyed by folder + code + its data's stamp: new data (a
 // download or update) can be sorted again.
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "../transport.ts";
+import { listen } from "../transport.ts";
 import { ISSUES, tagProgress } from "../politicians/mine.ts";
 import { sortedState, topicSetOf } from "./topics.ts";
 import { resetCatalogs } from "./catalogStore.ts";

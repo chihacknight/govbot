@@ -24,6 +24,7 @@ from collections import defaultdict
 
 import cause as cause_mod
 import settings as settings_mod
+from fetch import patch_fetched
 
 LIMIT_LINE = ("Limit: these checks catch what *we* lose (runs, updates, bills), not what the OpenStates "
               "scraper never collects. A quiet line means \"no problem this auditor can detect\", never \"verified\".")
@@ -45,6 +46,7 @@ FAILURE_WORDS = {
     "S3_SESSION_CONFIG": "the scraper doesn't know this session",
     "S4_SITE_STRUCTURE": "the scraper hit a KeyError (site layout changed?)",
     "S5_SITE_STRUCTURE": "the scraper hit a ValueError/IndexError (site layout changed?)",
+    "I1_NO_IMAGE": "the scraper's Docker image couldn't be pulled",
     "P1_SHRINKING_OUTPUT": "the scrape returned fewer bills than are saved, so nothing was committed",
     "UNKNOWN": "error not recorded",
 }
@@ -367,7 +369,9 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": [],
               # Repos added to / removed from jurisdictions.yml since the last run, and the items closed with them.
               "list_added": [], "list_removed": [], "closed_items": [], "list_first": None,
-              "renamed": []}
+              "renamed": [],
+              # Patched scrapers (our fix, until upstream releases it) and the ones staying local: the weekly section.
+              "patched": [], "local": []}
 
     repos = facts.get("repos") or []
     jur_error = facts.get("jurisdictions_error")
@@ -732,11 +736,12 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                   what=f"Ida offline? {names} waiting for a self-hosted runner since {ida_waiting[0][0][:16].replace('T', ' ')} UTC",
                   evidence=ida_waiting[0][2], check="whether Ida is on and her runners (ida-1…ida-4) are online")
 
+    _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
+
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
         if items[k].get("repo") in unreadable:
-            candidates.setdefault(k, {kk: items[k][kk] for kk in ("repo", "name", "kind", "since", "since_prefix", "count",
-                                                                  "what", "evidence", "check", "setting") if kk in items[k]})
+            candidates.setdefault(k, {kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
     for k, c in sorted(candidates.items()):
         if k in items:
             items[k].update(c, since=min(items[k]["since"], c["since"]), last_seen=now_s)
@@ -933,6 +938,128 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     if kept_list is not None:
         new_state["repos"] = dict(sorted(kept_list.items()))
     return new_state, report
+
+
+ITEM_FIELDS = ("repo", "name", "kind", "since", "since_prefix", "count", "what", "evidence", "check", "setting")
+# A fact not read today keeps the items that depend on it as they were (never cleared by a failed read).
+PATCH_ITEM_FACTS = {"pr_closed": ("pr",), "back": ("pr", "latest"), "rebase": ("files", "upstream"),
+                    "provenance": ("provenance",)}
+
+
+def _clean_days(seq, since):
+    """Scheduled runs on our fix after the day the stage began (a run earlier that day may predate the switch to our
+    image, or a rebuild), newest first: a run that updated (a fresh scrape with no failure
+    type, whether or not anything was new) counts; one that didn't (a fallback, any failure type such as the shrink
+    guard's P1_SHRINKING_OUTPUT, 0 bills) or failed ends the count; unknown and skipped neither count nor end it.
+    Returns the clean days (UTC dates, oldest first) and those runs."""
+    runs = []
+    for v in sorted((v for v in seq if v["scheduled"] and v["created_at"][:10] > since),
+                    key=lambda v: v["created_at"], reverse=True):
+        if v["result"] == "updated":
+            runs.append(v)
+        elif v["result"] in ("unknown", "skipped"):
+            continue
+        else:
+            break
+    return sorted({v["created_at"][:10] for v in runs}), runs
+
+
+def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report):
+    """The weekly "Patched scrapers" section, and Needs you only when a stage is ready to move or something needs a
+    decision (briefs/patched-scrapers.md; Tamara 12-30: also a PR closed without merging, a missing PROVENANCE.md, and
+    a session left at back). Checked daily, so an item opens on the day it's ready."""
+    for r in repos:
+        key, name = r["scraper"], r["name"]
+        if r.get("local_reason"):
+            report["local"].append({"name": name, "reason": r["local_reason"]})
+        p = r.get("patch")
+        if not p:
+            continue
+        cfg, src = cfgs[key], srcs[key]
+        f = r.get("patch_facts")
+        days = (dt.date.fromisoformat(audit_day) - dt.date.fromisoformat(p["since"])).days
+        row = {"name": name, "stage": p["stage"], "since": p["since"], "days": days, "patch": p, "facts": f,
+               "clean": None}
+        report["patched"].append(row)
+        if key in unreadable:  # its run history wasn't read: its items stay as they are (the general rule)
+            row["clean"] = "not checked"
+            continue
+        base = f"patch:{key}"
+
+        def item(kind, **kw):
+            candidate(f"{base}:{kind}", repo=key, name=name, kind=f"patch_{kind}", count=1, **kw)
+
+        stage = p["stage"]
+        # A read that failed is named in the daily log too, not only in Sunday's section (review #629, 1).
+        if f:
+            report["unreadable"] += [f"{name}: patch {fact}: {e}" for fact, e in sorted((f.get("errors") or {}).items())]
+        elif stage in patch_fetched():
+            report["unreadable"].append(f"{name}: patch facts not read")
+        # Facts expected but missing (a facts file from before this section) count as not read; a stage that isn't
+        # fetched (test, back) has none to miss, so its fact items clear (e.g. "ready to go back" once at back).
+        unread = set(f.get("errors") or {}) if f else (set(sum(PATCH_ITEM_FACTS.values(), ())) if stage in patch_fetched()
+                                                       else set())
+        for kind, needs in PATCH_ITEM_FACTS.items():
+            k = f"{base}:{kind}"
+            if k in items and unread & set(needs):
+                candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
+
+        if stage == "running-patched":
+            if r["schedule"] == "manual":
+                row["clean"] = "manual"  # no scheduled runs to count: never "ready for upstream"
+            else:
+                clean, runs = _clean_days(verdicts.get(key, {}).values(), p["since"])
+                row["clean"] = len(clean)
+                need = cfg["patch_clean_days"]
+                if len(clean) >= need:
+                    reached = min(v["created_at"] for v in runs if v["created_at"][:10] == clean[need - 1])
+                    item("upstream", since=reached,
+                         what=f"{name}: ready for upstream: {len(clean)} days with a clean scheduled run on our fix, "
+                              f"after {p['since']} (the day running-patched began)",
+                         evidence=runs[0].get("html_url"),
+                         # Tamara, 12-30: nothing goes to OpenStates until a fix has run 3 clean days and been checked
+                         check="those days' data in the data repo (the new data is there, nothing else changed); then "
+                               "open our own issue (tamara-builds) with the test and running-patched results, then the "
+                               "PR; then `stage: upstream` (and `since`) in jurisdictions.yml",
+                         setting=_note(src, "patch_clean_days", cfg))
+        if stage == "back" and days > cfg["patch_back_days"]:
+            item("back_stage", since=f"{p['since']}T00:00:00Z",
+                 what=f"{name}: at stage back for {days} days (on OpenStates' image again since {p['since']})",
+                 evidence=f"https://github.com/{key}/actions/workflows/openstates-scrape.yml",
+                 check="the compared run on the default image; if it matches the current data, delete the patch entry "
+                       "from jurisdictions.yml and the session's folder on Ida",
+                 setting=_note(src, "patch_back_days", cfg))
+        if not f:
+            continue
+        pr, latest = f.get("pr"), f.get("latest")
+        if pr and pr["state"] == "closed" and not pr["merged"]:
+            item("pr_closed", since=pr["closed_at"] or now_s,
+                 what=f"{name}: our pull request {p['our_pr']} was closed without merging",
+                 evidence=pr.get("html_url"),
+                 check="the PR's last comments; then decide: rework it (a new PR, then update `our_pr`), or stay on our "
+                       "image without a PR for now (remove `our_pr`, `stage: upstream`; our issue stays open)")
+        if pr and pr["merged"] and latest and latest.get("contains_fix"):
+            item("back", since=max(pr["merged_at"] or now_s, latest["built_at"] or now_s),
+                 what=f"{name}: ready to go back: {p['our_pr']} merged {(pr['merged_at'] or '')[:10]} and in "
+                      f"openstates/scrapers:latest (built {(latest['built_at'] or '')[:10]})",
+                 evidence=pr.get("html_url"),
+                 check="`stage: back` with the default image (and GitHub's runner where it can), one run compared with "
+                       "the current data, then delete the entry")
+        changed = sorted((n, c) for n, c in (f.get("upstream") or {}).items() if c.get("changed"))
+        if changed:
+            oldest = min(changed, key=lambda x: x[1]["date"])  # since: when the rebase was first needed
+            newest = max(changed, key=lambda x: x[1]["date"])
+            item("rebase", since=oldest[1]["date"],
+                 what=f"{name}: rebase: upstream changed {', '.join(f'`{n}`' for n, _ in changed)} since our base "
+                      f"{p['base_upstream'][:9]} (newest {newest[1]['date'][:10]})",
+                 evidence=newest[1].get("html_url"),
+                 check="rebase `fork_branch` on upstream main, rebuild and pin the image, compare one run again, then "
+                       "update `fix_commit`, `base_upstream`, `docker_image` and `since` (the clean days start again)")
+        if f.get("provenance") is False:
+            item("provenance", since=now_s,
+                 what=f"{name}: {r['data']} has no PROVENANCE.md, which its README's notice links",
+                 evidence=f"https://github.com/{r['data']}",
+                 check="write it (sources, dates, known gaps), as govbot-data/ma-194th's")
 
 
 def _note(sources, name, cfg):

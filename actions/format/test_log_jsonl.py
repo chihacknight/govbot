@@ -23,8 +23,10 @@ def action(desc, date="2025-01-14T21:05:15+00:00", cls=None, org='~{"classificat
 
 
 def vote(motion="SF0001S2001: Amendment adopted", counts=((("yes", 20), ("no", 11))), identifier="",
-         start="2026-02-17T18:10:05+00:00", result="pass", rows=None, url="https://lso.wyoleg.gov/x"):
+         start="2026-02-17T18:10:05+00:00", result="pass", rows=None, url="https://lso.wyoleg.gov/x", dedupe_key=None):
+    extra = {"dedupe_key": dedupe_key} if dedupe_key else {}
     return {
+        **extra,
         "identifier": identifier,
         "motion_text": motion,
         "motion_classification": [],
@@ -279,6 +281,110 @@ class VoteLogTests(Tmp):
         self.assertEqual(self.add_votes(va + mt, seen=SEEN_2), 0)
         self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 4)
 
+    def test_a_renamed_motion_is_a_correction_when_the_roll_call_document_matches(self):
+        # IL HB 2146: the 2026-12-05 re-scrape named the committee motion "Do Pass", not "Executive".
+        pdf = "https://ilga.gov/Documents/legislation/votehistory/104/house/committeevotes/10400HB2146_42108.pdf"
+        self.add_votes([vote(motion="Executive", dedupe_key=pdf)])
+        self.assertEqual(self.add_votes([vote(motion="Do Pass", dedupe_key=pdf)], seen=SEEN_2), 1)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual(got[0]["id"], got[1]["id"])  # a correction, not a second vote
+        self.assertEqual(self.last_vote()["motion_text"], "Do Pass")
+
+    def test_two_roll_call_documents_are_two_votes_whatever_else_matches(self):
+        # IL HB 4340: two committee roll calls on one day with the same counts.
+        a = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340SCA5_47141.pdf"
+        b = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340_47142.pdf"
+        both = [vote(dedupe_key=a), vote(dedupe_key=b)]
+        self.assertEqual(self.add_votes(both), 2)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
+        self.assertEqual(self.add_votes(both, seen=SEEN_2), 0)
+
+    def test_a_re_keyed_copy_of_the_same_vote_is_the_same_vote(self):
+        # NC moved its keys from "[H]-285" to the roll call transcript's URL, with a
+        # correction (abstain became not voting).
+        abstain = [{"option": "abstain", "voter_name": "Cairns", "voter_id": '~{"name": "Cairns"}', "note": ""}]
+        self.add_votes([vote(dedupe_key="[H]-285", rows=abstain)])
+        url = "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285"
+        self.assertEqual(self.add_votes([vote(dedupe_key=url)], seen=SEEN_2), 1)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 1)
+
+    def test_a_key_that_is_a_place_in_a_list_is_not_an_identity(self):
+        # CA AB 1685: "#6" was one vote on 06-30 and another on 08-03, after the list moved.
+        ca = "http://leginfo.legislature.ca.gov/faces/billVotesClient.xhtml?bill_id=202520260AB1685#6"
+        self.add_votes([vote(motion="Set For Hearing [06-30-2026]", start="2026-06-30T07:00:00+00:00", dedupe_key=ca)])
+        self.add_votes([vote(motion="Placed on suspense file", start="2026-08-03T07:00:00+00:00", dedupe_key=ca)], seen=SEEN_2)
+        self.assertEqual(len({l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)}), 2)
+
+    def test_a_corrected_time_on_the_same_day_is_a_correction(self):
+        # Congress: Senate roll call 119-2 #182 moved from 09:40 to 21:40.
+        self.add_votes([vote(identifier="us-2026-upper-182", start="2026-06-22T09:40:00+00:00")])
+        self.assertEqual(self.add_votes([vote(identifier="us-2026-upper-182", start="2026-06-22T21:40:00+00:00")], seen=SEEN_2), 1)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual(got[0]["id"], got[1]["id"])
+
+    def test_read_votes_reads_each_roll_call_once_as_its_newest_version(self):
+        il = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340_47142.pdf"
+        il_2 = "https://ilga.gov/Documents/legislation/votehistory/104/senate/committeevotes/10400HB4340SCA5_47141.pdf"
+        ca = "http://leginfo.legislature.ca.gov/faces/billVotesClient.xhtml?bill_id=202520260AB1685#6"
+        line = lambda id_, **v: {"id": id_, "first_seen": SEEN_1, "chamber": "upper", "vote_event": {"motion_text": "m", "start_date": "2026-05-20", **v}}
+        path = self.bill / L.VOTE_EVENT_LOG_FILE
+        path.write_text("".join(json.dumps(l) + "\n" for l in [
+            line("a", motion_text="Executive", dedupe_key=il),                   # IL: renamed under a new id
+            line("b", motion_text="Executive", dedupe_key=il_2),                 # HB4340: same id as c, other PDF
+            line("b", motion_text="Executive", dedupe_key=il),                   # ...two roll calls under "b"
+            line("a~1", motion_text="Do Pass", dedupe_key=il),
+            line("n", motion_text="Second", dedupe_key="[H]-285"),               # NC: renamed key, same id
+            line("n", motion_text="Second", dedupe_key="https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285"),
+            line("c1", motion_text="Set For Hearing", dedupe_key=ca),            # CA: a moving position
+            line("c2", motion_text="Placed on suspense file", start_date="2026-08-03", dedupe_key=ca),
+            line("s1", identifier="us-2026-upper-182", start_date="2026-06-22T09:40:00+00:00"),  # Congress: time fix
+            line("s2", identifier="us-2026-upper-182", start_date="2026-06-22T21:40:00+00:00"),
+        ]), encoding="utf-8")
+        got = L.read_votes(path)
+        self.assertEqual([v["motion_text"] for v in got], ["Do Pass", "Executive", "Second", "Set For Hearing", "Placed on suspense file", "m"])
+        self.assertEqual(got[1]["dedupe_key"], il_2)
+        self.assertEqual(got[5]["start_date"], "2026-06-22T21:40:00+00:00")
+
+    def add_votes_noting(self, votes, seen=SEEN_1):
+        findings = []
+        L.append_votes(self.bill, [L.vote_event_line(v, seen) for v in votes], None, findings=findings)
+        return findings
+
+    def test_a_key_renamed_on_the_same_website_is_noted(self):
+        # The case the reader would split: a new key of the same form on an identical vote.
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key="http://ilga.gov/v/10400HB1_1.pdf")]), [])
+        found = self.add_votes_noting([vote(dedupe_key="https://ilga.gov/v/10400HB1_1.pdf")], seen=SEEN_2)
+        self.assertEqual([(f["kind"], f["old_key"], f["new_key"], f["bill"]) for f in found],
+                         [("renamed_key", "http://ilga.gov/v/10400HB1_1.pdf", "https://ilga.gov/v/10400HB1_1.pdf", "SF0001")])
+        # Once logged under its new key, the vote matches itself: noted once.
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key="https://ilga.gov/v/10400HB1_1.pdf")], seen="2026-09-30T10:00:00+00:00"), [])
+
+    def test_two_real_votes_with_identical_substance_are_not_a_rename(self):
+        # Both keys are still in tonight's scrape: two PDFs, not one renamed.
+        a, b = "https://ilga.gov/v/10400HB1_1.pdf", "https://ilga.gov/v/10400HB1_2.pdf"
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key=a)]), [])
+        self.assertEqual(self.add_votes_noting([vote(dedupe_key=a), vote(dedupe_key=b)], seen=SEEN_2), [])
+
+    def test_a_key_that_now_names_another_vote_is_noted(self):
+        # NY's key holds "Vote N", the vote's place among the day's: if it moved, one key
+        # would name another day's vote, with another motion and counts.
+        key = "https://nyassembly.gov/leg/?bn=A01260&term=2025&Floor%26nbspVotes=Y&default_fld=&leg_video=Assembly Vote - Vote 2"
+        self.add_votes_noting([vote(dedupe_key=key, motion="Third Reading", start="2026-01-12T00:00:00-05:00")])
+        moved = vote(dedupe_key=key, motion="Motion to Amend", start="2026-01-13T00:00:00-05:00", counts=(("yes", 80), ("no", 60)))
+        found = self.add_votes_noting([moved], seen=SEEN_2)
+        self.assertEqual([(f["kind"], f["was"], f["now"]) for f in found],
+                         [("key_names_another_vote", "2026-01-12 Third Reading", "2026-01-13 Motion to Amend")])
+
+    def test_ordinary_nights_note_nothing(self):
+        pdf = "https://ilga.gov/v/10400HB1_1.pdf"
+        self.assertEqual(self.add_votes_noting([vote(motion="Executive", dedupe_key=pdf), vote(motion="Other", dedupe_key="https://ilga.gov/v/10400HB1_2.pdf")]), [])
+        # Corrections as they come (IL renamed the motion; others fix counts or the date, one
+        # at a time; across 35 states' logs only CA's moved positions changed all three),
+        # a new vote, and NC's form change.
+        self.assertEqual(self.add_votes_noting([vote(motion="Do Pass", dedupe_key=pdf, start="2026-02-18T18:10:05+00:00"),
+                                                vote(motion="Third", dedupe_key="https://ilga.gov/v/10400HB1_3.pdf"),
+                                                vote(motion="Other", dedupe_key="[H]-2")], seen=SEEN_2), [])
+
     def test_two_roll_calls_on_one_motion_are_two_votes(self):
         # PA HB 1549: roll calls 649 and 650 on the same tabling motion, same time.
         self.add_votes([vote(counts=(("yes", 15), ("no", 8))), vote(counts=(("yes", 11), ("no", 14)), result="fail")])
@@ -475,6 +581,16 @@ class ConversionTests(unittest.TestCase):
             "20250114T210515Z.classification.introduction.upper",
             "20260921T000000Z_added_cosponsor_rep_regan_deering",
         ])
+
+    def test_a_line_break_character_in_an_old_jsonl_is_not_a_new_line(self):
+        # The old writer kept U+2028 as it is; split there, the file read as damaged and stayed.
+        line = L.action_line(action("Added\u2028Co-Sponsor", date="2026-09-21"), "SF0015", SOURCES, "2025", None)
+        old = self.bill / "logs" / L.ACTION_LOG_FILE
+        old.write_text(L.dumps({"action": line["action"], "bill_id": "SF0015"}) + "\n", encoding="utf-8")
+        stats = L.convert_bill(self.bill)
+        self.assertNotIn(str(old), stats.left_in_place)
+        self.assertFalse(old.exists())
+        self.assertIn("Added\u2028Co-Sponsor", (self.bill / L.ACTION_LOG_FILE).read_text(encoding="utf-8"))
 
     def test_unrecognised_line_leaves_the_old_jsonl_in_place(self):
         (self.bill / "logs" / L.ACTION_LOG_FILE).write_text('{"something": "else"}\n')

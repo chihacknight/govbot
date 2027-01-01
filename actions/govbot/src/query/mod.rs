@@ -17,6 +17,7 @@ pub mod audit;
 pub mod bill;
 pub mod names;
 pub mod ocd;
+pub mod passages;
 pub mod scan;
 
 use anyhow::Result;
@@ -44,6 +45,8 @@ pub enum QueryKind {
     Catalog,
     /// One bill in full, with its roll calls (see [`bill`]).
     Bill,
+    /// The passages of bill text that best answer a question (see [`passages`]).
+    Passages,
 }
 
 impl QueryKind {
@@ -55,6 +58,7 @@ impl QueryKind {
             "coverage" => Some(QueryKind::Coverage),
             "catalog" => Some(QueryKind::Catalog),
             "bill" => Some(QueryKind::Bill),
+            "passages" => Some(QueryKind::Passages),
             _ => None,
         }
     }
@@ -67,6 +71,7 @@ impl QueryKind {
             QueryKind::Coverage => "coverage",
             QueryKind::Catalog => "catalog",
             QueryKind::Bill => "bill",
+            QueryKind::Passages => "passages",
         }
     }
 }
@@ -130,9 +135,9 @@ pub struct Truncation {
 
 /// Run a query.
 pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
-    if matches!(request.kind, QueryKind::Catalog | QueryKind::Bill) {
+    if matches!(request.kind, QueryKind::Catalog | QueryKind::Bill | QueryKind::Passages) {
         anyhow::bail!(
-            "{} queries have their own shape: use `crate::index::catalog::run` or `query::bill::run`.",
+            "{} queries have their own shape: use `crate::index::catalog::run`, `query::bill::run` or `query::passages::run`.",
             request.kind.as_str()
         );
     }
@@ -202,8 +207,8 @@ pub fn run(request: &QueryRequest) -> Result<QueryResponse> {
         QueryKind::People => query_people(request)?,
         QueryKind::Coverage => (Vec::new(), 0, Vec::new()),
         // `run` bails for these before this point; they have their own entry points.
-        QueryKind::Catalog | QueryKind::Bill => {
-            unreachable!("`query catalog` and `query bill` bail before the shared query path")
+        QueryKind::Catalog | QueryKind::Bill | QueryKind::Passages => {
+            unreachable!("`query catalog`, `query bill` and `query passages` bail before the shared query path")
         }
     };
     caveats.extend(extra_caveats);

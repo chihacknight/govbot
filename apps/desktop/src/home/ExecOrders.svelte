@@ -2,7 +2,7 @@
   // Home, "Executive orders": the newest federal executive orders that touch the person's issues,
   // from the Federal Register (exec_orders.rs), each with its official page and PDF, and a
   // "(sources)" drawer that shows the query, the matching rule and every order counted.
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { openUrl } from "../transport.ts";
   import Sources from "./Sources.svelte";
   import { SHOWN, day, emptyLine, loadOrders, notCheckedLine, orderName, sections, type ExecOrders } from "./execOrders.ts";
 

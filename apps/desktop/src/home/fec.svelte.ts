@@ -3,7 +3,7 @@
 // (`donors_all`, an `fec` job). Money rows read their saved copies and reread them each time a
 // fetch ends (`fecRun.gen`). On the FEC's hourly limit the fetch stops, keeps what it got, and
 // tries again when the limit is up, while the window is open.
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../transport.ts";
 
 export type Member = { bioguide: string; chamber: string; state: string };
 

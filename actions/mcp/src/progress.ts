@@ -190,3 +190,20 @@ export function trackTag(
 
   return { stderr: onLine, stop: beat.stop };
 }
+
+/**
+ * Progress while a tuning tool waits for a state's bills to be scored (`govbot issues --score`).
+ * A big state takes minutes; a client that restarts its timeout on progress keeps waiting, and
+ * one that doesn't gets "still scoring" before its 60 s are up (see tune.ts). `progress` is
+ * elapsed seconds. Fed the CLI's stderr, it also names a first-run model download.
+ */
+export function trackScore(what: string, send: SendProgress, options: TrackerOptions = {}): Tracker {
+  let phase = what;
+  const beat = heartbeat(send, (elapsedMs) => ({ progress: elapsedMs / 1000, message: `${phase}: ${formatElapsed(elapsedMs)} so far` }), options);
+  const onLine = lineSplitter((line) => {
+    if (!/^Embedding files not found/.test(line)) return;
+    phase = `Downloading the local AI model (first time only), then ${what.charAt(0).toLowerCase()}${what.slice(1)}`;
+    beat.emit();
+  });
+  return { stderr: onLine, stop: beat.stop };
+}

@@ -358,6 +358,11 @@
       "session": "2026"
     },
     {
+      "repo": "govbot-archive/va-2026s1",
+      "state": "va",
+      "session": "2026S1"
+    },
+    {
       "repo": "govbot-archive/wi-2026s1",
       "state": "wi",
       "session": "2026S1"

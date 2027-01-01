@@ -21,18 +21,6 @@
 </div>
 </section>
 
-<section class="gl-powered" aria-labelledby="powered-h">
-<div class="gl-wrap">
-<h2 id="powered-h" class="gl-powered-h">Powered by</h2>
-<ul class="gl-powered-list">
-<li><a href="https://openstates.org" target="_blank" rel="noopener"><b>Open States</b></a><span>States and Congress</span></li>
-<li><a href="https://datamade.us" target="_blank" rel="noopener"><b>DataMade</b></a><span>Chicago City Council, with <a href="https://chicago.councilmatic.org" target="_blank" rel="noopener">Councilmatic</a></span></li>
-<li><a href="https://www.federalregister.gov" target="_blank" rel="noopener"><b>Federal Register</b></a><span>Executive orders</span></li>
-<li><a href="https://www.fec.gov" target="_blank" rel="noopener"><b>FEC.gov</b></a><span>Campaign money</span></li>
-</ul>
-</div>
-</section>
-
 <section class="gl-proof" aria-label="Govbot's values">
 <div class="gl-wrap gl-proof-grid gl-proof-3">
 <div class="gl-proof-cell"><span class="gl-num is-word">Data You Can Trust</span><span class="gl-num-label">Govbot always gives you the source. Every vote and bill links to its official record.</span></div>
@@ -64,8 +52,8 @@
 </div>
 <div class="gl-pcard">
 <h3 class="gl-h3">Track the issues you care about</h3>
-<p class="gl-p">For activists and organizers: follow bills by topic and get an update every time one moves. Our social media trackers do this for 13 topics, posting each new bill on Bluesky, Threads, Instagram and X.</p>
-<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="made-with/">See the trackers</a><a class="gl-btn gl-btn-ghost" href="https://bsky.app/profile/govboteducation.bsky.social" target="_blank" rel="noopener">Follow on Bluesky ↗</a></div>
+<p class="gl-p">For activists and organizers: follow bills by topic and get an update every time one moves. Our social media trackers do this for several topics, posting each new bill on Bluesky, Threads, Instagram and X.</p>
+<div class="gl-btns"><a class="gl-btn gl-btn-ghost" href="https://socialmediatracker.getgovbot.org/" target="_blank" rel="noopener">See the trackers ↗</a><a class="gl-btn gl-btn-ghost" href="https://bsky.app/profile/govboteducation.bsky.social" target="_blank" rel="noopener">Follow on Bluesky ↗</a></div>
 </div>
 <div class="gl-pcard">
 <h3 class="gl-h3">Build civic websites</h3>

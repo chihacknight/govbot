@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::{blocking, data_dir, workspace};
 use crate::jobs::{self, Spec};
+use crate::host::Host;
 
 /// Where the council's bills are read from (`govbot audit --ward` reads the same folder).
 fn chicago_dir() -> PathBuf {
@@ -98,7 +99,7 @@ pub async fn data_sources() -> Result<Value, String> {
 /// Delete the Chicago council copy, as a job (it can't be cancelled half way). The bills are not
 /// downloaded by `govbot clone` yet, so this removes the folder itself; only that one folder.
 #[tauri::command]
-pub async fn remove_chicago(app: tauri::AppHandle) -> Result<String, String> {
+pub async fn remove_chicago(app: Host) -> Result<String, String> {
     blocking(move || {
         let spec = Spec {
             kind: "remove",

@@ -41,7 +41,7 @@ fn index_bills_reports_diff_then_nothing_after_commit() {
         tmp.path(),
     );
 
-    insta::assert_json_snapshot!("counts", index(tmp.path(), &[]));
+    insta::assert_json_snapshot!("counts", index(tmp.path(), &["--dry-run"]));
     let first = index(tmp.path(), &["--commit-manifest", "--ids"]);
     insta::assert_json_snapshot!("ids", first);
 

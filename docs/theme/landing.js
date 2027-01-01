@@ -218,7 +218,7 @@
         return !isNaN(t) && t >= now - MS_DAY && x.status !== "canceled";
       }).sort(function (a, b) { return String(a.scheduled_iso).localeCompare(String(b.scheduled_iso)); }).slice(0, 3);
       if (!up.length) {
-        hearingsEl.innerHTML = stateHtml("empty", "No hearings scheduled right now", "Follow a state to hear when one opens.", HEARINGS, "Browse all hearings");
+        hearingsEl.innerHTML = stateHtml("empty", "No hearings scheduled right now", "Follow a jurisdiction to hear when one opens.", HEARINGS, "Browse all hearings");
         return;
       }
       hearingsEl.innerHTML = up.map(function (x) {
@@ -1118,14 +1118,14 @@
     function sync() {
       var codes = pickedCodes(), n = codes.length;
       go.disabled = !n;
-      go.textContent = n > 1 ? "Download " + n + " states (CSV)" : "Download selected (CSV)";
+      go.textContent = n > 1 ? "Download " + n + " jurisdictions (CSV)" : "Download selected (CSV)";
       clear.hidden = !n;
-      if (!n) { meta.textContent = "Pick one or more states."; return; }
+      if (!n) { meta.textContent = "Pick one or more jurisdictions."; return; }
       var rows = 0, bytes = 0;
       codes.forEach(function (c) { rows += byCode[c].rows || 0; bytes += byCode[c].bytes || 0; });
       // Name the picks (they may be scrolled out of the list), up to 3; more reads "N states".
       var names = codes.map(function (c) { return byCode[c].name; });
-      meta.textContent = (n <= 3 ? names.join(", ") : n + " states") + " · " + fmt(rows) + " bills" + (bytes ? " · " + mb(bytes) : "");
+      meta.textContent = (n <= 3 ? names.join(", ") : n + " jurisdictions") + " · " + fmt(rows) + " bills" + (bytes ? " · " + mb(bytes) : "");
     }
     function applyFilter() {
       var q = (filter.value || "").trim().toLowerCase(), shown = 0;
@@ -1139,7 +1139,7 @@
     function fill(m) {
       list.textContent = "";
       var js = (m && m.jurisdictions) || [];
-      if (!js.length) { list.append(el("p", "gl-data-none", "The list of states couldn't load. The all-bills download above still works.")); return; }
+      if (!js.length) { list.append(el("p", "gl-data-none", "The list of jurisdictions couldn't load. The all-bills download above still works.")); return; }
       js.slice().sort(function (a, b) { return (a.name || a.jurisdiction).localeCompare(b.name || b.jurisdiction); })
         .forEach(function (j) {
           var c = j.jurisdiction; byCode[c] = { name: j.name || c.toUpperCase(), rows: j.rows, bytes: j.bytes, file: j.file };
@@ -1152,7 +1152,7 @@
           lab.append(cb, flag, el("span", "gl-data-st-name", byCode[c].name), el("span", "gl-data-st-n", fmt(j.rows)));
           list.append(lab);
         });
-      var none = el("p", "gl-data-none", "No state matches."); none.hidden = true; list.append(none);
+      var none = el("p", "gl-data-none", "No jurisdiction matches."); none.hidden = true; list.append(none);
       if (m.all) document.getElementById("dl-all-meta").textContent = "CSV in a zip · " + fmt(m.all.rows) + " bills · " + mb(m.all.bytes);
       applyFilter(); sync();
     }

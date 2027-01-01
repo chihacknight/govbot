@@ -203,6 +203,7 @@ The primary data structure for all bills. Includes all bill information plus pro
   ],
   "_processing": {
     "logs_latest_update": "ISO 8601 datetime",
+    "content_latest_update": "ISO 8601 datetime (optional)",
     "text_extraction_latest_update": "ISO 8601 datetime (optional)"
   }
 }
@@ -377,11 +378,25 @@ three guards (`utils/bill_guards.py`, `merge_actions` in `utils/processing_track
 `vote_event` is the OpenStates vote event as published (minus the scraper's `_id`
 and `scraped_at`).
 
-**Same vote:** same roll-call `identifier`, `start_date` and motion when both have an
-identifier (the identifier alone isn't enough: VA puts the bill's document number on
-every procedural entry, MT gives a committee vote and the floor vote one id); otherwise same
-`start_date`, motion, chamber and counts (date + motion + chamber alone is not
-unique: PA HB 1549 had two roll calls on one motion at the same moment).
+**Same vote:** when both carry the scraper's `dedupe_key` (Open States' own identity for
+a roll call; IL's is the roll call's PDF), the same key; two different keys of one form (the same website,
+or neither a URL) are two votes (IL HB 4340: two committee roll call PDFs on one day with
+equal counts), while a key that changed form is a rename (NC moved `[H]-285` to the
+transcript's URL) and the other rules decide. CA's key is the vote's
+place on the bill's page (`#0`, `#1`...), which moves, so it is not used. NY's holds
+"Vote N", the vote's place among the day's votes, and could move the same way (not seen
+yet). The writer notes both risks, a key renamed on the same website (which the rule would
+split) and a key that now names another vote, in `.windycivi/errors/vote_key_changes.json`
+for the daily digest. Otherwise the same
+roll-call `identifier`, day and motion when both have an identifier (the identifier alone
+isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
+committee vote and the floor vote one id; the day, not the time, since Congress corrected a
+Senate vote from 09:40 to 21:40); otherwise same `start_date`, motion, chamber and counts
+(date + motion + chamber alone is not unique: PA HB 1549 had two roll calls on one motion
+at the same moment). Readers apply the same rule (`vote_identity` in
+`actions/govbot/src/logs_jsonl.rs`), so a correction an older writer logged under a second
+id (IL's 2026-12-05 re-scrape renamed committee motions, "Executive" to "Do Pass", 7,082
+roll calls) is still read once, as its newest version.
 
 **Corrections:** when a later scrape changes a vote's substance (result, counts,
 member votes), the corrected vote is appended as a new line with the
@@ -663,13 +678,34 @@ All processed data includes `_processing` fields to track when updates occurred.
 {
   "_processing": {
     "logs_latest_update": "ISO 8601 datetime",
+    "content_latest_update": "ISO 8601 datetime (optional)",
     "text_extraction_latest_update": "ISO 8601 datetime (optional)"
   }
 }
 ```
 
 - **logs_latest_update**: When log files were last created/updated
+- **content_latest_update**: The last night a field the substance builder reads (title, other_titles, subject,
+  abstracts, citations, versions, documents) changed from the bill as it was before the night's run, with or
+  without a new action (other_titles compared without regard to order). Absent until one does. Extract
+  rebuilds the bill's `substance.jsonl` when it differs from `text_extraction_from_content_update`, the one it
+  recorded at the bill's last extraction
 - **text_extraction_latest_update**: When bill text was last extracted
+- **substance_rebuild** (two-branch repos, written by extract): the rebuild token(s) the bill's `substance.jsonl`
+  was last built under (`all:<token> <state>:<token>`, from states.json's `_rebuild` and the state's `rebuild`). When
+  a PR changes a token, extract rebuilds every bill of that state (or every state) once, from its originals on
+  `files`, downloading nothing. A token for some sessions only (`{"*": <as before>, "222": <new>}`) is recorded with
+  the session (`nj/222:<token>`) and rebuilds those sessions only; a map without `"*"` is refused. Rebuilds run
+  after the run's new and changed bills. Absent while no token is set
+- **substance_rebuild_failed** (two-branch repos, written by extract): the token a rebuild of this bill failed
+  under (the builder failed on the bill alone, and built another bill of its session). Its `substance.jsonl`
+  stays the one from before; it's an error the night it fails and isn't rebuilt again for that token. Removed when
+  the bill is next built
+- **text_extraction_from_content_update** (two-branch repos, written by extract): the `content_latest_update` of
+  the version last extracted (`""` if it had none). `versions-not-held` instead means a rebuild found versions in
+  the bill's metadata that `files` holds no copy of: the next normal extract takes the bill down the full path
+  once, tries to download them and writes the real value back. If a download fails but the bill holds another
+  version, the bill counts as extracted: the missing version waits for the bill to change or the next token
 
 ### Action-Level Processing
 

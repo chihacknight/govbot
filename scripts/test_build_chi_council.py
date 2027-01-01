@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_chi_council as m  # noqa: E402
 
 SCHEMA = """
-create table legislativesession(id text, identifier text);
+create table legislativesession(id text, identifier text, start_date text);
 create table bill(id text, identifier text, title text, classification text, subject text, from_organization_id text, legislative_session_id text, extras text);
 create table billaction(id text, description text, date text, classification text, "order" int, bill_id text, organization_id text, extras text);
 create table billsponsorship(id text, name text, entity_type text, "primary" int, classification text, bill_id text, organization_id text, person_id text);
@@ -37,7 +37,7 @@ def test_convert():
         db = sqlite3.connect(t / "c.db")
         db.executescript(SCHEMA)
         db.executescript("""
-insert into legislativesession values ('s1','2023'),('s0','2019');
+insert into legislativesession(id, identifier) values ('s1','2023'),('s0','2019');
 insert into bill values ('b1','O2026-0001','Parking ordinance','["ordinance"]','["PARKING"]','o','s1','{"routine": false, "matter_id": "GUID-1"}'),('b0','O2018-1','Old','[]','[]','o','s0','{}');
 insert into billaction values ('a1','Introduced','2026-01-05','["introduction"]',0,'b1','o','{}');
 insert into billsponsorship values ('p1','Quinn, Marty','person',1,'Primary','b1',null,'ocd-person/q');

@@ -310,6 +310,31 @@ pub fn clone_or_pull_repo_quiet(
     token: Option<&str>,
     quiet: bool,
 ) -> Result<&'static str> {
+    clone_or_pull_targets(&repo_targets(locale), repos_dir, token, quiet)
+}
+
+/// Whether a failed clone means the repository isn't there, as opposed to a connection that
+/// failed: the server answered, with a 404 (what GitHub says to a valid token) or by asking for
+/// a login (what it says without one, and again to a token it doesn't accept). libgit2 has no
+/// code of its own for most of these, and on Windows its wording differs, so this reads the text.
+fn repo_is_missing(e: &git2::Error) -> bool {
+    let text = e.message();
+    e.code() == git2::ErrorCode::Auth
+        || (e.class() == git2::ErrorClass::Http
+            && (text.ends_with("status code: 401")
+                || text.ends_with("status code: 404")
+                || text.contains("authentication replays")))
+}
+
+/// [`clone_or_pull_repo_quiet`] for a given list of repositories. An optional one that isn't
+/// there yet is skipped, and said so even when `quiet`: the state is missing a session. One that
+/// failed for another reason doesn't stop the ones after it, but the whole is then an error.
+fn clone_or_pull_targets(
+    targets: &[RepoTarget],
+    repos_dir: &Path,
+    token: Option<&str>,
+    quiet: bool,
+) -> Result<&'static str> {
     let rank = |a: &str| match a {
         "recloned" => 3,
         "clone" => 2,
@@ -317,23 +342,61 @@ pub fn clone_or_pull_repo_quiet(
         _ => 0,
     };
     let mut action = "no_updates";
-    for target in repo_targets(locale) {
-        match clone_or_pull_target(&target, repos_dir, token, quiet) {
+    let mut failed = Vec::new();
+    for target in targets {
+        match clone_or_pull_target(target, repos_dir, token, quiet) {
             Ok(a) => {
                 if rank(a) > rank(action) {
                     action = a;
                 }
             }
-            Err(e) if target.optional && !repos_dir.join(&target.folder).exists() => {
+            Err(Error::NotDownloaded(repos)) if target.optional => {
                 // A session pair named in jurisdictions.yml but not created yet.
-                if !quiet {
-                    eprintln!("Skipping {} (not available yet): {}", target.path, e);
+                if repos.iter().all(|(_, e)| repo_is_missing(e)) {
+                    eprintln!("{} not downloaded: not available yet", target.path);
+                } else {
+                    failed.extend(repos);
                 }
             }
             Err(e) => return Err(e),
         }
     }
-    Ok(action)
+    if failed.is_empty() { Ok(action) } else { Err(Error::NotDownloaded(failed)) }
+}
+
+/// Clone `target` into `target_dir`; with `windows_layout`, bare into `<target_dir>/.git` (govbot
+/// writes the files itself, see checkout.rs: git can't check out the ':' names there).
+///
+/// A failed clone leaves no folder behind that wasn't there before: a leftover one would make a
+/// repo that was never downloaded look like a broken clone. libgit2 clears what it made; the
+/// folder around `.git` is ours to remove.
+fn clone_into_folder(
+    target: &RepoTarget,
+    target_dir: &Path,
+    builder: &mut RepoBuilder,
+    windows_layout: bool,
+) -> Result<()> {
+    builder.bare(windows_layout);
+    let clone_into = if windows_layout { target_dir.join(".git") } else { target_dir.to_path_buf() };
+    let mut made_folder = false;
+    if windows_layout {
+        // libgit2 makes only the last folder of the path on Windows.
+        if let Some(parent) = target_dir.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        match std::fs::create_dir(target_dir) {
+            Ok(()) => made_folder = true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+
+    let cloned = builder.clone(&target.url, &clone_into).map(drop);
+    if cloned.is_err() && made_folder {
+        // remove_dir takes only an empty folder, so this can't delete anyone's files.
+        let _ = std::fs::remove_dir(target_dir);
+    }
+    cloned.map_err(|e| Error::NotDownloaded(vec![(target.path.clone(), e)]))
 }
 
 /// Clone or pull one repository into its folder.
@@ -344,7 +407,6 @@ fn clone_or_pull_target(
     token: Option<&str>,
     quiet: bool,
 ) -> Result<&'static str> {
-    let clone_url = target.url.clone();
     let repo_name = target.folder.clone();
     let repo_path = target.path.clone();
     let target_dir = repos_dir.join(&repo_name);
@@ -435,22 +497,8 @@ fn clone_or_pull_target(
     let mut builder = RepoBuilder::new();
     builder.fetch_options(fetch_options);
 
-    // The Windows layout clones bare into <folder>/.git, and govbot writes the files
-    // itself (see checkout.rs): git can't check out the ':' names there.
     let windows_layout = cfg!(windows);
-    builder.bare(windows_layout);
-    let clone_into = if windows_layout { target_dir.join(".git") } else { target_dir.clone() };
-    if windows_layout {
-        // libgit2 makes only the last folder of the path on Windows.
-        std::fs::create_dir_all(&target_dir)?;
-    }
-
-    builder.clone(&clone_url, &clone_into).map_err(|e| {
-        Error::Config(format!(
-            "Failed to shallow clone repository {}: {}",
-            repo_path, e
-        ))
-    })?;
+    clone_into_folder(target, &target_dir, &mut builder, windows_layout)?;
 
     // After cloning, check if we need to set HEAD to main or master
     let repo = Repository::open(&target_dir)
@@ -1098,12 +1146,31 @@ fn remove_dir_all_robust(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Delete every local clone of a locale (its local folders only; nothing remote)
+/// Delete every local clone of a locale (its local folders only; nothing remote), and what
+/// `govbot index` and `govbot tag` built from each (see [`delete_index_of`]).
 pub fn delete_repo(locale: &str, repos_dir: &Path) -> Result<()> {
     for folder in repo_folders(locale) {
         delete_folder(&folder, repos_dir)?;
+        // The index is rebuilt from the data, so failing to remove it (a file held open on
+        // Windows) must not stop the delete halfway through a state: say so and go on.
+        if let Err(e) = delete_index_of(&folder, repos_dir) {
+            eprintln!("⚠️  {e}; remove it by hand or run `govbot delete` again.");
+        }
     }
     Ok(())
+}
+
+/// Removes `<data>/index/<folder>/` (the data folder is `repos_dir`'s parent): the search index,
+/// its vectors, the catalog cache and tag vectors, all built from that one clone, so they go with
+/// it. Left behind, they took disk space and nothing read them. Also removes one left by an
+/// older govbot whose clone is already gone. The index folder's shared files (`index.lock`,
+/// `events.jsonl`, `_issues/`) are not a repo's and stay.
+fn delete_index_of(folder: &str, repos_dir: &Path) -> Result<()> {
+    let dir = repos_dir.parent().unwrap_or(repos_dir).join("index").join(folder);
+    if !dir.exists() {
+        return Ok(());
+    }
+    remove_dir_all_robust(&dir).map_err(|e| Error::Config(format!("Failed to delete the search index of {folder}: {e}")))
 }
 
 /// Delete one local clone folder under repos_dir
@@ -1161,6 +1228,148 @@ fn delete_folder(repo_name: &str, repos_dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod part_tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_state_deletes_its_index_too() {
+        let data = tempfile::tempdir().unwrap();
+        let (repos, index) = (data.path().join("repos"), data.path().join("index"));
+        let folders = repo_folders("wy");
+        // The first folder cloned and indexed; the second gone, but its index left by an older
+        // govbot; another state's index and the index folder's own files.
+        std::fs::create_dir_all(repos.join(&folders[0]).join("files")).unwrap(); // no `:`: Windows can't hold it
+        for f in &folders[..2] {
+            std::fs::create_dir_all(index.join(f).join("bills/bm25-k")).unwrap();
+        }
+        std::fs::create_dir_all(index.join("il-legislation/bills")).unwrap();
+        std::fs::write(index.join("index.lock"), "").unwrap();
+        std::fs::write(index.join("events.jsonl"), "").unwrap();
+
+        delete_repo("wy", &repos).unwrap();
+
+        assert!(!repos.join(&folders[0]).exists());
+        assert!(!index.join(&folders[0]).exists() && !index.join(&folders[1]).exists());
+        assert!(index.join("il-legislation/bills").exists(), "another state's index stays");
+        assert!(index.join("index.lock").exists() && index.join("events.jsonl").exists());
+    }
+
+    /// A repository that doesn't exist (yet), as a clone target.
+    fn missing_target(dir: &Path, name: &str) -> RepoTarget {
+        let mut target = repo_targets("wy").remove(0);
+        target.url = format!("file://{}", dir.join("nowhere").join(name).display());
+        target.path = format!("govbot-data/{name}");
+        target.folder = name.to_string();
+        target.optional = true;
+        target
+    }
+
+    #[test]
+    fn a_failed_clone_leaves_no_new_folder_in_either_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        for windows_layout in [true, false] {
+            // `repos` isn't there yet either, as on a first download.
+            let target_dir = dir.path().join(format!("repos-{windows_layout}")).join("mo-2027");
+            let target = missing_target(dir.path(), "mo-2027");
+            let e = clone_into_folder(&target, &target_dir, &mut RepoBuilder::new(), windows_layout).unwrap_err();
+            assert!(e.to_string().contains("govbot-data/mo-2027"), "{e}");
+            assert!(!target_dir.exists(), "windows_layout: {windows_layout}");
+        }
+    }
+
+    #[test]
+    fn a_failed_clone_keeps_a_folder_that_was_there() {
+        let dir = tempfile::tempdir().unwrap();
+        for windows_layout in [true, false] {
+            let target = missing_target(dir.path(), "mo-2027");
+            let empty = dir.path().join(format!("empty-{windows_layout}"));
+            let full = dir.path().join(format!("full-{windows_layout}"));
+            std::fs::create_dir_all(&empty).unwrap();
+            std::fs::create_dir_all(full.join(".git")).unwrap();
+            std::fs::write(full.join("notes.txt"), "mine").unwrap();
+            std::fs::write(full.join(".git/other-clone"), "mine").unwrap();
+            for folder in [&empty, &full] {
+                clone_into_folder(&target, folder, &mut RepoBuilder::new(), windows_layout).unwrap_err();
+                assert!(folder.exists(), "windows_layout: {windows_layout}");
+            }
+            assert_eq!(std::fs::read_to_string(full.join("notes.txt")).unwrap(), "mine");
+            assert_eq!(std::fs::read_to_string(full.join(".git/other-clone")).unwrap(), "mine");
+        }
+    }
+
+    /// A web server that answers every request with `status`, as GitHub does for a repository
+    /// that doesn't exist: 401 without a token, 404 with one. Returns its address.
+    fn server_answering(status: &'static str) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().map_while(|s| s.ok()) {
+                let mut lines = BufReader::new(&stream).lines().map_while(|l| l.ok());
+                while lines.next().is_some_and(|l| !l.is_empty()) {}
+                let _ = write!(
+                    &stream,
+                    "HTTP/1.1 {status}\r\nWWW-Authenticate: Basic realm=\"GitHub\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        url
+    }
+
+    /// An address nothing listens on: the connection is refused.
+    fn no_server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    }
+
+    #[test]
+    fn a_missing_repo_is_told_from_a_failed_connection_on_every_system() {
+        use git2::{ErrorClass, ErrorCode};
+        // libgit2's own words: http.c (Mac, Linux), then winhttp.c (Windows).
+        for (code, text) in [
+            (ErrorCode::Auth, "remote authentication required but no callback set"),
+            (ErrorCode::GenericError, "unexpected http status code: 404"),
+            (ErrorCode::GenericError, "too many redirects or authentication replays"),
+            (ErrorCode::GenericError, "request failed with status code: 401"),
+            (ErrorCode::GenericError, "request failed with status code: 404"),
+        ] {
+            assert!(repo_is_missing(&git2::Error::new(code, ErrorClass::Http, text)), "{text}");
+        }
+        for (class, text) in [
+            (ErrorClass::Http, "unexpected http status code: 503"),
+            (ErrorClass::Http, "request failed with status code: 429"),
+            (ErrorClass::Net, "failed to resolve address for github.com: Name or service not known"),
+            (ErrorClass::Os, "failed to send request: The operation timed out"),
+        ] {
+            assert!(!repo_is_missing(&git2::Error::new(ErrorCode::GenericError, class, text)), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_repo_that_is_not_there_yet_is_skipped_but_a_failed_connection_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let repos = dir.path().join("repos");
+        let at = |server: &str, name: &str| {
+            let mut target = missing_target(dir.path(), name);
+            target.url = format!("{server}/{name}.git");
+            target
+        };
+        let (no_token, token, down) = (server_answering("401 Unauthorized"), server_answering("404 Not Found"), no_server());
+
+        let missing = [at(&no_token, "mo-2027"), at(&token, "mo-2028")];
+        assert_eq!(clone_or_pull_targets(&missing, &repos, None, true).unwrap(), "no_updates");
+        // A token the server doesn't accept changes nothing.
+        assert_eq!(clone_or_pull_targets(&missing, &repos, Some("expired"), true).unwrap(), "no_updates");
+
+        // Every repo is tried; the error names the ones that failed, not the one not there yet.
+        let targets = [at(&down, "mo-2025"), at(&no_token, "mo-2027"), at(&down, "mo-2026")];
+        let e = clone_or_pull_targets(&targets, &repos, None, true).unwrap_err().to_string();
+        assert!(e.starts_with("not downloaded: govbot-data/mo-2025 (") && e.contains("; govbot-data/mo-2026 ("), "{e}");
+        assert!(!e.contains("mo-2027"), "{e}");
+
+        // One that must exist is an error even when it isn't there.
+        let mut first = at(&no_token, "mo-2027");
+        first.optional = false;
+        assert!(clone_or_pull_targets(&[first], &repos, None, true).is_err());
+    }
 
     #[test]
     fn the_token_goes_only_to_github_com() {

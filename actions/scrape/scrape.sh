@@ -125,7 +125,8 @@ touch "$AUTOSAVE_FLAG"
       if ! git diff --staged --quiet; then
         git commit -m "🔄 Auto-save in-progress scrape for ${STATE} - $(date -u +%Y-%m-%dT%H:%M:%SZ)" || true
         for i in 1 2 3; do
-          if git pull --no-rebase origin "${BRANCH}" 2>&1 && \
+          # Conflicts in _data resolve to this run's files; never commits conflict markers.
+          if bash "${SCRIPT_DIR}/merge_keep_scrape.sh" "${STATE}" "${BRANCH}" 2>&1 && \
              git push origin "${BRANCH}" 2>&1; then
             echo "✅ Auto-saved progress (attempt $i)"
             break
@@ -217,10 +218,35 @@ if [ "${STATE}" = "wi" ]; then
   RATE_FLAGS=(--rpm 40 --retry_wait 60)
 fi
 
+# Seconds to wait after a failed pull with no local image, before the 2nd and 3rd try: long
+# enough to ride out a short Docker Hub outage.
+PULL_WAITS=(${SCRAPE_PULL_WAITS:-60 180})
 for i in 1 2 3; do
   echo "::group::📥 docker pull ${DOCKER_IMAGE}"
-  docker pull ${DOCKER_IMAGE} || true
+  PULL_LOG="_working/docker-pull.log"
+  if docker pull ${DOCKER_IMAGE} 2>&1 | tee "$PULL_LOG"; then PULLED=true; else PULLED=false; fi
   echo "::endgroup::"
+  # A failed pull is fine when the image is already on this machine (that is how MA ran on
+  # Ida before the ghcr.io login). Without it nothing can run: say why, and let the job go
+  # red (action.yml) rather than pass on the nightly release's older data.
+  FAILURE_TYPE_OVERRIDE=""
+  if [ "$PULLED" = "false" ]; then
+    # Docker's reason, short enough for the 200-character summary: no URLs or digest, and
+    # of a long one the end, where the cause is. Never written to $SCRAPE_LOG: the checks on
+    # that log would take the registry's "403" for a block by the state's site.
+    PULL_REASON="$(tail -n 1 "$PULL_LOG" | sed -E 's/^Error response from daemon: //; s/(Get|Head) "[^"]*": //g; s/@sha256:[0-9a-f]+//g')"
+    if [ "${#PULL_REASON}" -gt 120 ]; then PULL_REASON="...${PULL_REASON: -117}"; fi
+    PULL_ERROR="could not pull ${DOCKER_IMAGE%%@*}: ${PULL_REASON}"
+    if docker image inspect ${DOCKER_IMAGE} >/dev/null 2>&1; then
+      echo "::warning title=docker pull failed::${PULL_ERROR}. Using the copy already on this machine."
+    else
+      FAILURE_TYPE_OVERRIDE="I1_NO_IMAGE"
+      echo "⚠️ ${PULL_ERROR} (try $i of 3)"
+      PULL_WAIT="${PULL_WAITS[$((i - 1))]:-}"
+      if [ "$i" -lt 3 ] && [ -n "$PULL_WAIT" ]; then sleep "$PULL_WAIT"; fi
+      continue
+    fi
+  fi
   if docker run \
       --dns 8.8.8.8 --dns 1.1.1.1 \
       -v "$(pwd)/_working/_data":/opt/openstates/openstates/_data \
@@ -357,6 +383,13 @@ elif [ "$exit_code" -eq 0 ] && [ "$COUNT_JSON" -gt 0 ]; then
     # Verify files were copied
     COPIED_COUNT=$(find "${OUTPUT_DIR}/_data/${STATE}" -type f -name '*.json' 2>/dev/null | wc -l | tr -d ' ')
     echo "✅ ${COPIED_COUNT} scraped files in ${OUTPUT_DIR}/_data/${STATE}/"
+    # _data/<state> is now this whole scrape, so the commit step merges with
+    # merge_keep_scrape.sh's exact mode. Set only here: on a shrink, a failure or a
+    # quiet session the folder is still the checkout's, and exact would undo whatever
+    # was pushed to it during the run.
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      echo "SCRAPE_REPLACED_DATA=true" >> "$GITHUB_ENV"
+    fi
   fi
 
   # Also create tarball for artifacts/releases, built from the already-copied
@@ -406,16 +439,23 @@ EVENT_COUNT=$(report_count event)
 JURISDICTION_COUNT=$(report_count jurisdiction)
 ORG_COUNT=$(report_count organization)
 
+# The first N lines of stdin. Unlike head it reads all of its input, so the command
+# writing to it never gets SIGPIPE: under pipefail, `echo "$ALL" | head -10` fails once
+# the text is bigger than a pipe (64 KB), and in an assignment that ends the script. NY,
+# CA and WI log that many warnings: their runs died here, before scrape-summary.json and
+# .windycivi/warning_history.json were written (found 2026-12-15).
+first() { awk -v n="$1" 'NR <= n'; }
+
 # Extract duration from "duration: H:MM:SS" pattern (bills scrape)
-DURATION=$(grep -A2 'bills scrape:' "$SCRAPE_LOG" 2>/dev/null | grep -oE 'duration:\s*[0-9:.]+' | grep -oE '[0-9:.]+$' | head -1 || echo "unknown")
+DURATION=$(grep -A2 'bills scrape:' "$SCRAPE_LOG" 2>/dev/null | grep -oE 'duration:\s*[0-9:.]+' | grep -oE '[0-9:.]+$' | first 1 || echo "unknown")
 
 # Extract errors - look for Python tracebacks and exceptions
 # First, find traceback blocks (multi-line)
-TRACEBACKS=$(grep -A 10 '^Traceback (most recent call last):' "$SCRAPE_LOG" 2>/dev/null | head -30 || echo "")
+TRACEBACKS=$(grep -A 10 '^Traceback (most recent call last):' "$SCRAPE_LOG" 2>/dev/null | first 30 || echo "")
 
 # Find exception lines (but exclude common retry/resolved messages and INFO level logs)
 EXCEPTIONS=$(grep -iE '^\w+Error:|^\w+Exception:|^\w+Warning:' "$SCRAPE_LOG" 2>/dev/null | \
-  grep -vE '(retry|retrying|resolved|recovered|succeeded after|^\d+:\d+:\d+ INFO)' | head -10 || echo "")
+  grep -vE '(retry|retrying|resolved|recovered|succeeded after|^\d+:\d+:\d+ INFO)' | first 10 || echo "")
 
 # Find other error indicators (ERROR/EXCEPTION/TRACEBACK in caps, exclude INFO logs and "failed" in vote messages)
 # Only match actual error keywords in caps, not "failed" in vote outcomes
@@ -425,7 +465,7 @@ EXCEPTIONS=$(grep -iE '^\w+Error:|^\w+Exception:|^\w+Warning:' "$SCRAPE_LOG" 2>/
 # skip one item and continue is expected behavior, not a fault).
 OTHER_ERRORS=$(grep -E '(ERROR|EXCEPTION|TRACEBACK|AssertionError|TimeoutError|ConnectionError|HTTPError)' "$SCRAPE_LOG" 2>/dev/null | \
   grep -viE '( INFO |scrape attempt|retry|retrying|resolved|recovered|succeeded|SKIPPED BILL)' | \
-  head -10 || echo "")
+  first 10 || echo "")
 
 # Scraper-logged WARNING-level lines (self.warning() in any scraper -- every scraper
 # routes through logging.getLogger("openstates"), confirmed in openstates-core's
@@ -447,7 +487,7 @@ OTHER_ERRORS=$(grep -E '(ERROR|EXCEPTION|TRACEBACK|AssertionError|TimeoutError|C
 # at 10 regardless of the real total (MA's real count was 214).
 _WARNING_LINES_ALL=$(grep -E '\bWARNING\b' "$SCRAPE_LOG" 2>/dev/null | \
   grep -viE '( INFO |scrape attempt|retry|retrying|resolved|recovered|succeeded|SKIPPED BILL)' || echo "")
-WARNING_ITEMS=$(echo "$_WARNING_LINES_ALL" | head -10)
+WARNING_ITEMS=$(echo "$_WARNING_LINES_ALL" | first 10)
 # Same double-print pitfall as SKIPPED_COUNT below: count from the already-filtered
 # variable via `grep -c .` rather than piping grep -c straight after the exclusion
 # grep, which would print "0" on a zero-match stream AND trigger any `|| echo "0"`
@@ -467,7 +507,7 @@ fi
 # "SKIPPED BILL:" is a convention, not enforced by any schema -- any scraper can opt in
 # by logging a line with that exact prefix (see fl/bills.py's HouseFetchResilientPage
 # for the originating example).
-SKIPPED_ITEMS=$(grep 'SKIPPED BILL:' "$SCRAPE_LOG" 2>/dev/null | head -10 || echo "")
+SKIPPED_ITEMS=$(grep 'SKIPPED BILL:' "$SCRAPE_LOG" 2>/dev/null | first 10 || echo "")
 # grep -c always prints a count to stdout, including "0" -- but it also
 # exits 1 whenever the count is zero (its normal "no match" signal), which
 # is the case for every state except FL right now. `|| echo "0"` looked
@@ -478,8 +518,11 @@ SKIPPED_ITEMS=$(grep 'SKIPPED BILL:' "$SCRAPE_LOG" 2>/dev/null | head -10 || ech
 SKIPPED_COUNT=$(grep -c 'SKIPPED BILL:' "$SCRAPE_LOG" 2>/dev/null || true)
 SKIPPED_COUNT=${SKIPPED_COUNT:-0}
 
-# Combine errors, prioritizing tracebacks
-if [ -n "$TRACEBACKS" ]; then
+# Combine errors, prioritizing tracebacks. With no image to run, the pull's own error is the
+# reason, whatever an earlier attempt left in the log.
+if [ "${FAILURE_TYPE_OVERRIDE:-}" = "I1_NO_IMAGE" ]; then
+  ERRORS="$PULL_ERROR"
+elif [ -n "$TRACEBACKS" ]; then
   ERRORS="$TRACEBACKS"
 elif [ -n "$EXCEPTIONS" ]; then
   ERRORS="$EXCEPTIONS"
@@ -507,7 +550,9 @@ fi
 ERROR_SUMMARY=$(echo "$ERRORS" | { grep -v '^\s*$' || true; } | tail -1 | tr '\n' ' ' | cut -c1-200)
 
 # Count unique error occurrences (rough estimate)
-if [ -n "$TRACEBACKS" ]; then
+if [ "${FAILURE_TYPE_OVERRIDE:-}" = "I1_NO_IMAGE" ]; then
+  ERROR_COUNT=1
+elif [ -n "$TRACEBACKS" ]; then
   # Same grep -c double-print pitfall as SKIPPED_COUNT above: if TRACEBACKS
   # somehow doesn't literally contain any of these keywords, grep -c prints
   # "0" AND exits 1, triggering "|| echo 1" too -- corrupting this into

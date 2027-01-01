@@ -2,8 +2,8 @@
   // The Explorer: browse and search the bills downloaded into the chosen folder. Rows come
   // from the bundled CLI (`govbot query catalog`, via the explorer_catalog command); the
   // filters and matching are the website's Explore Legislation page's (src/explorer/explorer.ts).
-  import { invoke } from "@tauri-apps/api/core";
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { invoke } from "../transport.ts";
+  import { openUrl } from "../transport.ts";
   import { tick, untrack } from "svelte";
   import BillPanel from "./BillPanel.svelte";
   import SearchAll from "./SearchAll.svelte";
@@ -14,6 +14,7 @@
   import type { Jurisdiction } from "./map.ts";
   import { resetRosters } from "./rosterStore.ts";
   import RecentStrip from "./RecentStrip.svelte";
+  import { placesFor } from "./recent.ts";
   import ExportButton from "./ExportButton.svelte";
   import {
     index,
@@ -158,6 +159,8 @@
       void toHeading();
     }
   });
+  // Recent follows the Jurisdiction box, as the table does.
+  const recentPlaces = $derived(placesFor(places, code, ALL));
   // Keep `code` on a downloaded jurisdiction: the last one looked at, else the first.
   $effect(() => {
     const ok = (c: string | null) => (c === ALL ? places.length > 1 : places.some((p) => p.code === c));
@@ -330,7 +333,9 @@
       <PeopleView {places} onopen={openBill} />
     </section>
   {:else}
-    <RecentStrip {places} {folder} onopen={openBill} quiet={code === ALL} />
+    {#if recentPlaces.length}
+      <RecentStrip places={recentPlaces} where={code === ALL ? "everything you downloaded" : recentPlaces[0].name} {folder} onopen={openBill} quiet={code === ALL} />
+    {/if}
     <section class="pane controls" aria-label="Find bills">
       <div class="row">
         <label class="field place">

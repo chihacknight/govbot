@@ -7,7 +7,10 @@ Offline tests for jurisdictions.yml and jurisdictions.py (repo reorg, step 5).
 Nothing touches the network: every `gh api` answer is a fake.
 """
 
+import contextlib
 import importlib.util
+import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -170,7 +173,7 @@ class Tool(unittest.TestCase):
         calls = []
         saved = tool.run, tool.push_files
         tool.run = lambda cmd, cwd=None: calls.append(cmd) or ""
-        tool.push_files = lambda *a: calls.append(["push", a[0]])
+        tool.push_files = lambda *a, **k: calls.append(["push", a[0]])
         try:
             folder = Path("/nonexistent")
             redirect = gh({"govbot-data/tx-90r": found("govbot-history/tx-90r")})
@@ -183,6 +186,135 @@ class Tool(unittest.TestCase):
             self.assertIn("--public", calls[0])
         finally:
             tool.run, tool.push_files = saved
+
+    def test_a_new_data_repo_has_the_layout_marker_in_its_first_commit(self):
+        # 12-30: nine data repos were created without it, so extract ran them in the old layout (originals on
+        # main, no substance.jsonl). A scraper repo gets none, and update_repo never adds or changes one.
+        def git(*a, cwd=None):
+            return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            folder = base / "rendered"
+            (folder / ".github/workflows").mkdir(parents=True)
+            (folder / "README.md").write_text("# a pair\n")
+            (folder / ".github/workflows/format.yml").write_text("name: Format\n")
+            names = ("govbot-data/tx-90r", "govbot-openstates-scrapers/tx-90r-scraper", "govbot-data/tx-89r")
+            for name in names:  # what `gh repo create` leaves: an empty repo
+                bare = base / f"{name}.git"; bare.parent.mkdir(parents=True, exist_ok=True)
+                git("init", "-q", "--bare", "-b", "main", str(bare))
+            old_repo = base / "work"  # an existing data repo made before the fix, with no marker
+            old_repo.mkdir(); (old_repo / "README.md").write_text("old\n")
+            git("init", "-q", "-b", "main", cwd=old_repo); git("add", "-A", cwd=old_repo)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init", cwd=old_repo)
+            git("push", "-q", str(base / "govbot-data/tx-89r.git"), "main", cwd=old_repo)
+            saved = tool.GITHUB, tool.run
+            tool.GITHUB = "file://" + str(base)
+            tool.run = lambda cmd, cwd=None, input=None: "" if cmd[0] == "gh" else saved[1](cmd, cwd=cwd, input=input)
+            try:
+                self.assertTrue(tool.create_repo("govbot-data/tx-90r", folder, set(), "d", gh_run=gh({}), data=True))
+                self.assertTrue(tool.create_repo("govbot-openstates-scrapers/tx-90r-scraper", folder, set(), "d",
+                                                 gh_run=gh({})))
+                self.assertTrue(tool.update_repo("govbot-data/tx-89r", folder, set(), data=True,
+                                                 gh_run=gh({"govbot-data/tx-89r": found("govbot-data/tx-89r")})))
+            finally:
+                tool.GITHUB, tool.run = saved
+            data, scraper, older = (base / f"{n}.git" for n in names)
+            self.assertEqual(git("log", "--format=%s", "main", cwd=data).splitlines(),
+                             ["Initial files from jurisdictions.yml"], "the marker is in the first commit")
+            self.assertEqual(git("show", "main:.windycivi/layout", cwd=data), "two_branch\n")
+            self.assertEqual(git("show", "main:README.md", cwd=data), "# a pair\n")
+            self.assertNotIn(".windycivi", git("ls-tree", "--name-only", "main", cwd=scraper).split())
+            self.assertNotIn(".windycivi", git("ls-tree", "--name-only", "main", cwd=older).split())
+            self.assertFalse((folder / ".windycivi").exists(), "the rendered folder is left as rendered")
+
+    def test_a_failed_first_push_is_finished_with_the_marker_by_the_next_apply(self):
+        # Sartaj's review of #633: `gh repo create` worked, the first push didn't; the next apply finds the repo
+        # (exists) and updates it. Its first commit must still have the marker: an empty repo has no originals.
+        def git(*a, cwd=None):
+            return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            folder = base / "rendered"
+            (folder / ".github/workflows").mkdir(parents=True)
+            (folder / "README.md").write_text("# a pair\n")
+            (folder / ".github/workflows/format.yml").write_text("name: Format\n")
+            bare = base / "govbot-data/tx-90r.git"; bare.parent.mkdir(parents=True)
+            git("init", "-q", "--bare", "-b", "main", str(bare))
+            saved = tool.GITHUB, tool.run
+            tool.GITHUB = "file://" + str(base)
+            def run(cmd, cwd=None, input=None):
+                if cmd[0] == "gh":
+                    return ""
+                if "push" in cmd and not failed:
+                    failed.append(cmd)
+                    raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 500")
+                return saved[1](cmd, cwd=cwd, input=input)
+            failed = []
+            tool.run = run
+            try:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    tool.create_repo("govbot-data/tx-90r", folder, set(), "d", gh_run=gh({}), data=True)
+                self.assertEqual(git("for-each-ref", cwd=bare), "", "the first push failed: the repo is empty")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertTrue(tool.update_repo("govbot-data/tx-90r", folder, set(), data=True,
+                                                     gh_run=gh({"govbot-data/tx-90r": found("govbot-data/tx-90r")})))
+            finally:
+                tool.GITHUB, tool.run = saved
+            self.assertEqual(git("log", "--format=%s", "main", cwd=bare).splitlines(),
+                             ["Initial files from jurisdictions.yml"])
+            self.assertEqual(git("show", "main:.windycivi/layout", cwd=bare), "two_branch\n")
+
+    def test_apply_gives_the_marker_to_the_data_repo_only(self):
+        made, updated = [], []
+        saved = tool.create_repo, tool.update_repo, tool.moved_mod.repo_status, tool.seed_data_repo, tool.layout_warning
+        tool.create_repo = lambda full, folder, old, desc, gh_run=None, data=False: made.append((full, data)) or True
+        tool.update_repo = lambda full, folder, old, gh_run=None, data=False: updated.append((full, data)) or True
+        tool.seed_data_repo = lambda *a, **k: True
+        tool.layout_warning = lambda *a, **k: None
+        try:
+            for status in ("missing", "exists"):  # created, then (a later apply) updated
+                tool.moved_mod.repo_status = lambda full, gh_run=None: (status, "")
+                with tempfile.TemporaryDirectory() as tmp:
+                    cfg = Path(tmp) / "j.yml"
+                    cfg.write_text(yaml.safe_dump(self.config()))
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        tool.main(["apply", "-c", str(cfg), "-o", tmp + "/out", "--session", "tx-90r"])
+        finally:
+            (tool.create_repo, tool.update_repo, tool.moved_mod.repo_status, tool.seed_data_repo,
+             tool.layout_warning) = saved
+        want = [("govbot-data/tx-90r", True), ("govbot-openstates-scrapers/tx-90r-scraper", False)]
+        self.assertEqual(sorted(made), want)
+        self.assertEqual(sorted(updated), want)
+
+    def test_plan_warns_about_a_data_repo_without_the_marker(self):
+        calls = []
+        def fake(code, out="", err=""):
+            def run(args):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, code, out, err)
+            return run
+        pair = {"data_full": "govbot-data/mo-2027"}
+        self.assertIsNone(tool.layout_warning(pair, fake(0, "two_branch\n")))
+        self.assertEqual(calls[-1][0], "repos/govbot-data/mo-2027/contents/.windycivi/layout")
+        self.assertIn("has no .windycivi/layout", tool.layout_warning(pair, fake(1, err="gh: Not Found (HTTP 404)")))
+        self.assertIn("not two_branch", tool.layout_warning(pair, fake(0, "old\n")))
+        self.assertIn("couldn't check", tool.layout_warning(pair, fake(1, err="HTTP 502")))
+        # only for a data repo that exists: plan on a new pair asks nothing about the marker
+        asked = []
+        saved = tool.layout_warning, tool.moved_mod.repo_status
+        tool.layout_warning = lambda p, gh=None: asked.append(p["data_full"]) or "  ⚠️  no marker"
+        try:
+            for status in ("missing", "exists"):
+                tool.moved_mod.repo_status = lambda full, gh_run=None: (status, "")
+                out = io.StringIO()
+                with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
+                    cfg = Path(tmp) / "j.yml"
+                    cfg.write_text(yaml.safe_dump(self.config()))
+                    tool.main(["plan", "-c", str(cfg), "-o", tmp + "/out", "--session", "tx-90r"])
+                self.assertEqual("no marker" in out.getvalue(), status == "exists", status)
+        finally:
+            tool.layout_warning, tool.moved_mod.repo_status = saved
+        self.assertEqual(asked, ["govbot-data/tx-90r"])
 
     def test_never_writes_to_old_repos_or_through_a_redirect(self):
         saved = tool.push_files
@@ -264,9 +396,10 @@ class Tool(unittest.TestCase):
             log = (out / "country:us/state:il/sessions/103rd/bills/HB1/action_logs.jsonl").read_text()
             self.assertEqual(log, '{"id": "a1", "first_seen": "2025-01-09"}\n', "copied unchanged")
 
-    def _seed_fixture(self, base, bills=("HB1", "HB2", "HB3")):
+    def _seed_fixture(self, base, bills=("HB1", "HB2", "HB3"), marker=False):
         """A history data repo with one session of `bills` (plus another session) and an
-        empty pair data repo, both bare under base, served as GITHUB."""
+        empty pair data repo, both bare under base, served as GITHUB. `marker`: the pair repo's first
+        commit has the layout marker, as create_repo writes it since 12-31."""
         import subprocess
         def git(*a, cwd=None):
             return subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True, text=True).stdout
@@ -290,6 +423,8 @@ class Tool(unittest.TestCase):
         git("init", "-q", "--bare", "-b", "main", str(dst_bare))
         init = base / "work-dst"; init.mkdir()
         (init / "README.md").write_text("pair")
+        if marker:
+            (init / ".windycivi").mkdir(); (init / ".windycivi/layout").write_text("two_branch\n")
         git("init", "-q", "-b", "main", cwd=init); git("add", "-A", cwd=init)
         git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "Initial files from jurisdictions.yml", cwd=init)
         git("push", "-q", str(dst_bare), "main", cwd=init)
@@ -356,6 +491,24 @@ class Tool(unittest.TestCase):
                                 0, "files shares no history with main")
             self.assertEqual(git("for-each-ref", "refs/heads/files", cwd=dst_bare), "")  # no branch: the ref only
 
+    def test_seed_into_a_repo_created_with_the_marker_adds_no_second_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pair, git, src_bare, dst_bare, tree, log = self._seed_fixture(base, marker=True)
+            saved = tool.GITHUB
+            tool.GITHUB = "file://" + str(base)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertTrue(tool.seed_data_repo(pair, set(), now="2026-12-31"))
+            finally:
+                tool.GITHUB = saved
+            subjects = log()
+            self.assertEqual(len(subjects), 2, subjects)
+            self.assertTrue(subjects[0].startswith("Seed country:us/state:ma/sessions/194th from "), subjects)
+            self.assertEqual(subjects[1], "Initial files from jurisdictions.yml")
+            self.assertEqual(git("show", "main:.windycivi/layout", cwd=dst_bare), "two_branch\n")
+            self.assertTrue(git("for-each-ref", "refs/govbot/files", cwd=dst_bare).strip())
+
     def test_seed_never_finishes_into_a_folder_something_else_wrote(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -416,17 +569,224 @@ class Tool(unittest.TestCase):
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)
         seeded = sorted(p["key"] for p in pairs if p["seed_from"])
-        # The catch-up pairs whose session no old data repo holds (HI 2025, MO 2025, NJ 221) start
-        # empty (MO 2025S1 did too, until it was archived). DE 153 and SC 2025-2026 were seeded too,
-        # until they were archived.
+        # The catch-up pairs whose session no old data repo holds (HI 2025, NJ 221) start empty
+        # (MO 2025S1 and MO 2025 did too, until they were archived). DE 153, SC 2025-2026 and VA 2026S1
+        # were seeded too, until they were archived.
         self.assertEqual(seeded, ["ak-34", "ca-20252026", "ia-2025-2026", "il-104th",
                                   "ma-194th", "nc-2025", "ne-109", "nh-2026", "ny-2025-2026",
-                                  "pr-2025-2028", "ri-2026", "va-2026s1", "wi-2025"])
+                                  "pr-2025-2028", "ri-2026", "wi-2025"])
         self.assertTrue(all(p["seed_from"].startswith("govbot-history/") for p in pairs if p["seed_from"]))
 
     def test_apply_needs_named_sessions(self):
         with self.assertRaises(SystemExit):
             tool.main(["apply"])
+
+
+class Patches(unittest.TestCase):
+    """patch: (our fix, going back once upstream releases it) and local_reason: (on Ida for good).
+    Built on made-up sessions, so moving a real one between stages doesn't fail a test."""
+    IMAGE = "ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:" + "a" * 64
+
+    def entry(self, **over):
+        p = {"stage": "running-patched", "fixes": "NJ statute citations (Codification column)",
+             "fork_branch": "tamara-builds/openstates-scrapers:fix/nj-codification-citations",
+             "fix_commit": "1a2b3c4d5", "base_upstream": "ca6b4f69b", "since": "2027-01-02"}
+        p.update(over)
+        return {k: v for k, v in p.items() if v is not None}
+
+    def tx(self, patch=None, **sess):
+        cfg = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
+        s = {"id": "90R", "docker_image": self.IMAGE, **sess}
+        if patch is not None:
+            s["patch"] = patch
+        cfg["states"]["tx"]["sessions"] = [s]
+        return cfg
+
+    def pair(self, cfg, key="tx-90r"):
+        pairs, _ = tool.load_pairs(cfg)
+        return [p for p in pairs if p["key"] == key][0]
+
+    def readme(self, pair):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = tool.render_pair(pair, tmp)
+            return (out[pair["data_full"]] / "README.md").read_text()
+
+    def test_every_session_readme_matches_its_entry(self):
+        pairs, _ = tool.load_pairs(NEW)
+        for pair in pairs:
+            with self.subTest(pair["key"]):
+                p, text = pair["patch"], self.readme(pair)
+                self.assertNotIn("✏️", text)
+                shown = bool(p) and p["stage"] in tool.PATCH_ON_OUR_IMAGE
+                self.assertEqual("## Where this data comes from" in text, shown)
+                if not shown:
+                    self.assertIn("so the clone above already has them.\n\n---\n", text)  # as before patches
+                    continue
+                fork = p["fork_branch"].split(":")[0]
+                self.assertIn(f"https://github.com/{fork}/commit/{p['fix_commit']}", text)
+                self.assertIn(pair["settings"]["docker_image"], text)
+                for key, kind in (("our_issue", "issues"), ("our_pr", "pull")):
+                    if key in p:
+                        repo, number = p[key].split("#")
+                        self.assertIn(f"https://github.com/{repo}/{kind}/{number}", text)
+                self.assertIn("[PROVENANCE.md](PROVENANCE.md)", text)
+
+    def test_notice_only_while_our_image_is_published(self):
+        for stage, image, shown in (("test", None, False), ("running-patched", self.IMAGE, True),
+                                    ("upstream", self.IMAGE, True), ("watching", self.IMAGE, True),
+                                    ("back", None, False)):
+            cfg = self.tx(self.entry(stage=stage, our_issue="openstates/issues#1", our_pr="openstates/openstates-scrapers#2"))
+            if image is None:
+                del cfg["states"]["tx"]["sessions"][0]["docker_image"]
+            text = self.readme(self.pair(cfg))
+            self.assertEqual("Where this data comes from" in text, shown, stage)
+        text = self.readme(self.pair(self.tx(self.entry(fixes="reads the\n  Codification column"))))
+        self.assertIn("**At OpenStates:** not sent yet.", text)
+        self.assertIn("**The fix:** Reads the Codification column.", text)
+        self.assertIn("[`tamara-builds/openstates-scrapers` commit `1a2b3c4d5`]"
+                      "(https://github.com/tamara-builds/openstates-scrapers/commit/1a2b3c4d5)", text)
+        self.assertIn("/openstates-scrapers/tree/fix/nj-codification-citations)", text)
+
+    def test_unquoted_values_are_refused(self):
+        import datetime
+        for over in ({"since": datetime.date(2027, 1, 2)}, {"base_upstream": 1234567}, {"fix_commit": 1234567}):
+            with self.assertRaises(SystemExit, msg=over) as e:
+                tool.load_pairs(self.tx(self.entry(**over)))
+            self.assertIn("must be quoted text", str(e.exception))
+
+    def test_bad_patch_entries_are_refused(self):
+        default = {"docker_image": None}
+        bad = [
+            (self.entry(colour="red"), {}),
+            (self.entry(fixes=None), {}),
+            ({**self.entry(), "fixes": None}, {}),                                # `fixes:` with nothing after it
+            ({**self.entry(), "fix_commit": ""}, {}),
+            (self.entry(fix_commit=None), {}),                                    # the image's commit is required
+            (self.entry(fix_commit="ma-api-scraper"), {}),
+            (self.entry(stage="merged"), {}),
+            (self.entry(stage="upstream"), {}),                                   # our issue comes first
+            (self.entry(stage="watching", our_issue="openstates/issues#1"), {}),  # watching needs the PR
+            (self.entry(fork_branch="tamara-builds/openstates-scrapers"), {}),    # no branch
+            (self.entry(base_upstream="main"), {}),
+            (self.entry(since="Jan 2"), {}),
+            (self.entry(since="2026-12-32"), {}),                                 # the pattern's shape, not a date
+            (self.entry(our_issue="#1469"), {}),
+            (self.entry(fixes="  "), {}),
+            (self.entry(), default),                                              # published, on OpenStates' image
+            (self.entry(), {"docker_image": "ghcr.io/x/openstates:nj-fix"}),      # a tag, not a digest
+            (self.entry(), {"docker_image": "ghcr.io/someone/thing@sha256:" + "a" * 64}),  # not our package
+            (self.entry(), {"docker_image": self.IMAGE + "\n"}),                  # a line break empties the files
+            (self.entry(stage="test"), {}),                                       # test publishes nothing
+            (self.entry(stage="back", our_issue="openstates/issues#1",
+                        our_pr="openstates/openstates-scrapers#2"), {}),          # back = default image
+            ("running-patched", {}),                                              # not a mapping
+        ]
+        for patch, sess in bad:
+            cfg = self.tx(patch)
+            for k, v in sess.items():
+                if v is None:
+                    del cfg["states"]["tx"]["sessions"][0][k]
+                else:
+                    cfg["states"]["tx"]["sessions"][0][k] = v
+            with self.assertRaises(SystemExit, msg=(patch, sess)):
+                tool.load_pairs(cfg)
+
+    def test_our_image_needs_an_entry(self):
+        cfg = self.tx()  # our package, pinned, but no patch: (e.g. the entry deleted, the image left)
+        with self.assertRaises(SystemExit) as e:
+            tool.load_pairs(cfg)
+        self.assertIn("no patch entry", str(e.exception))
+
+    def test_the_schema_agrees(self):
+        import copy
+        import datetime
+        import json
+        from jsonschema import ValidationError, validate
+        schema = json.loads((HERE / "jurisdictions.schema.json").read_text())
+        good = self.tx(self.entry(stage="watching", our_issue="openstates/issues#1",
+                                  our_pr="openstates/openstates-scrapers#2"), runner="self-hosted")
+        validate(good, schema)
+        for change in ({"our_pr": None}, {"fix_commit": None}, {"fix_commit": "main"}, {"stage": "merged"},
+                       {"colour": "red"}, {"since": "2027-1-2"}, {"since": datetime.date(2027, 1, 2)},
+                       {"fork_branch": "no-branch"}, {"base_upstream": "HEAD"}, {"fixes": "  "}):
+            cfg = copy.deepcopy(good)
+            p = cfg["states"]["tx"]["sessions"][0]["patch"]
+            for k, v in change.items():
+                p.pop(k) if v is None else p.__setitem__(k, v)
+            with self.assertRaises(ValidationError, msg=change):
+                validate(cfg, schema)
+        for reason in ("", "  "):
+            cfg = copy.deepcopy(good)
+            cfg["states"]["tx"]["sessions"][0]["local_reason"] = reason
+            with self.assertRaises(ValidationError):
+                validate(cfg, schema)
+            with self.assertRaises(SystemExit):  # Python too
+                tool.load_pairs(cfg)
+
+    def test_every_ida_session_says_why(self):
+        cfg = self.tx(runner="self-hosted")
+        del cfg["states"]["tx"]["sessions"][0]["docker_image"]
+        with self.assertRaises(SystemExit):  # neither a local_reason nor a patch
+            tool.load_pairs(cfg)
+        cfg["states"]["tx"]["sessions"][0]["local_reason"] = "the state's FTP server resets GitHub's runners"
+        self.assertEqual(self.pair(cfg)["settings"]["local_reason"], "the state's FTP server resets GitHub's runners")
+        self.assertIsNone(self.pair(cfg)["patch"])
+        patched = self.tx(self.entry(), runner="self-hosted")  # a patch alone is enough: it's going back
+        self.assertEqual(self.pair(patched)["patch"]["stage"], "running-patched")
+        cfg = self.tx(local_reason="runs over 6 h")  # on GitHub's runner: the reason is wrong
+        del cfg["states"]["tx"]["sessions"][0]["docker_image"]
+        with self.assertRaises(SystemExit):
+            tool.load_pairs(cfg)
+
+    def fl(self, **sess):
+        """Florida with a state-level local_reason, as in jurisdictions.yml, and one made-up session."""
+        cfg = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
+        cfg["states"]["fl"].update(runner="self-hosted", local_reason="runs outlast GitHub's 6-hour limit")
+        cfg["states"]["fl"]["sessions"] = [{"id": "2099", **sess}]
+        return cfg
+
+    def test_a_states_reason_is_read_by_its_ida_sessions_only(self):
+        self.assertTrue(self.pair(self.fl(), "fl-2099")["settings"]["local_reason"])
+        self.assertTrue(self.pair(self.fl(runner="self-hosted"), "fl-2099")["settings"]["local_reason"])
+        for runner in ("github", "proxy"):  # trying GitHub's runner again: loads, without the state's reason
+            pair = self.pair(self.fl(runner=runner), "fl-2099")
+            self.assertEqual(pair["settings"]["runner"], runner)
+            self.assertNotIn("local_reason", pair["settings"])
+        patched = self.pair(self.fl(docker_image=self.IMAGE, patch=self.entry()), "fl-2099")
+        self.assertNotIn("local_reason", patched["settings"])  # a patch is going back, not staying
+        cfg = self.fl()
+        cfg["states"]["fl"]["runner"] = "github"  # the state's own reason, on GitHub's runner: still wrong
+        with self.assertRaises(SystemExit):
+            tool.load_pairs(cfg)
+        with self.assertRaises(SystemExit):  # the session's own reason off Ida: wrong too
+            tool.load_pairs(self.fl(runner="github", local_reason="x"))
+
+    def test_apply_warns_without_provenance(self):
+        calls = []
+
+        def gh(code, err=""):
+            def run(args):
+                calls.append(args)
+                return subprocess.CompletedProcess(args, code, "", err)
+            return run
+        pair = self.pair(self.tx(self.entry()))
+        self.assertIn("has no PROVENANCE.md", tool.provenance_warning(pair, gh(1, "gh: Not Found (HTTP 404)")))
+        self.assertEqual(calls[-1][0], "repos/govbot-data/tx-90r/contents/PROVENANCE.md")
+        self.assertIsNone(tool.provenance_warning(pair, gh(0)))
+        self.assertIn("couldn't check", tool.provenance_warning(pair, gh(1, "HTTP 502")))
+        cfg = self.tx(runner="self-hosted", local_reason="x")
+        del cfg["states"]["tx"]["sessions"][0]["docker_image"]
+        n = len(calls)
+        self.assertIsNone(tool.provenance_warning(self.pair(cfg), gh(1, "HTTP 404")))  # no notice, no link
+        self.assertEqual(len(calls), n)
+
+    def test_an_empty_rendered_file_stops_the_render(self):
+        pair = self.pair(self.tx(self.entry()))
+        pair["settings"]["docker_image"] += "\n"  # past load_pairs' check, straight to the renderer
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit) as e:
+                tool.render_pair(pair, tmp)
+        self.assertIn("rendered empty", str(e.exception))
 
 
 class WorkList(unittest.TestCase):
@@ -527,8 +887,11 @@ class WorkList(unittest.TestCase):
         import copy
         cfg = copy.deepcopy(NEW)
         for sess in cfg["states"]["ar"]["sessions"]:
-            if str(sess["id"]) == "2027":
-                sess["docker_image"] = "ghcr.io/x/openstates:test"
+            if str(sess["id"]) == "2027":  # one of our patched images: a ghcr.io image needs a patch entry
+                sess["docker_image"] = "ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:" + "b" * 64
+                sess["patch"] = {"stage": "running-patched", "fixes": "x", "since": "2027-01-02",
+                                 "fork_branch": "tamara-builds/openstates-scrapers:x",
+                                 "fix_commit": "1a2b3c4", "base_upstream": "ca6b4f6"}
         with self.assertRaises(SystemExit) as e:
             self.work.build(cfg, self.vol(), self.NOW)
         self.assertIn("not the pinned", str(e.exception))

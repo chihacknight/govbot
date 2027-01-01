@@ -1,15 +1,14 @@
 <script lang="ts">
   import "../../../../docs/src/dashboard/assets/govbot.css";
   import mascot from "../../assets/govbot-clear.png";
-  import { invoke } from "@tauri-apps/api/core";
-  import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "../transport.ts";
+  import { listen } from "../transport.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { onMount, tick } from "svelte";
-  import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
+  import { openUrl, revealItemInDir, pickFolder, isWeb } from "../transport.ts";
   import { isMac, os, restartClaude, revealLabel } from "../platform";
   import { downloadProgress } from "../progress";
   import { STARTER_KEY, starterPicks } from "../starter";
-  import { open as pickFolder } from "@tauri-apps/plugin-dialog";
   import { updates, checkForUpdates, restartToUpdate, startUpdates, DOWNLOAD_PAGE } from "../updates.svelte";
   import Explorer from "../explorer/Explorer.svelte";
   import Credit from "../credits/Credit.svelte";
@@ -18,9 +17,12 @@
   import OtherSources from "../OtherSources.svelte";
   import { size, when } from "../format.ts";
   import FecKey from "../home/FecKey.svelte";
+  import WebView from "../settings/WebView.svelte";
+  import YourIssues from "../settings/YourIssues.svelte";
   import { aboutLines, type Versions } from "../aboutVersions";
   import DeepLinkHost from "../explorer/DeepLinkHost.svelte";
   import { flagFor } from "../explorer/flags.ts";
+  import { searchableFor, summarize as summarizeSearch, type IndexStatus } from "../searchIndex.ts";
 
   // Prompts to paste into Claude once it's connected. "Start here" and "Audit my
   // politicians" are two names for one experience: Claude asks where you live and what
@@ -150,6 +152,34 @@
   // A bill from a link (or its download offer) is on screen: the page behind it can't be reached.
   let linkOpen = $state(false);
   let working = $state<Record<string, string>>({}); // "il:current" -> last progress line
+  // Whether Claude can search each state's bill text, and what the background index job is
+  // doing (src-tauri/src/index_job.rs). Only the newest call may set it, as with `status`.
+  let indexStatus = $state<IndexStatus | null>(null);
+  let indexCall = 0;
+  let indexBusy = $state(false);
+  async function refreshIndex() {
+    const mine = ++indexCall;
+    try {
+      const s = await invoke<IndexStatus>("index_status");
+      if (mine === indexCall) indexStatus = s;
+    } catch {
+      // The line is information; the rest of the page works without it.
+    }
+  }
+  async function indexControl(command: "index_stop" | "index_resume") {
+    indexBusy = true;
+    try {
+      await invoke(command);
+    } catch (e) {
+      libraryError = String(e);
+    } finally {
+      indexBusy = false;
+      await refreshIndex();
+    }
+  }
+  const nameOfCode = (code: string) => items?.find((j) => j.code === code)?.name ?? code.toUpperCase();
+  const searchLine = $derived(summarizeSearch(indexStatus, nameOfCode));
+
   // An archive download waits for a second click; its approximate size is looked up
   // from GitHub meanwhile (null while loading, 0 when unknown).
   let confirming = $state<Record<string, number | null>>({});
@@ -177,7 +207,8 @@
       // Sizes belong to the old folder: clear them, and drop a walk of it that is still running.
       sizes = {};
       sizesEpoch++;
-      await Promise.all([refreshLibrary(true), refreshStatus()]);
+      indexStatus = null;
+      await Promise.all([refreshLibrary(true), refreshStatus(), refreshIndex()]);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
     } finally {
@@ -192,13 +223,8 @@
 
   async function changeFolder() {
     try {
-      const picked = await pickFolder({
-        directory: true,
-        multiple: false,
-        defaultPath: folder?.path,
-        title: "Choose Govbot's folder",
-      });
-      if (typeof picked === "string") await useFolder(picked);
+      const picked = await pickFolder({ defaultPath: folder?.path, title: "Choose Govbot's folder" });
+      if (picked) await useFolder(picked);
     } catch (e) {
       folderMessage = { kind: "error", text: String(e) };
     }
@@ -396,7 +422,7 @@
       libraryError = `${j.name} (${p.part === "current" ? "current session" : "archive"}): ${problem}`;
     } finally {
       delete working[k];
-      await refreshLibrary();
+      await Promise.all([refreshLibrary(), refreshIndex()]);
     }
     return problem;
   }
@@ -544,8 +570,9 @@
   onMount(() => {
     const onScroll = () => (scrolled = window.scrollY > 4);
     window.addEventListener("scroll", onScroll, { passive: true });
-    const win = getCurrentWindow();
-    const unResize = isMac
+    // The browser (web view) has no Tauri window to watch.
+    const win = isWeb ? null : getCurrentWindow();
+    const unResize = isMac && win
       ? win.onResized(async () => (fullscreen = await win.isFullscreen()))
       : Promise.resolve(() => {});
     const saved = localStorage.getItem(THEME_KEY);
@@ -554,6 +581,13 @@
       const line = e.payload.line.trim();
       if (line && e.payload.code in working) working[e.payload.code] = line;
     });
+    // The index job's lines come every 30 s while it embeds; each also refreshes the
+    // per-state percentages. Its end refreshes everything.
+    const unIndexLine = listen<{ line: string }>("index-progress", (e) => {
+      if (indexStatus) indexStatus.line = e.payload.line;
+      if (/ vectors: /.test(e.payload.line) || /^Indexing bill text/.test(e.payload.line)) refreshIndex();
+    });
+    const unIndexEnd = listen("index-finished", () => refreshIndex());
     const stopUpdates = startUpdates();
     (async () => {
       try {
@@ -573,19 +607,24 @@
       }
       await refreshStatus();
       await refreshLibrary(true);
+      // Make whatever is downloaded searchable, unless the person paused it (index_job.rs).
+      // Each download (the starter's too) also starts it, so this need not wait for them.
+      void invoke("index_start").catch(() => {}).then(refreshIndex);
       void startStarter();
     })();
     return () => {
       window.removeEventListener("scroll", onScroll);
       stopUpdates();
       unlisten.then((f) => f());
+      unIndexLine.then((f) => f());
+      unIndexEnd.then((f) => f());
       unResize.then((f) => f());
     };
   });
 </script>
 
 <div class="app" inert={linkOpen}>
-  <header class="top" class:scrolled class:mac={isMac && !fullscreen} data-tauri-drag-region={drag}>
+  <header class="top" class:scrolled class:mac={isMac && !isWeb && !fullscreen} data-tauri-drag-region={drag}>
     <div class="brand" data-tauri-drag-region={drag}>
       <img src={mascot} alt="" width="36" height="36" draggable="false" data-tauri-drag-region={drag} />
       <span data-tauri-drag-region={drag}>Govbot</span>
@@ -597,6 +636,7 @@
     </nav>
     <div class="glass">
       <JobsMenu go={(tab) => (screen = tab === "explore" ? "explorer" : tab)} />
+      {#if !isWeb}
       <button
         class="version"
         class:ready={isReady}
@@ -606,6 +646,7 @@
       >
         {#if updates.s.state === "installing"}Restarting…{:else if updates.s.state === "ready"}Restart to update{:else if updates.s.state === "checking"}Checking…{:else if updates.s.state === "downloading"}Downloading update{#if updates.s.percent !== null}{` · ${updates.s.percent}%`}{/if}…{:else if updates.s.state === "up_to_date"}Up to date{#if updates.current}{` · v${updates.current}`}{/if}{:else}Check for updates{#if updates.current}{` · v${updates.current}`}{/if}{/if}
       </button>
+      {/if}
       <label class="theme">
         <span class="sr">Theme</span>
         <select
@@ -709,6 +750,14 @@
       <p class={folderMessage?.kind === "ok" ? "note ok" : "sr"} role="status">{folderMessage?.kind === "ok" ? folderMessage.text : ""}</p>
     </section>
 
+    <section id="issues" aria-labelledby="your-issues-h">
+      <YourIssues
+        jurisdictions={(items ?? []).map((j) => ({ code: j.code, name: j.name }))}
+        claude={["connected", "connected_via_extension"].includes(status?.claude_desktop.state ?? "") || ["connected", "connected_via_extension"].includes(status?.claude_code.state ?? "")}
+        toHome={() => (screen = "home")}
+      />
+    </section>
+
     <section id="claude">
       <div class="section-head">
         <div>
@@ -799,6 +848,27 @@
         />
       </div>
 
+      {#if searchLine}
+        <div class="note search-line" class:warn={searchLine.tone === "warn"}>
+          <!-- Two live regions that stay mounted, so each change is announced: the state as a
+               status, a failure as an alert. The moving progress (detail) is never announced. -->
+          <span>
+            <span role="status">{searchLine.tone === "warn" ? "" : searchLine.text}</span><span role="alert">{searchLine.tone === "warn" ? searchLine.text : ""}</span>
+            {#if searchLine.detail}<span>{searchLine.detail}</span>{/if}
+          </span>
+          {#if searchLine.action}
+            <!-- One button whose label changes, so keyboard focus stays on it after Stop / Resume. -->
+            <button
+              class="sm"
+              class:ghost={searchLine.action === "stop"}
+              class:primary={searchLine.action === "resume"}
+              onclick={() => { if (!indexBusy) indexControl(searchLine?.action === "stop" ? "index_stop" : "index_resume"); }}
+              aria-disabled={indexBusy}
+              aria-label={searchLine.action === "stop" ? "Stop making bills searchable" : indexStatus?.paused ? "Resume making bills searchable" : "Make bills searchable"}
+            >{searchLine.action === "stop" ? "Stop" : indexStatus?.paused ? "Resume" : "Make searchable"}</button>
+          {/if}
+        </div>
+      {/if}
       {#if libraryError}
         <p class="note error" role="alert">{libraryError} <button class="ghost sm" onclick={() => refreshLibrary()}>Retry</button></p>
       {/if}
@@ -822,10 +892,14 @@
                 <div class="tile-body">
                   <div class="tile-name">{j.name}</div>
                   <div class="tile-meta">{@render partStatus(j, main, true)}</div>
+                  {#if j.parts.some((p) => p.cloned) && !working[key(j, main)]}
+                    {@const search = searchableFor(indexStatus, j.code)}
+                    {#if search}<div class="tile-search" class:ready={search.state === "ready"}>{search.text}</div>{/if}
+                  {/if}
                 </div>
                 <div class="tile-actions">{@render partActions(j, main, true)}</div>
               </div>
-              <Credit kind="states" badge />
+              <Credit kind="states" badge logo />
               {#if others.length}
                 <details class="other" open={others.some((p) => p.cloned || key(j, p) in working || key(j, p) in confirming)}>
                   <summary>Other versions</summary>
@@ -852,6 +926,8 @@
     </section>
 
     <section id="fec" aria-labelledby="fec-key-h"><FecKey /></section>
+
+    <section id="web-view" aria-labelledby="web-view-h"><WebView /></section>
 
     <section id="contribute">
       <div class="section-head">
@@ -1009,6 +1085,35 @@
       display: none;
     }
   }
+  /* Phone width: the brand and the menus share the first row, the views switch gets its own. */
+  @media (max-width: 480px) {
+    .top {
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 10px 14px;
+    }
+    .views {
+      order: 3;
+      flex: 1 0 100%;
+      justify-content: center;
+    }
+    .views button {
+      flex: 1;
+    }
+    .glass {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      max-width: 100%;
+    }
+    .app main {
+      padding: 24px 14px 40px;
+    }
+    .app .section-head h2 {
+      font-size: 24px;
+      flex-wrap: wrap;
+      gap: 8px 10px;
+    }
+  }
   .brand {
     display: flex;
     align-items: center;
@@ -1089,6 +1194,25 @@
     color: var(--gb-text);
     background: var(--app-pane);
     box-shadow: var(--app-lift);
+  }
+  /* What Claude can search, under the Data heading, and its Stop / Resume button. */
+  .search-line {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+  .search-line.warn {
+    border-color: var(--gb-amber);
+  }
+  .tile-search {
+    font-size: 13px;
+    margin-top: 2px;
+  }
+  .tile-search.ready::before {
+    content: "✓ " / ""; /* decoration: the words already say it */
+    color: var(--gb-primary);
   }
   .explore-next {
     display: flex;

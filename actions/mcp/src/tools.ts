@@ -221,7 +221,7 @@ type FailureKind = "first-run" | "bad-jurisdiction" | "outdated" | "timeout" | "
  * rest are not missing data, even if the repos folder happens to be empty too:
  * cloning would not make them go away.
  *
- * - `outdated`: clap rejected the subcommand or a flag, so the CLI is older than
+ * - `outdated`: clap rejected the subcommand, a flag or a value, so the CLI is older than
  *   this server. Only this one gets "update the tool" as the advice.
  * - `timeout`: our own kill after the deadline (see govbot.run). Reinstalling
  *   would not help; the data is fine and the call can be retried or narrowed.
@@ -231,7 +231,9 @@ type FailureKind = "first-run" | "bad-jurisdiction" | "outdated" | "timeout" | "
 export function classifyCoverageFailure(detail: string): FailureKind {
   if (/No cloned data at|Nothing cloned at/.test(detail)) return "first-run";
   if (/Could not read .* as a jurisdiction/.test(detail)) return "bad-jurisdiction";
-  if (/unrecognized subcommand|unexpected argument/.test(detail)) return "outdated";
+  // `invalid value`: the server only sends values it knows, so an older CLI is rejecting
+  // a newer one (`query passages`).
+  if (/unrecognized subcommand|unexpected argument|invalid value '/.test(detail)) return "outdated";
   if (/did not finish within/.test(detail)) return "timeout";
   return "tool-problem";
 }
@@ -288,8 +290,8 @@ function describeToolFailure(
  *   like a bare repo" (`HEAD` + `objects` + `refs`).
  * - Symlinks are followed (Rust's `path.is_dir()` does; `Dirent.isDirectory()`
  *   does not, hence `statSync`).
- * - The suffix comes from `GOVBOT_REPO_URL_TEMPLATE` (`…/{locale}<suffix>.git`),
- *   defaulting to `-legislation`; the legacy `-data-pipeline` suffix also counts.
+ * - A folder's locale is `folderLocale`: the old one repo per place, or a session's
+ *   own repo (`usa-119`).
  *
  * Empty when the folder does not exist.
  */
@@ -305,13 +307,26 @@ export function clonedLocales(reposDir = join(workspace.dataPath(), "repos")): s
   for (const name of names) {
     const path = join(reposDir, name);
     if (!isDirectory(path) || !isGitRepo(path)) continue;
-    if (suffix && name.endsWith(suffix)) {
-      locales.add(name.slice(0, -suffix.length));
-    } else if (name.endsWith("-data-pipeline")) {
-      locales.add(name.slice(0, -"-data-pipeline".length));
-    }
+    const locale = folderLocale(name, suffix);
+    if (locale) locales.add(locale);
   }
   return [...locales].sort();
+}
+
+/**
+ * Which place a folder under `repos/` holds, or null. The CLI's order: the template's
+ * suffix, then a repo it lists for a known place (`il-legislation`, `il-104th`,
+ * `usa-119`), then the legacy `-data-pipeline`. The CLI reads its own list
+ * (`locale_for_folder`); here it is the pattern every entry follows, a known place and
+ * `legislation` or a session starting with a digit, so this server needs no copy of the
+ * list. The CLI it runs still has to know a session to read it (`describeCoverage`).
+ */
+export function folderLocale(name: string, suffix: string): string | null {
+  if (suffix && name.endsWith(suffix)) return name.slice(0, -suffix.length);
+  const listed = /^([a-z]+)-(?:[0-9]|legislation$)/.exec(name);
+  if (listed && VALID_LOCALES.has(listed[1]!)) return listed[1]!;
+  if (name.endsWith("-data-pipeline")) return name.slice(0, -"-data-pipeline".length);
+  return null;
 }
 
 /** `extract_repo_suffix` in git.rs: what follows `{locale}` in the repo name. */
@@ -1057,6 +1072,186 @@ function requestedJurisdictions(response: QueryResponse): unknown[] {
 }
 
 // ---------------------------------------------------------------------------
+// search_bill_text
+// ---------------------------------------------------------------------------
+
+/** Passages per call when the model doesn't say; each is about 110 words. */
+const PASSAGES_DEFAULT = 10;
+
+export const searchBillTextSchema = {
+  text: z
+    .string()
+    .min(1)
+    .describe(
+      "What to look for, in plain words (`can a landlord raise the rent during a lease`), or a bill number (`HB 304`), which returns that bill's text in order.",
+    ),
+  jurisdictions: z
+    .array(z.string())
+    .optional()
+    .describe("Locale codes (`il`, `usa`) or Open Civic Data ids. Omit for everything cloned."),
+  session: z.string().optional().describe("A single legislative session."),
+  limit: z
+    .number()
+    .int()
+    .positive()
+    .max(50)
+    .optional()
+    .describe(
+        `Passages to return (default ${PASSAGES_DEFAULT}): one per bill, best first; for a bill number, that bill's passages in order.`,
+      ),
+};
+
+/** `govbot query passages` (schemas/govbot.query.passages.schema.json). */
+export interface PassagesResponse {
+  query: {
+    text: string;
+    jurisdictions: string[];
+    session: string | null;
+    mode: "identifier" | "hybrid" | "bm25";
+  };
+  results: Record<string, unknown>[];
+  truncation: { returned: number; total_matching: number; limit: number };
+  coverage: { jurisdiction: string; repos: PassageIndex[] }[];
+  caveats: string[];
+}
+
+interface PassageIndex {
+  repo: string;
+  index: "ready" | "outdated" | "missing" | "unreadable";
+  bills?: number;
+  bills_without_text?: number;
+  vectors?: { done: number; docs: number } | null;
+}
+
+export async function searchBillText(args: {
+  text: string;
+  jurisdictions?: string[];
+  session?: string;
+  limit?: number;
+}): Promise<ToolOutput> {
+  // Read-only, like query: no workspace.ensure().
+  const cliArgs = ["query", "passages", "--govbot-dir", workspace.dataPath(), "--text", args.text];
+  for (const jurisdiction of args.jurisdictions ?? []) cliArgs.push("--jurisdiction", jurisdiction);
+  if (args.session) cliArgs.push("--session", args.session);
+  cliArgs.push("--limit", String(args.limit ?? PASSAGES_DEFAULT));
+
+  let response: PassagesResponse;
+  try {
+    response = await govbot.runJson<PassagesResponse>(cliArgs, { cwd: workspace.readCwd() });
+  } catch (error) {
+    if (error instanceof govbot.GovbotError) {
+      const detail = [error.message, error.detail ?? ""].filter(Boolean).join("\n\n");
+      if (/has a search index yet/.test(detail)) return { isError: true, text: notIndexedYet() };
+      // "Nothing is downloaded for il yet. …": here the clone is a tool call, not a terminal command.
+      if (/Nothing is downloaded for/.test(detail)) {
+        return { isError: true, text: `${detail}\n\nOffer to download it with \`clone_government_data\`; its text can be searched once it is indexed.` };
+      }
+      const kind = classifyCoverageFailure(detail);
+      if (kind === "first-run" || kind === "bad-jurisdiction") return { isError: true, text: detail };
+      return { isError: true, text: describeToolFailure(kind, detail, clonedLocales()) };
+    }
+    throw error;
+  }
+  return { text: summarizePassages(response, join(workspace.dataPath(), "repos")), data: response };
+}
+
+/**
+ * The answer when the bills are downloaded but their text isn't indexed. Indexing
+ * is its own job (`govbot index bills`), never part of a download, and it takes a
+ * while, so this tool doesn't start it: the person does, and `query` answers meanwhile.
+ */
+function notIndexedYet(): string {
+  const bin = govbot.resolveBinary();
+  const command = `"${bin}" index bills --govbot-dir "${workspace.dataPath()}"`;
+  return [
+    "The bills are downloaded, but their text has not been indexed for searching yet, so this tool can't search it.",
+    "",
+    "Indexing runs on this computer, apart from downloading. In a terminal:",
+    `  ${command}`,
+    "It builds a keyword index first (minutes), then the meaning index (about an hour for a large state); add `--stage bm25` for the keyword index alone. It can be stopped and run again to carry on.",
+    "",
+    "Until then, use `query` with `text`: it matches words in bill titles, abstracts and subjects, not the bills' full text. Say so when you answer from it.",
+  ].join("\n");
+}
+
+/**
+ * The search's answer for the model: what was searched and how well, the caveats,
+ * then one passage per line. Scores are left out: the order is the ranking, and a
+ * fused score means nothing to a reader.
+ */
+export function summarizePassages(response: PassagesResponse, reposDir?: string): string {
+  const lines: string[] = [];
+  const { mode } = response.query;
+  const { returned, total_matching } = response.truncation;
+
+  if (returned === 0) {
+    lines.push("No passage of the indexed bill text matches.");
+  } else if (mode === "identifier") {
+    lines.push(
+      `${returned} passage${returned === 1 ? "" : "s"} of the bill named in the question, in the bill's order` +
+        (total_matching <= returned
+          ? "."
+          : returned < 50
+            ? ` (it has ${total_matching}; ask again with a higher \`limit\`, up to 50, to read further).`
+            : ` (it has ${total_matching}; only the first 50 can be read here, so for the rest point to the bill's official page).`),
+    );
+  } else {
+    const how = mode === "hybrid" ? "by its words and by its meaning" : "by its words only";
+    lines.push(
+      `The ${returned} passage${returned === 1 ? "" : "s"} that best match the question, ranked ${how}; one per bill, best first` +
+        (total_matching > returned ? ` (${total_matching} bills matched).` : "."),
+    );
+  }
+
+  lines.push("Searched:");
+  for (const entry of response.coverage) {
+    for (const repo of entry.repos) lines.push(`  ${passageIndexLine(repo, mode)}`);
+  }
+
+  pushCaveats(lines, response.caveats);
+
+  if (returned) {
+    lines.push(
+      "",
+      "Each text is an excerpt (about 110 words) of the bill, not the whole bill: read it before relying on it, " +
+        "and quote or cite it rather than summarising past what it says. " +
+        "To read more of one bill, search its bill number with its jurisdiction and session: that returns its passages in order.",
+    );
+    if (reposDir) {
+      lines.push(
+        `Each citation.path is the text file under ${join(reposDir, "<citation.repo>")}` +
+          (process.platform === "win32" ? " (on this computer each ':' in it is '_')" : "") +
+          "; citation.source_url, where present, is the bill's official page to give the person.",
+      );
+    }
+    const rows = response.results.map(({ scores: _scores, ...row }) => JSON.stringify(row));
+    lines.push("", rows.join("\n"));
+  }
+  return lines.join("\n");
+}
+
+/** Meaning is used only once every searched repo's index is complete (the CLI's rule), so a
+ * repo whose own index is complete can still have been searched by words alone. */
+function passageIndexLine(repo: PassageIndex, mode: PassagesResponse["query"]["mode"]): string {
+  if (repo.index === "missing") return `${repo.repo}: NOT searched, its text isn't indexed yet.`;
+  if (repo.index === "unreadable") return `${repo.repo}: NOT searched, its index can't be read.`;
+  const bills =
+    repo.bills === undefined
+      ? ""
+      : ` ${fmt(repo.bills)} bills` + (repo.bills_without_text ? ` (${fmt(repo.bills_without_text)} with no text yet)` : "");
+  const v = repo.vectors;
+  const how = !v
+    ? "by words only (no meaning index yet)"
+    : v.done < v.docs
+      ? `by words only (its meaning index is ${percent(v.done, v.docs)} built)`
+      : mode === "bm25"
+        ? "by words only"
+        : "by words and meaning";
+  const outdated = repo.index === "outdated" ? "; index older than the data" : "";
+  return `${repo.repo}:${bills}, searched ${how}${outdated}.`;
+}
+
+// ---------------------------------------------------------------------------
 // Shaping results for the model
 // ---------------------------------------------------------------------------
 
@@ -1249,8 +1444,10 @@ function pushCaveats(lines: string[], caveats: string[] | undefined): void {
 }
 
 /**
- * When a jurisdiction's checkout last moved on this computer, as local-time
- * `YYYY-MM-DD`, or null if it cannot be told. No network, no `git` process: the
+ * When a jurisdiction's data last moved on this computer, or null if it cannot be told.
+ * A place can hold one repo per session: one local-time `YYYY-MM-DD` when they agree, else
+ * each folder's (`tx-891 2026-12-31, tx-90r 2026-09-01`), so a fresh archive never makes an
+ * old current session look new. No network, no `git` process: a folder's date is the
  * newest mtime of `.git/logs/HEAD` (written by the clone and by any pull that moves
  * HEAD), else `.git/HEAD` (set at clone). `FETCH_HEAD` is deliberately not used: a
  * fetch writes it even when the following merge fails, which would show a fresh
@@ -1267,19 +1464,29 @@ export function downloadedDate(
   reposDir = join(workspace.dataPath(), "repos"),
 ): string | null {
   const suffix = repoSuffix(process.env.GOVBOT_REPO_URL_TEMPLATE) || "-legislation";
-  for (const name of [`${locale}${suffix}`, `${locale}-data-pipeline`]) {
-    const git = join(reposDir, name, ".git");
+  let names: string[];
+  try {
+    names = readdirSync(reposDir);
+  } catch {
+    return null;
+  }
+  const dates: [folder: string, date: string | null][] = [];
+  for (const name of names.sort()) {
+    const path = join(reposDir, name);
+    if (folderLocale(name, suffix) !== locale || !isGitRepo(path)) continue;
     let newest = 0;
     for (const file of ["logs/HEAD", "HEAD"]) {
       try {
-        newest = Math.max(newest, statSync(join(git, file)).mtimeMs);
+        newest = Math.max(newest, statSync(join(path, ".git", file)).mtimeMs);
       } catch {
         // missing file: try the next
       }
     }
-    if (newest > 0) return new Date(newest).toLocaleDateString("en-CA");
+    dates.push([name, newest > 0 ? new Date(newest).toLocaleDateString("en-CA") : null]);
   }
-  return null;
+  if (!dates.some(([, date]) => date)) return null;
+  if (new Set(dates.map(([, date]) => date)).size === 1) return dates[0]![1];
+  return dates.map(([folder, date]) => `${folder} ${date ?? "date unknown"}`).join(", ");
 }
 
 export function describeCoverage(
@@ -1296,6 +1503,16 @@ export function describeCoverage(
   // means "not this one", not "nothing at all" — say which ones are here. (When
   // some of the filter *is* cloned, the CLI's own caveat names the missing ones.)
   const missing = filter.requested;
+  // Downloaded, yet the CLI reads nothing for it: a repo newer than this CLI's list.
+  const unread = missing.length ? missing : filter.cloned;
+  if (!response.coverage?.length && unread.length && unread.every((l) => filter.cloned.includes(l))) {
+    lines.push(
+      `${unread.join(", ")} ${unread.length === 1 ? "is" : "are"} downloaded, but this version of govbot can't read ` +
+        `${unread.length === 1 ? "it" : "them"}.`,
+      repairAdvice("Update govbot"),
+    );
+    return lines.join("\n");
+  }
   if (!response.coverage?.length && missing.length && filter.cloned.length) {
     lines.push(
       `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not cloned yet. ` +

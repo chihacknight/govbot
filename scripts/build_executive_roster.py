@@ -153,9 +153,12 @@ def check_due(path, today):
     warnings (they show in the run's summary), so an office never drops out of the published
     roster unnoticed."""
     soon = (datetime.date.fromisoformat(today) + datetime.timedelta(days=DUE_DAYS)).isoformat()
+    entries = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []
     out = []
-    for e in yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []:
+    for e in entries:
         end = _s(e.get("end"))
+        if end and _followed(e, entries):
+            continue
         if end and end < today:
             out.append(f"::warning file={path}::{e.get('name')} ({e.get('label')}): the term ended {end}, so the office is left out of the published roster. Check the office's page and update the entry.")
         elif end and end <= soon:
@@ -163,12 +166,23 @@ def check_due(path, today):
     return out
 
 
+def _followed(e, entries):
+    """Whether the next term of this entry's office is checked in too: an entry for the same
+    office whose term starts after this one ends (the day after, or later)."""
+    return any(_s(x.get("place")) == _s(e.get("place")) and _s(x.get("city")) == _s(e.get("city"))
+               and _s(x.get("office")) == _s(e.get("office")) and _s(x.get("start")) > _s(e.get("end"))
+               for x in entries)
+
+
 def from_extra(path, today):
-    """The checked-in entries, by jurisdiction; an entry whose term has ended is left out (and
-    check_due warns about it)."""
+    """The checked-in entries, by jurisdiction. An entry whose term has ended is left out (and
+    check_due warns about it unless the next term is in). One whose term hasn't started yet is
+    kept: the published roster then holds both terms, and `govbot audit` shows whoever is in
+    office on the day, so a handover needs no deploy that day."""
     out = {}
     for e in yaml.safe_load(Path(path).read_text(encoding="utf-8")) or []:
-        if not _current(e, today):
+        end = _s(e.get("end"))
+        if end and end < today:
             continue
         place = _s(e.get("city")) or _s(e["place"])
         entry = {"office": _s(e["office"]), "label": _s(e["label"]), "level": _s(e["level"]), "place": place,
@@ -181,7 +195,7 @@ def from_extra(path, today):
 
 
 def _order(e):
-    return (ORDER.index(e["office"]) if e["office"] in ORDER else len(ORDER), e["name"])
+    return (ORDER.index(e["office"]) if e["office"] in ORDER else len(ORDER), e["start"], e["name"])
 
 
 def build(people_dir, congress_executive, extra, today=None):

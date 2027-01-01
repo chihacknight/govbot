@@ -1,0 +1,22 @@
+---
+source: tests/query_catalog_snaps.rs
+expression: "out[\"jurisdictions\"][0][\"topics\"]"
+---
+[
+  {
+    "sessions": [
+      {
+        "bills": 5,
+        "file": "country:us/state:wy/sessions/2025/tags/public budgets.tag.json",
+        "scored": 3,
+        "session": "2025"
+      },
+      {
+        "bills": 5,
+        "scored": 0,
+        "session": "2026"
+      }
+    ],
+    "topic": "public budgets"
+  }
+]

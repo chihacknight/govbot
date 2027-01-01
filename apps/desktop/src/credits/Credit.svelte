@@ -1,22 +1,39 @@
 <script lang="ts">
   // A quiet "Powered by …" line. Links open in the system browser.
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { openUrl } from "../transport.ts";
   import { CREDITS, type CreditKind } from "./credits.ts";
+  import openstates from "./logos/openstates.png";
+  import datamade from "./logos/datamade.png";
+  import fec from "./logos/fec.svg";
+
+  // Each source's own logo, shown beside its name. DataMade's is a wordmark, so it stands in
+  // for the name (the name stays as alt text for screen readers).
+  const LOGOS: Record<string, { src: string; wordmark?: boolean }> = {
+    "https://openstates.org": { src: openstates },
+    "https://datamade.us": { src: datamade, wordmark: true },
+    "https://www.fec.gov": { src: fec },
+  };
 
   /** `badge`: the short, visible "Powered by X" tag; otherwise the full quiet line. */
-  let { kind, badge = false }: { kind: CreditKind; badge?: boolean } = $props();
+  /** `logo`: show each source's own logo (only the Settings data list asks for it). */
+  let { kind, badge = false, logo: withLogo = false }: { kind: CreditKind; badge?: boolean; logo?: boolean } = $props();
   const c = $derived(CREDITS[kind]);
 </script>
+
+{#snippet named(l: { url: string }, text: string)}
+  {@const logo = withLogo ? LOGOS[l.url] : undefined}
+  {#if logo?.wordmark}<img class="logo wordmark" src={logo.src} alt={text} />{:else}{#if logo}<img class="logo" src={logo.src} alt="" />{/if}{text}{/if}
+{/snippet}
 
 {#if badge}
   <p class="credit-badge">
     {c.badge.lead}
-    {#each c.links as l, i (l.url)}{#if i === 1}{" ("}{/if}<button class="credit-link" type="button" onclick={() => openUrl(l.url)}>{i === 0 && c.badge.text ? c.badge.text : l.text}</button>{#if i === 1}{")"}{/if}{/each}
+    {#each c.links as l, i (l.url)}{#if i === 1}{" ("}{/if}<button class="credit-link" type="button" onclick={() => openUrl(l.url)}>{@render named(l, i === 0 && c.badge.text ? c.badge.text : l.text)}</button>{#if i === 1}{")"}{/if}{/each}
   </p>
 {:else}
 <p class="credit">
   {c.lead}
-  {#each c.links as l, i (l.url)}{#if i === 1}{" ("}{/if}<button class="credit-link" type="button" onclick={() => openUrl(l.url)}>{l.text}</button>{#if i === 1}{")"}{/if}{/each}{#if c.tail}{": "}{c.tail}{/if}
+  {#each c.links as l, i (l.url)}{#if i === 1}{" ("}{/if}<button class="credit-link" type="button" onclick={() => openUrl(l.url)}>{@render named(l, l.text)}</button>{#if i === 1}{")"}{/if}{/each}{#if c.tail}{": "}{c.tail}{/if}
 </p>
 {/if}
 
@@ -50,6 +67,29 @@
     text-decoration: underline;
     text-underline-offset: 2px;
     color: inherit;
+  }
+  .logo {
+    height: 1.35em;
+    width: auto;
+    margin-right: 0.3em;
+    vertical-align: -0.35em;
+    border-radius: 3px;
+  }
+  .logo.wordmark {
+    height: 1.15em;
+    margin-right: 0;
+    vertical-align: -0.25em;
+    /* A light chip so the red wordmark reads in dark mode too. */
+    background: #fff;
+    padding: 1px 4px;
+  }
+  .credit-badge .logo {
+    height: 1.6em;
+    vertical-align: -0.45em;
+  }
+  .credit-badge .logo.wordmark {
+    height: 1.3em;
+    vertical-align: -0.3em;
   }
   .credit-link:focus-visible {
     outline: 2px solid currentColor;

@@ -2,8 +2,8 @@
 // or a window reload, by `jobs_list`. Components read job state from here, never from their
 // own flags, so switching tabs loses nothing.
 
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "./transport.ts";
+import { listen } from "./transport.ts";
 import type { Job } from "./jobs.ts";
 import { smoothLeft, type Sample } from "./home/journey.ts";
 

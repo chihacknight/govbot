@@ -147,7 +147,7 @@ def main(
         )
 
     # 6. Cleanup placeholder files (post-processing)
-    cleanup_stats = cleanup_placeholders(repo_root)
+    cleanup_stats = cleanup_placeholders(repo_root, first_seen=first_seen)
 
     print("\n📊 Processing summary:")
     print(f"Bills saved: {counts.get('bills', 0)}")

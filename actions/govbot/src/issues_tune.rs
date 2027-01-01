@@ -317,9 +317,52 @@ fn as_entry(v: Json) -> Json {
     v
 }
 
-/// Read bills (`govbot logs --join bill` lines, or the rows of `govbot query catalog`, one per line)
-/// and write one JSON line per bill with its score under each definition. A bill appears once however
-/// many log entries it has. Returns how many were written.
+/// The bills on stdin, one JSON value each: `govbot logs --join bill` lines, rows of `govbot query
+/// catalog` one per line, or `govbot query catalog`'s own output as it prints it (`{"bills": [...]}`),
+/// so it can be piped straight in with no jq or script in between. A stream of lines is read as it
+/// comes; only a whole catalog document is read in full.
+fn bills_in<'a>(mut input: impl BufRead + 'a) -> Result<Box<dyn Iterator<Item = Result<Json>> + 'a>> {
+    let mut first = String::new();
+    loop {
+        first.clear();
+        if input.read_line(&mut first)? == 0 {
+            return Ok(Box::new(std::iter::empty()));
+        }
+        if !first.trim().is_empty() {
+            break;
+        }
+    }
+    let whole = |text: &str| -> Option<Vec<Json>> {
+        match serde_json::from_str::<Json>(text).ok()? {
+            Json::Object(mut o) => match o.remove("bills") {
+                Some(Json::Array(bills)) => Some(bills),
+                _ => None,
+            },
+            Json::Array(bills) => Some(bills),
+            _ => None,
+        }
+    };
+    let line_parses = serde_json::from_str::<Json>(first.trim()).is_ok();
+    if line_parses {
+        if let Some(bills) = whole(first.trim()) {
+            return Ok(Box::new(bills.into_iter().map(Ok)));
+        }
+        // A line that isn't JSON is skipped, as before.
+        let lines = std::iter::once(Ok(first)).chain(input.lines());
+        return Ok(Box::new(lines.filter_map(|l| match l {
+            Ok(l) => serde_json::from_str::<Json>(l.trim()).ok().map(Ok),
+            Err(e) => Some(Err(e.into())),
+        })));
+    }
+    // A pretty-printed document (its first line is only "{"): read the rest and take its bills.
+    let mut text = first;
+    input.read_to_string(&mut text)?;
+    let bills = whole(&text).context("stdin is neither JSON lines nor a `govbot query catalog` document")?;
+    Ok(Box::new(bills.into_iter().map(Ok)))
+}
+
+/// Read bills (see `bills_in`) and write one JSON line per bill with its score under each
+/// definition. A bill appears once however many log entries it has. Returns how many were written.
 pub fn score_stream(
     input: impl BufRead,
     mut out: impl Write,
@@ -327,9 +370,8 @@ pub fn score_stream(
     mut scorer: impl FnMut(&Json) -> Result<Vec<(String, ScoreBreakdown)>>,
 ) -> Result<usize> {
     let mut seen = std::collections::HashSet::new();
-    for line in input.lines() {
-        let line = line?;
-        let Ok(v) = serde_json::from_str::<Json>(line.trim()).map(as_entry) else { continue };
+    for v in bills_in(input)? {
+        let v = as_entry(v?);
         let Some(id) = v.get("id").and_then(Json::as_str) else { continue };
         if !seen.insert(id.to_string()) {
             continue;
@@ -467,6 +509,16 @@ mod tests {
         for r in &rows {
             assert_eq!(r["split"], json!(split(r["id"].as_str().unwrap())));
         }
+        // `govbot query catalog`'s own output pipes straight in, compact or pretty-printed: no jq.
+        let catalog = json!({"bills": [{"bill": "HB4", "id": "b4", "title": "Tenant screening fees", "url": "u", "state": "il", "session": "104th"}, {"bill": "HB5", "id": "b5", "title": "Highway funding", "url": "u", "state": "il", "session": "104th"}]});
+        for text in [catalog.to_string(), serde_json::to_string_pretty(&catalog).unwrap()] {
+            let mut out = Vec::new();
+            assert_eq!(score_stream(text.as_bytes(), &mut out, &tags, |v| Ok(keyword_scores(v, &tags))).unwrap(), 2);
+            let rows: Vec<Json> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+            assert_eq!((rows[0]["id"].clone(), rows[0]["proposed"]["keywords"].clone()), (json!("b4"), json!(["tenant"])));
+        }
+        assert!(score_stream("{\n  \"not\": \"bills\"\n}\n".as_bytes(), Vec::new(), &tags, |v| Ok(keyword_scores(v, &tags))).is_err());
+        assert_eq!(score_stream("\n\n".as_bytes(), Vec::new(), &tags, |v| Ok(keyword_scores(v, &tags))).unwrap(), 0);
         let train = (0..200).filter(|i| split(&format!("ocd-bill/{i}")) == "train").count();
         assert!((70..130).contains(&train), "about half train: {train}");
     }

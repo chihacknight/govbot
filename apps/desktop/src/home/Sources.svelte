@@ -6,7 +6,7 @@
   // The "(sources)" button and the drawer it opens: for each number, how it was worked out
   // and every item counted, each linked to the official record and to the govbot data file it
   // was read from. Reused by every part of Home that shows a number.
-  import { openUrl } from "@tauri-apps/plugin-opener";
+  import { openUrl } from "../transport.ts";
   import { tick } from "svelte";
   import head from "../../assets/govbot-head-32.png";
   import Credit from "../credits/Credit.svelte";
