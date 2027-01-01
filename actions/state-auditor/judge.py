@@ -1182,8 +1182,8 @@ def _vote_key_returns(repos, items, unreadable, candidate, report):
                         f"manifest line for the same keys with `settles_return`, relabelled or kept, and that night "
                         f"or later settles it (one after a settle also needs `settles_after`: that manifest's name)"
                         + (". A \"different\" can also be the same vote as an earlier version of the new key's roll "
-                           "call (it was corrected later); the relabel tool's report says which, and such a key isn't "
-                           "kept" if by_vote.get("differs") else ""))
+                           "call (it was corrected later); the relabel tool's report says which: don't keep such a "
+                           "key, it would record the vote twice" if by_vote.get("differs") else ""))
 
 # #688's decline codes (its REASONS, at 70ab3d4) in plain words, each to follow "where". A code not here is shown as
 # written, in a code span.
