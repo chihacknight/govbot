@@ -97,7 +97,9 @@ this auditor can detect", never "verified".
   `-000N`), so format logged the same vote again under the new key and readers read it twice, until a one-time
   relabel of that repo on Tamara's OK. One item per repo while any pair is pending ("NJ 222: 12 likely vote-key
   renames … a relabel OK is waiting", since the oldest pending night): the same pairs the next night are the same
-  item, and a manifest covering some lowers the count. It clears only when none is pending; back within 2 runs is
+  item, and a manifest covering some lowers the count. An `ambiguous` pair (two or more new keys could be the one
+  old vote; one line per candidate) is counted per group (path, old_key, night) and shown apart ("…; 1 ambiguous (a
+  person decides)"); the group waits until a manifest lists every candidate. It clears only when none is pending; back within 2 runs is
   "Back". No renames file or no `relabels/` folder is none; a line that isn't what format or the relabel writes, or a
   failed read, is named in "Couldn't read" and keeps the item as it was. A file in `relabels/` named otherwise isn't
   read (so it can never clear pairs).

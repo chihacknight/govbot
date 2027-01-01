@@ -8,7 +8,8 @@ replayed. Shape:
                 "runner", "seeded", "cron_live": [cron...] | null, "workflow_state": str | null,
                 "runs": [run...], "warning_history": {date: entry} | null,
                 "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion}] | null,
-                "vote_key_renames": {"pending": {night: {rule: n}}, "pairs": n, "relabelled": n} | null (see
+                "vote_key_renames": {"pending": {night: {rule: n}}, "ambiguous": {night: groups}, "pairs": n,
+                                     "relabelled": n} | null (see
                                     pending_renames; null: the data repo has no vote_key_renames.jsonl, or a
                                     file couldn't be read),
                 "errors": ["what couldn't be read: why", ...]}]}
@@ -197,27 +198,44 @@ def _jsonl(text, where, fields):
     return out
 
 
+RENAME_VOTES = ("identical", "differs", "ambiguous")
+
+
 def pending_renames(renames_text, manifests):
-    """{"pending": {night: {rule: n}}, "pairs": n, "relabelled": n} from vote_key_renames.jsonl's text and the
-    manifests' texts ({file name: text}). A pair is its (path, old_key, new_key); pending = in the renames file and
-    in no manifest. `night` is the UTC time format first noted the pair (the scrape's commit time)."""
+    """{"pending": {night: {rule: n}}, "ambiguous": {night: groups}, "pairs": n, "relabelled": n} from
+    vote_key_renames.jsonl's text and the manifests' texts ({file name: text}). A pair is its (path, old_key,
+    new_key); pending = in the renames file and in no manifest. `night` is the UTC time format first noted the pair
+    (the scrape's commit time). An "ambiguous" pair (two or more new keys could be the one old vote) has a line per
+    candidate; they're counted per group, (path, old_key, night), not per line, in "ambiguous" and not in "pending":
+    a person decides those. A group is pending while any of its candidates is (the decision lists every candidate in
+    a manifest: the old vote relabelled, the others kept as their own roll calls). `new_keys` and `new_id` aren't
+    read (new_id is only a hint)."""
     pairs = {}
-    for ident, e in _jsonl(renames_text, RENAMES_FILE, ("path", "old_key", "new_key", "rule", "night")):
+    for ident, e in _jsonl(renames_text, RENAMES_FILE, ("path", "old_key", "new_key", "rule", "vote", "night")):
+        if e["vote"] not in RENAME_VOTES:
+            raise ValueError(f"{RENAMES_FILE}: {e['path']} {e['old_key']}: unknown vote {e['vote']!r}")
         try:
             t = dt.datetime.fromisoformat(e["night"].replace("Z", "+00:00"))
         except ValueError:
             raise ValueError(f"{RENAMES_FILE}: {e['path']} {e['old_key']}: unreadable night {e['night']!r}") from None
         pairs.setdefault(ident, (_iso((t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc)),
-                                 e["rule"]))
+                                 e["rule"], e["vote"] == "ambiguous"))
     done = set()
     for name, text in sorted(manifests.items()):
         done |= {ident for ident, _ in _jsonl(text, f"{RELABELS_DIR}/{name}", ("path", "old_key", "new_key"))}
-    pending = {}
-    for ident, (night, rule) in pairs.items():
-        if ident not in done:
+    pending, groups = {}, set()
+    for ident, (night, rule, ambiguous) in pairs.items():
+        if ident in done:
+            continue
+        if ambiguous:
+            groups.add((ident[0], ident[1], night))
+        else:
             by_rule = pending.setdefault(night, {})
             by_rule[rule] = by_rule.get(rule, 0) + 1
-    return {"pending": pending, "pairs": len(pairs), "relabelled": len(pairs.keys() & done)}
+    unsure = {}
+    for _, _, night in groups:
+        unsure[night] = unsure.get(night, 0) + 1
+    return {"pending": pending, "ambiguous": unsure, "pairs": len(pairs), "relabelled": len(pairs.keys() & done)}
 
 
 def _read_renames(api, data):

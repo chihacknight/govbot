@@ -1084,19 +1084,29 @@ def _vote_key_renames(repos, items, unreadable, candidate):
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
             continue
         vk = r.get("vote_key_renames") or {}
-        pending = vk.get("pending") or {}
-        if not pending:
+        pending, unsure = vk.get("pending") or {}, vk.get("ambiguous") or {}
+        if not pending and not unsure:
             continue
         n = sum(sum(by_rule.values()) for by_rule in pending.values())
+        groups = sum(unsure.values())  # per group (path, old_key, night), not per candidate line
         rules = sorted({rule for by_rule in pending.values() for rule in by_rule})
         done = f"; {vk['relabelled']:,} of {vk['pairs']:,} relabelled" if vk.get("relabelled") else ""
-        candidate(k, repo=key, name=name, kind="vote_key_renames", since=min(pending), count=n,
-                  what=f"{name}: {n:,} likely vote-key renames (the same vote logged again under a new key, so readers "
-                       f"read it twice){done}; a relabel OK is waiting",
-                  evidence=f"https://github.com/{r['data']}/blob/HEAD/.windycivi/vote_key_renames.jsonl",
-                  check=f"the pairs in that file ({', '.join(rules)}: old_key → new_key, one roll call) that no "
-                        f"manifest in .windycivi/relabels/ lists; the one-time relabel of {r['data']} fixes them, "
-                        f"on Tamara's OK")
+        decide = ("an ambiguous group's lines: its `new_keys` are the candidates; decide which one is the old vote and "
+                  "which are roll calls of their own, and the relabel lists them all")
+        if n:
+            what = (f"{name}: {n:,} likely vote-key renames (the same vote logged again under a new key, so readers "
+                    f"read it twice){done}; a relabel OK is waiting"
+                    + (f"; {groups:,} ambiguous (a person decides)" if groups else ""))
+            check = (f"the pairs in that file ({', '.join(rules)}: old_key → new_key, one roll call) that no manifest in "
+                     f".windycivi/relabels/ lists; the one-time relabel of {r['data']} fixes them, on Tamara's OK"
+                     + (f"; for {decide}" if groups else ""))
+        else:
+            what = (f"{name}: {groups:,} ambiguous likely vote-key renames (two or more new keys could be the one old "
+                    f"vote){done}; a person decides")
+            check = f"{decide}, in {r['data']}, on Tamara's OK"
+        candidate(k, repo=key, name=name, kind="vote_key_renames", since=min(list(pending) + list(unsure)),
+                  count=n + groups, what=what,
+                  evidence=f"https://github.com/{r['data']}/blob/HEAD/.windycivi/vote_key_renames.jsonl", check=check)
 
 
 def _note(sources, name, cfg):
