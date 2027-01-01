@@ -117,7 +117,7 @@ https://raw.githubusercontent.com/govbot-archive/wy-2026/HEAD/country:us/state:w
 from the states. If a path doesn't resolve, fetch the repo's `data.json` and follow the
 pattern it gives.
 
-**Where the original documents are.** We keep the files the jurisdiction's site lists as versions of this
+**Where the original documents are.** We keep the files the jurisdiction's site lists as versions of each
 session's bills (mostly bill texts; some lists also hold amendments, committee reports, vote records or
 letters), as the jurisdiction sent them (PDFs, XML and web pages). They, and the text read from them, are in
 each bill's `files/` folder. Other documents a bill only links to aren't saved yet. In an older repo that
