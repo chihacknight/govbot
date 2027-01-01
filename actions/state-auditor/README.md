@@ -97,12 +97,14 @@ this auditor can detect", never "verified".
   `-000N`), so format logged the same vote again under the new key and readers read it twice, until a one-time
   relabel of that repo (#688) on Tamara's OK. Each manifest line (`<YYYY-MM-DD>-vote-keys-<commit7>.jsonl`) has an
   `action`: `relabelled`, `kept` (a person decided it's no rename: the new key stays a roll call of its own) or
-  `declined`, with a `reason`; other fields (a note) aren't read. Each pair (path, old_key, new_key) in the renames
+  `declined`. A kept or declined line has a `reason` code (kept's default is `person_separate`); a relabelled line's
+  isn't read, nor any other field (a note, ids, commits). Each pair (path, old_key, new_key) in the renames
   file is one of:
-  - **done**: a `relabelled` or `kept` line lists it (either wins over an earlier decline);
+  - **done**: a `relabelled` or `kept` line lists it (either wins over a decline, in any manifest and any order);
   - **pending**: no manifest line lists it and it isn't ambiguous: a relabel OK is waiting;
-  - **a person decides**: a relabel declined it (counted by reason: "old key named two roll calls", "ambiguous", "old
-    key came back", "renamed more than once", or another reason as it is), or it's `ambiguous` (two or more new keys
+  - **a person decides**: only declined lines list it (counted by its latest reason: "old key named two roll calls",
+    "ambiguous", "old key came back", "renamed more than once", "another pair has the same old or new key", or
+    another code as it is, underscores as spaces), or it's `ambiguous` (two or more new keys
     could be the one old vote; one line per candidate). An ambiguous group (path, old_key, night) is done only when
     every candidate is relabelled or kept; until then it counts once.
 
@@ -114,7 +116,8 @@ this auditor can detect", never "verified".
   next night are the same item, and a manifest covering some lowers the count. It clears only when none is left;
   back within 2 runs is "Back". No renames file and no item open is nothing; no `relabels/` folder is no manifests.
   A line that isn't what format or the relabel writes (a `rule` or `reason` outside `[a-z_]{1,40}`, a `vote` outside
-  identical/differs/ambiguous, an `action` missing or other than relabelled/kept/declined, a night that doesn't read), a
+  identical/differs/ambiguous, an `action` missing or other than relabelled/kept/declined, a kept or declined line
+  without a reason code, a night that doesn't read), a
   failed read, over 200 manifests, or the renames file gone while an item is open (it's never removed, so that's no
   relabel) is named in "Couldn't read" and keeps the item as it was. Errors give line numbers and values cut to 40
   characters inside backticks. A `.jsonl` in `relabels/` named otherwise is named there too and isn't read, so it

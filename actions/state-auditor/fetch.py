@@ -221,14 +221,17 @@ def pending_renames(renames_text, manifests):
     new_key); `night` is the UTC time format first noted it (the scrape's commit time). Each manifest line (#688) has
     an "action":
     - "relabelled", or "kept" (a person decided it's no rename: the new key stays a roll call of its own): done. Either
-      wins over a "declined" line for the same pair, in any manifest ("relabelled" counts the done pairs, "kept"
-      those of them only kept);
-    - "declined", with a "reason" in [a-z_]{1,40}: a person decides.
-    Any other action, or none, is a ValueError; other fields (a "note", prose) aren't read. A pair in no manifest is
+      wins over a "declined" line for the same pair, in any manifest and in any order ("relabelled" counts the done
+      pairs, "kept" those of them only kept);
+    - "declined": a person decides.
+    A kept or declined line needs a "reason" in [a-z_]{1,40} (#688: kept's default is "person_separate"); a relabelled
+    line's isn't read. Any other action, or none, or such a line without a readable reason, is a ValueError; every
+    other field (a "note", prose, #688's ids and commits) isn't read. A pair in no manifest is
     pending ("pending": a relabel OK is waiting), unless it's "ambiguous" (two or more new keys could be the one old
     vote; one line per candidate). An ambiguous group, (path, old_key, night), is done only when every candidate is;
-    otherwise a person decides it, counted once, under its candidates' decline reason (the first, sorted, if they
-    differ) or "ambiguous". `new_keys` and `new_id` aren't read (new_id is only a hint). Errors give the line number
+    otherwise a person decides it, counted once, under its open candidates' decline reason (the first, sorted, if
+    they differ) or "ambiguous". A pair declined more than once shows its latest reason (manifests by name, so by
+    date; lines in order). `new_keys` and `new_id` aren't read (new_id is only a hint). Errors give the line number
     and capped values."""
     pairs = {}
     for n, ident, e in _jsonl(renames_text, RENAMES_FILE, ("path", "old_key", "new_key", "rule", "vote", "night")):
@@ -248,13 +251,16 @@ def pending_renames(renames_text, manifests):
         for n, ident, e in _jsonl(text, where, ("path", "old_key", "new_key", "action")):
             if e["action"] not in RELABEL_ACTIONS:
                 raise ValueError(f"{where} line {n}: unknown action {_cap(e['action'])}")
-            if e["action"] == "declined":
-                reason = e.get("reason")
-                if not isinstance(reason, str) or not DECLINE_REASON.fullmatch(reason):
-                    raise ValueError(f"{where} line {n}: declined with no readable reason ({_cap(reason)})")
-                declined.setdefault(ident, set()).add(reason)
+            if e["action"] == "relabelled":  # a reason on it, if any, isn't read
+                relabelled.add(ident)
+                continue
+            reason = e.get("reason")
+            if not isinstance(reason, str) or not DECLINE_REASON.fullmatch(reason):
+                raise ValueError(f"{where} line {n}: {e['action']} with no readable reason ({_cap(reason)})")
+            if e["action"] == "kept":
+                kept.add(ident)
             else:
-                (relabelled if e["action"] == "relabelled" else kept).add(ident)
+                declined[ident] = reason  # the latest (manifests by name: by date) is the reason shown
     done = relabelled | kept
     groups = {}  # (path, old_key, night) -> [night, its candidates' decline reasons, every candidate done]
     pending, person = {}, {}
@@ -266,12 +272,13 @@ def pending_renames(renames_text, manifests):
         if ambiguous:
             g = groups.setdefault((ident[0], ident[1], night), [night, set(), True])
             if ident not in done:
-                g[1] |= declined.get(ident, set())
+                if ident in declined:
+                    g[1].add(declined[ident])
                 g[2] = False
         elif ident in done:
             continue
         elif ident in declined:
-            add(night, min(declined[ident]))
+            add(night, declined[ident])
         else:
             by_rule = pending.setdefault(night, {})
             by_rule[rule] = by_rule.get(rule, 0) + 1

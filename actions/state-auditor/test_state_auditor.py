@@ -2036,9 +2036,12 @@ class VoteKeyRenames(unittest.TestCase):
 
     @staticmethod
     def manifest(pair, action, **kw):
-        # Any manifest line (#688): its action, plus fields the auditor doesn't read (a note in prose)
-        return {**{k: pair[k] for k in ("path", "old_key", "new_key", "rule", "vote", "night")}, "action": action,
-                "note": "a person looked at the roll calls: see the PR", "commit_before": "abc1234", **kw}
+        # Any manifest line (#688): its action, plus fields the auditor doesn't read (a note in prose); kept's reason
+        # defaults to person_separate, as #688's
+        return {**{k: pair[k] for k in ("path", "old_key", "new_key")}, "action": action,
+                **({"reason": "person_separate"} if action == "kept" else {}),
+                "note": "a person looked at the roll calls: see the PR",
+                **{k: pair[k] for k in ("rule", "vote", "night")}, "commit_before": "abc1234", **kw}
 
     @staticmethod
     def declined(pair, reason):
@@ -2309,17 +2312,32 @@ class VoteKeyRenames(unittest.TestCase):
         raw = gzip.decompress((HERE / "fixtures/nj-222-vote_key_renames-436b96c.jsonl.gz").read_bytes()).decode()
         return raw, [json.loads(line) for line in raw.splitlines()]
 
+    # #688's proof on nj-222 (head 70ab3d4, from Pipeline): the 7 pairs it declines, (path, old_key, new_key, reason)
+    NJ_222_DECLINED = [
+        ("A4071", "A4071_lower_MOTION_TAB_MOTION", "A4071_lower_MOTION_TAB_MOTION_2026-03-23", "old_key_two_ids"),
+        ("A4071", "A4071_upper_3RDG_FINAL_PASSAGE", "A4071_upper_3RDG_FINAL_PASSAGE_2026-03-23", "ambiguous"),
+        ("A4071", "A4071_upper_3RDG_FINAL_PASSAGE", "A4071_upper_3RDG_FINAL_PASSAGE_2026-03-23_2", "ambiguous"),
+        ("A4077", "A4077_lower_MOTION_TAB_MOTION", "A4077_lower_MOTION_TAB_MOTION_2026-06-30", "old_key_two_ids"),
+        ("S1270", "S1270_upper_Reported_out_of_Senate_committee_with_amendments_SBA",
+         "S1270_upper_Reported_out_of_Senate_committee_with_amendments_SBA_2026-06-24", "old_key_two_ids"),
+        ("S3612", "S3612_upper_Reported_out_of_Senate_committee_with_amendments_SBA",
+         "S3612_upper_Reported_out_of_Senate_committee_with_amendments_SBA_2026-06-24", "old_key_two_ids"),
+        ("S420", "S420_upper_RECONSIDER", "S420_upper_RECONSIDER_2026-03-23", "old_key_two_ids")]
+    # Three real lines of its manifests, one of each action, verbatim
+    NJ_222_RELABELLED = {"path": "country:us/state:nj/sessions/222/bills/A1008", "old_key": "A1008_lower_Reported_favorably_out_of_committee_APS", "new_key": "A1008_lower_Reported_favorably_out_of_committee_APS_2026-05-28", "action": "relabelled", "id": "20260528T040000Z.vote_event.pass.lower", "rule": "added_day", "vote": "identical", "night": "2026-12-16T00:43:28Z", "relabelled_lines": [1], "reided_lines": [{"line": 2, "old_id": "20260528T040000Z.vote_event.pass.lower~88a64b5c"}], "commit_before": "4765fba868467ba5c060db99c9ccba23f06a65dc", "scrape_head": "2fff96c8c7bac856cd408974531e81cc7fe9cf40", "last_processed_sha": "2fff96c8c7bac856cd408974531e81cc7fe9cf40"}  # noqa: E501
+    NJ_222_DECLINED_LINE = {"path": "country:us/state:nj/sessions/222/bills/A4071", "old_key": "A4071_upper_3RDG_FINAL_PASSAGE", "new_key": "A4071_upper_3RDG_FINAL_PASSAGE_2026-03-23", "action": "declined", "reason": "ambiguous", "note": "two or more new keys could be the old vote; a person decides", "rule": "added_day", "vote": "ambiguous", "night": "2026-12-16T00:43:28Z", "commit_before": "4765fba868467ba5c060db99c9ccba23f06a65dc", "scrape_head": "2fff96c8c7bac856cd408974531e81cc7fe9cf40", "last_processed_sha": "2fff96c8c7bac856cd408974531e81cc7fe9cf40"}  # noqa: E501
+    NJ_222_KEPT = {"path": "country:us/state:nj/sessions/222/bills/A4071", "old_key": "A4071_upper_3RDG_FINAL_PASSAGE", "new_key": "A4071_upper_3RDG_FINAL_PASSAGE_2026-03-23_2", "action": "kept", "reason": "person_separate", "note": "proof only: not a person's decision", "rule": "added_part", "vote": "ambiguous", "night": "2026-12-16T00:43:28Z", "commit_before": "4765fba868467ba5c060db99c9ccba23f06a65dc", "scrape_head": "2fff96c8c7bac856cd408974531e81cc7fe9cf40", "last_processed_sha": "2fff96c8c7bac856cd408974531e81cc7fe9cf40"}  # noqa: E501
+
     def nj_222_relabel(self, lines):
-        """A manifest shaped as #688's proof on nj-222: 1,806 relabelled, 7 declined (A4071 upper's 2 ambiguous
-        candidates; A4071 lower, A4077, S1270, S3612 and S420, whose old key named two roll calls). Synthetic: which
-        pair of each of those bills the proof declined isn't known here, so it's the first of each."""
-        two_ids = [next(e for e in lines if e["bill"] == b and e["vote"] != "ambiguous" and (b != "A4071" or "_lower_" in e["old_key"]))
-                   for b in ("A4071", "A4077", "S1270", "S3612", "S420")]
-        unsure = [e for e in lines if e["vote"] == "ambiguous"]
-        out = [self.declined(e, "old_key_two_ids") for e in two_ids] + [self.declined(e, "ambiguous") for e in unsure]
-        skip = {(e["path"], e["old_key"], e["new_key"]) for e in two_ids + unsure}
-        out += [self.relabelled(e) for e in lines if (e["path"], e["old_key"], e["new_key"]) not in skip]
-        return out
+        """A manifest as #688's proof on nj-222: 1,806 relabelled, and the real 7 declined with their reasons."""
+        by = {(e["path"], e["old_key"], e["new_key"]): e for e in lines}
+        out, skip = [], set()
+        for bill, old, new, reason in self.NJ_222_DECLINED:
+            ident = (f"country:us/state:nj/sessions/222/bills/{bill}", old, new)
+            self.assertIn(ident, by)  # each is a pair of the real file
+            out.append(self.declined(by[ident], reason))
+            skip.add(ident)
+        return out + [self.relabelled(e) for ident, e in by.items() if ident not in skip]
 
     def test_declines_nj_222_after_the_relabel_only_a_person_decides(self):
         import fetch
@@ -2347,6 +2365,46 @@ class VoteKeyRenames(unittest.TestCase):
         _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
         self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 5 likely vote-key renames a person decides (5 old key "
                          "named two roll calls); 1,808 of 1,813 relabelled or kept")
+
+    def test_declines_real_lines_of_each_action(self):
+        import fetch
+        raw, _ = self.real_nj_222()
+        night = "2026-12-16T00:43:28Z"
+        m = "2027-01-05-vote-keys-4765fba.jsonl"
+        vk = fetch.pending_renames(raw, {m: self.jsonl([self.NJ_222_RELABELLED, self.NJ_222_DECLINED_LINE, self.NJ_222_KEPT])})
+        # A1008 relabelled; A4071 upper's dated candidate declined and the _2 kept: the group is a person's, once
+        self.assertEqual((sum(vk["pending"][night].values()), vk["person"], vk["relabelled"], vk["kept"]),
+                         (1810, {night: {"ambiguous": 1}}, 2, 1))
+        # A reason on a relabelled line isn't read; a kept line needs one
+        vk = fetch.pending_renames(raw, {m: self.jsonl([{**self.NJ_222_RELABELLED, "reason": "Not A Code!"}])})
+        self.assertEqual(vk["relabelled"], 1)
+        for bad, why in (({k: v for k, v in self.NJ_222_KEPT.items() if k != "reason"}, "kept with no readable reason (`None`)"),
+                         ({**self.NJ_222_KEPT, "reason": "person separate"}, "kept with no readable reason (`'person separate'`)")):
+            with self.assertRaises(ValueError) as e:
+                fetch.pending_renames(raw, {m: self.jsonl([bad])})
+            self.assertIn(f".windycivi/relabels/{m} line 1: {why}", str(e.exception))
+
+    def test_declines_a4071_upper_kept_and_declined_is_a_persons(self):
+        """#688's real case: both A4071 upper candidates declined as ambiguous in the first manifest; in a later one the
+        _2 candidate is kept and the dated one declined again (old_key_two_ids). Not every candidate is done: the
+        group is a person's, under its open candidate's latest reason."""
+        import fetch
+        raw, lines = self.real_nj_222()
+        night = "2026-12-16T00:43:28Z"
+        first = self.nj_222_relabel(lines)
+        dated = self.NJ_222_DECLINED_LINE
+        later = [{**self.NJ_222_KEPT, "commit_before": "9f0e1d2"},
+                 {**dated, "reason": "old_key_two_ids", "note": "the old key named two roll calls", "commit_before": "9f0e1d2"}]
+        manifests = {"2027-01-05-vote-keys-4765fba.jsonl": self.jsonl(first), "2027-01-08-vote-keys-9f0e1d2.jsonl": self.jsonl(later)}
+        vk = fetch.pending_renames(raw, manifests)
+        self.assertEqual((vk["pending"], vk["person"], vk["relabelled"], vk["kept"]),
+                         ({}, {night: {"old_key_two_ids": 6}}, 1807, 1))
+        # The file order doesn't matter: a kept line is done even before the declined line for it
+        vk2 = fetch.pending_renames(raw, {"2027-01-05-vote-keys-4765fba.jsonl": self.jsonl(later + first)})
+        self.assertEqual((vk2["person"], vk2["kept"]), ({night: {"old_key_two_ids": 5, "ambiguous": 1}}, 1))
+        _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
+        self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 6 likely vote-key renames a person decides (6 old key "
+                         "named two roll calls); 1,807 of 1,813 relabelled or kept")
 
     def test_declines_declined_then_relabelled_later_clears(self):
         plain = [self.pair(n) for n in range(3)]
@@ -2376,7 +2434,7 @@ class VoteKeyRenames(unittest.TestCase):
         # The relabel OK is for the 2 pending only; the 2 declined are named apart
         self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 2 likely vote-key renames (the same vote logged again "
                          "under a new key, so readers read it twice); a relabel OK is waiting; 2 a person decides (1 "
-                         "renamed more than once, 1 twins)")
+                         "renamed more than once, 1 another pair has the same old or new key)")
 
     def test_declines_bad_action_or_reason_is_named_and_keeps_the_item(self):
         p = self.pair(1)

@@ -1133,7 +1133,8 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
 
 # A relabel's decline reasons (#688) in plain words; another reason is shown as it is, underscores as spaces.
 DECLINE_WORDS = {"old_key_two_ids": "old key named two roll calls", "ambiguous": "ambiguous",
-                 "old_key_returned": "old key came back", "chain": "renamed more than once"}
+                 "old_key_returned": "old key came back", "chain": "renamed more than once",
+                 "twins": "another pair has the same old or new key"}
 
 
 def _note(sources, name, cfg):
