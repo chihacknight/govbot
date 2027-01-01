@@ -322,6 +322,14 @@ def pending_renames(renames_text, manifests):
             "kept": len(pairs.keys() & (kept - relabelled)), "manifests": len(manifests)}
 
 
+def _key_vote(votes):
+    """One key's vote from the votes of its open returns: "identical" only when every one is (#702 at 3543453
+    relabels a key again only then; an earlier "differs" isn't hidden by a later "identical"), else "differs" when
+    any is, else "no_line". #702 calls both of the last "return_differs"."""
+    votes = set(votes)
+    return "identical" if votes == {"identical"} else "differs" if "differs" in votes else "no_line"
+
+
 def open_returns(returns_text, manifests):
     """{"open": {vote: keys}, "since": night | None, "examples": [...], "keys": n, "returns": n, "settled": n} from
     vote_key_returns.jsonl's text and the manifests' texts ({file name: text}). A return is a line's (path, old_key,
@@ -338,7 +346,9 @@ def open_returns(returns_text, manifests):
     2027-01-01, "settles_after: exact match"). A return is (path, old_key, new_key, night, after_settle), a missing
     after_settle a value of its own.
     Open returns count per key, (path, old_key, new_key), however many nights it came back on: "open" counts the keys
-    by the vote of their latest open night (identical, differs, or no_line: the new key has no line to compare);
+    by the votes of all their open returns, i.e. every return since its last settle (_key_vote: "identical" only when
+    every one was, as #702 settles a key only then; otherwise "differs" if any differed, else "no_line": the new key
+    had no line to compare);
     "since" is the oldest open night; "examples" the first MAX_EXAMPLES keys by their oldest open night, then path and
     keys, each with its latest open night and its open nights. "returns" and "settled" count lines. A line without
     path, old_key, new_key, night or vote as strings, a vote outside RETURN_VOTES or a night in another form is a
@@ -375,9 +385,10 @@ def open_returns(returns_text, manifests):
         nights.sort(key=lambda x: (x[0], x[1] or ""))
         still.append((nights[0][0], ident, nights[-1]))
     still.sort(key=lambda x: (x[0], x[1]))
-    return {"open": dict(Counter(latest[2] for _, _, latest in still)),
+    votes = {ident: _key_vote(v for _, _, v, _ in nights) for ident, nights in keys.items()}
+    return {"open": dict(Counter(votes[ident] for _, ident, _ in still)),
             "since": _iso(still[0][0]) if still else None,
-            "examples": [{"bill": latest[3], "old_key": old, "new_key": new, "vote": latest[2],
+            "examples": [{"bill": latest[3], "old_key": old, "new_key": new, "vote": votes[(path, old, new)],
                           "night": _iso(latest[0]), "nights": len(keys[(path, old, new)]),
                           **({"after_settle": latest[1]} if latest[1] is not None else {})}
                          for _, (path, old, new), latest in still[:MAX_EXAMPLES]],
