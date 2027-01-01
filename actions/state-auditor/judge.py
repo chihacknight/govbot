@@ -1141,8 +1141,9 @@ def _vote_key_returns(repos, items, unreadable, candidate, report):
     settles it yet (fetch.open_returns): the scraper logged a roll call under its old key again, so a person decides
     whether it's the relabelled vote again or a roll call of its own. One item per repo, `vote_key_returns:`, open
     while any return is; it clears when every one is settled, and one back within same_item_within_runs runs is "Back"
-    (the general rule). A read that failed, or the file gone while the item is open (it is never removed), keeps the
-    item as it was; no file and no item open is nothing."""
+    (the general rule). It counts keys, not nights (fetch.open_returns), and, as every item, keeps its first start
+    while it's open. A read that failed, or the file gone while the item is open (it is never removed), keeps the item
+    as it was; no file and no item open is nothing."""
     for r in repos:
         key, name = r["scraper"], r["name"]
         if key in unreadable:
@@ -1161,21 +1162,23 @@ def _vote_key_returns(repos, items, unreadable, candidate, report):
         n = sum(by_vote.values())
         if not n:
             continue
-        kinds = [f"{by_vote[v]:,} {RETURN_WORDS.get(v, _code(v))}" for v in RETURN_WORDS if by_vote.get(v)]
-        kinds += [f"{m:,} {_code(v)}" for v, m in sorted(by_vote.items()) if v not in RETURN_WORDS and m]
-        examples = "; ".join(f"{_code(x.get('bill'), 80)}: {_code(x.get('old_key'), 80)} → {_code(x.get('new_key'), 80)} "
-                             f"({RETURN_WORDS.get(x.get('vote'), _code(x.get('vote')))}, {str(x.get('night'))[:10]})"
-                             for x in (vr.get("examples") or [])[:5])
-        more = f" and {n - len(vr.get('examples') or []):,} more" if n > len(vr.get("examples") or []) else ""
+        kinds = [f"{by_vote[v]:,} {words}" for v, words in RETURN_WORDS.items() if by_vote.get(v)]  # fetch's votes only
+        shown = vr.get("examples") or []
+
+        def example(x):
+            when = x["night"] if x.get("nights", 1) == 1 else f"last {x['night']}, {x['nights']} nights"
+            return (f"{_code(x['bill'], 80)}: {_code(x['old_key'], 80)} → {_code(x['new_key'], 80)} "
+                    f"({RETURN_WORDS[x['vote']]}, {when})")
+        more = f" and {n - len(shown):,} more" if n > len(shown) else ""
         candidate(k, repo=key, name=name, kind="vote_key_returns", since=vr.get("since"), count=n,
                   what=f"{name}: {_plural(n, 'old vote key')} came back after the relabel, for a person to decide "
                        f"({', '.join(kinds)})",
                   evidence=f"https://github.com/{r['data']}/blob/HEAD/{RETURNS_FILE}",
-                  check=f"in {r['data']}, each line of {RETURNS_FILE} (old_key → new_key, the night it came back) that "
-                        f"no manifest in {RELABELS_DIR}/ settles, e.g. {examples}{more}: decide whether it's the "
-                        f"relabelled roll call logged again or a roll call of its own; a manifest line for the same "
-                        f"keys, relabelled or kept, with that night or later, settles it")
-
+                  check=f"in {r['data']}, each key in {RETURNS_FILE} (old_key → new_key, the night it came back) "
+                        f"that no manifest in {RELABELS_DIR}/ settles, e.g. {'; '.join(map(example, shown))}{more}: "
+                        f"decide whether it's the relabelled roll call logged again or a roll call of its own; a "
+                        f"manifest line for the same keys with `settles_return`, relabelled or kept, and that night "
+                        f"or later settles it")
 
 # #688's decline codes (its REASONS, at 70ab3d4) in plain words, each to follow "where". A code not here is shown as
 # written, in a code span.

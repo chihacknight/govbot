@@ -2695,7 +2695,8 @@ class VoteKeyRenames(unittest.TestCase):
 class VoteKeyReturns(unittest.TestCase):
     """An old vote key that came back after the relabel (format, #699 at 548c389, BillGuards' RETURNS_FILE): a line in
     the data repo's .windycivi/vote_key_returns.jsonl that no relabelled or kept manifest line for the same (path,
-    old_key, new_key), with the return's night or later, settles. One Needs-you line per repo while any is open."""
+    old_key, new_key), marked "settles_return": true, with the return's night or later, settles (agreed with format
+    fixes, 2027-01-01). One Needs-you line per repo while any key is open."""
     # A real line, as Pipeline gave it (keys sorted)
     REAL = {"bill": "S1270", "id": "20260624T040000Z.vote_event.pass.upper~519077d8",
             "new_key": "S1270_upper_SBA_2026-06-24", "night": "2027-01-06T10:00:00Z", "old_key": "S1270_upper_SBA",
@@ -2717,8 +2718,8 @@ class VoteKeyReturns(unittest.TestCase):
 
     @staticmethod
     def settle(ret, action="relabelled", night=None, **kw):
-        # A manifest line for the return's triple, as the stacked tool on #693 writes it (with the return's night)
-        e = {**{k: ret[k] for k in ("path", "old_key", "new_key")}, "action": action,
+        # A manifest line for the return's triple, as the stacked tool on #693 writes it (the return's night, marked)
+        e = {**{k: ret[k] for k in ("path", "old_key", "new_key")}, "action": action, "settles_return": True,
              **({"reason": "person_separate"} if action in ("kept", "declined") else {}),
              "rule": "added_day", "vote": "identical", "night": ret["night"] if night is None else night,
              "commit_before": "abc1234"}
@@ -2738,7 +2739,7 @@ class VoteKeyReturns(unittest.TestCase):
         vr, errors = self.read(self.vk.jsonl([self.REAL]))
         self.assertEqual((vr, errors), ({"open": {"identical": 1}, "since": self.NIGHT, "examples": [
             {"bill": "S1270", "old_key": "S1270_upper_SBA", "new_key": "S1270_upper_SBA_2026-06-24",
-             "vote": "identical", "night": self.NIGHT}], "returns": 1, "settled": 0}, []))
+             "vote": "identical", "night": self.NIGHT, "nights": 1}], "keys": 1, "returns": 1, "settled": 0}, []))
         _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
         item = rep["new_items"][0]
         self.assertEqual((item["kind"], item["what"], item["since"], item["evidence"]),
@@ -2746,7 +2747,7 @@ class VoteKeyReturns(unittest.TestCase):
                           "decide (1 the same vote)", self.NIGHT,
                           "https://github.com/data/nj-222/blob/HEAD/.windycivi/vote_key_returns.jsonl"))
         self.assertIn("e.g. `'S1270'`: `'S1270_upper_SBA'` → `'S1270_upper_SBA_2026-06-24'` (the same vote, "
-                      "2027-01-06): decide whether it's the relabelled roll call logged again or a roll call of its "
+                      "2027-01-06T10:00:00Z): decide whether it's the relabelled roll call logged again or a roll call of its "
                       "own", item["check"])
         self.assertIn("NJ 222: 1 old vote key came back after the relabel", render.needs_you(rep))
         self.assertNotIn("relabel OK", item["what"] + item["check"])  # a person decides; no relabel OK is asked
@@ -2761,7 +2762,15 @@ class VoteKeyReturns(unittest.TestCase):
                  ([self.settle(r, action="declined")], 1),  # declined settles nothing
                  ([{k: v for k, v in self.settle(r).items() if k != "night"}], 1),  # no night: nothing
                  ([self.settle(r, night="last week")], 1),
-                 ([self.settle(r, night="2026-12-16T00:43:28Z"), self.settle(r)], 0)]  # the later line settles
+                 ([self.settle(r, night="2026-12-16T00:43:28Z"), self.settle(r)], 0),  # the later line settles
+                 # Only a line marked "settles_return": true (JSON true) settles: the relabel's own lines never do,
+                 # even with a later night (a return's night is a scrape's commit time, which needn't come after)
+                 ([self.vk.relabelled(dict(self.vk.pair(1), **{k: r[k] for k in ("path", "old_key", "new_key")},
+                                           night="2027-01-08T10:00:00Z"))], 1),
+                 ([{k: v for k, v in self.settle(r).items() if k != "settles_return"}], 1),
+                 ([self.settle(r, settles_return="true")], 1),
+                 ([self.settle(r, settles_return=1)], 1),
+                 ([self.settle(r, settles_return=False)], 1)]
         for lines, still in cases:
             vr, errors = self.read(self.vk.jsonl([r]), {self.M1: self.vk.jsonl(lines)})
             self.assertEqual((sum(vr["open"].values()), vr["settled"], errors), (still, 1 - still, []), lines)
@@ -2785,12 +2794,30 @@ class VoteKeyReturns(unittest.TestCase):
         vr, _ = self.read(self.vk.jsonl([ret]), {self.M1: self.vk.jsonl(chain + [self.settle(ret)])})
         self.assertEqual((vr["open"], vr["settled"]), ({}, 1))
 
+    def test_one_key_back_on_two_nights_counts_once(self):
+        first, later = self.ret(1, vote="differs"), self.ret(1, night="2027-01-09T10:00:00Z", vote="identical")
+        vr, _ = self.read(self.vk.jsonl([later, first, self.REAL]))
+        self.assertEqual((vr["open"], vr["keys"], vr["returns"], vr["since"]),
+                         ({"identical": 2}, 2, 3, self.NIGHT))  # the key's latest open night gives its kind
+        self.assertEqual(vr["examples"][0], {"bill": "S1", "old_key": "S1_SBA", "new_key": "S1_SBA_2026-06-24",
+                                             "vote": "identical", "night": "2027-01-09T10:00:00Z", "nights": 2})
+        _, rep = audit([self.nj(vr, runs_end="2027-01-09T05:00:00")], now=at("2027-01-09T20:00:00"))
+        item = rep["new_items"][0]
+        self.assertEqual(item["what"], "NJ 222: 2 old vote keys came back after the relabel, for a person to decide "
+                         "(2 the same vote)")
+        self.assertIn("`'S1'`: `'S1_SBA'` → `'S1_SBA_2026-06-24'` (the same vote, last 2027-01-09T10:00:00Z, 2 "
+                      "nights)", item["check"])
+        # The first night settled: the key is open for its later night only
+        vr, _ = self.read(self.vk.jsonl([first, later]), {self.M1: self.vk.jsonl([self.settle(first)])})
+        self.assertEqual((vr["open"], vr["since"], vr["examples"][0]["nights"], vr["settled"]),
+                         ({"identical": 1}, "2027-01-09T10:00:00Z", 1, 1))
+
     def test_counts_by_vote_in_plain_words_at_most_five_examples_values_in_code(self):
         lines = ([self.ret(n) for n in range(4)] + [self.ret(n, vote="differs") for n in range(4, 6)]
                  + [self.ret(6, vote="no_line")])
         vr, _ = self.read(self.vk.jsonl(lines + lines[:2]))  # the same return twice counts once
-        self.assertEqual((vr["open"], vr["returns"], len(vr["examples"])),
-                         ({"identical": 4, "differs": 2, "no_line": 1}, 7, 5))
+        self.assertEqual((vr["open"], vr["keys"], vr["returns"], len(vr["examples"])),
+                         ({"identical": 4, "differs": 2, "no_line": 1}, 7, 7, 5))
         _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
         item = rep["new_items"][0]
         self.assertEqual(item["what"], "NJ 222: 7 old vote keys came back after the relabel, for a person to decide "
@@ -2812,7 +2839,8 @@ class VoteKeyReturns(unittest.TestCase):
         self.assertEqual(list(s1["items"]), ["vote_key_returns:org/nj-222-scraper"])
         part, _ = self.read(lines, {self.M1: self.vk.jsonl([self.settle(self.REAL)])})
         s2, rep2 = audit([self.nj(part, runs_end="2027-01-07T05:00:00", days=5)], now=at("2027-01-07T20:00:00"), state=s1)
-        self.assertEqual((s2["items"]["vote_key_returns:org/nj-222-scraper"]["count"], rep2["new_items"]), (1, []))
+        it = s2["items"]["vote_key_returns:org/nj-222-scraper"]
+        self.assertEqual((it["count"], it["since"], rep2["new_items"]), (1, self.NIGHT, []))  # its first start kept
         both = {self.M1: self.vk.jsonl([self.settle(self.REAL), self.settle(self.ret(1), action="kept")])}
         done, _ = self.read(lines, both)
         s3, rep3 = audit([self.nj(done, runs_end="2027-01-08T05:00:00", days=6)], now=at("2027-01-08T20:00:00"), state=s2)
@@ -2872,13 +2900,31 @@ class VoteKeyReturns(unittest.TestCase):
         self.assertEqual((self.vk._returns["settled"], calls),
                          (1, [fetch.RENAMES_FILE, f"repos/data/nj-222/contents/{fetch.RELABELS_DIR}",
                               f"{fetch.RELABELS_DIR}/{self.M1}"]))
-        # Without it (a returns file only): the returns read lists and reads them itself
+        # A bad manifest line with a renames file: each manifest fetched once, the line named for both reads
+        bad = {self.M1: self.vk.jsonl([dict(self.settle(r), action="x")])}
+        vk, renames_errors, calls = self.vk.fetched(renames, bad, returns=self.vk.jsonl([r]))
+        self.assertEqual((vk, self.vk._returns, calls),
+                         (None, None, [fetch.RENAMES_FILE, f"repos/data/nj-222/contents/{fetch.RELABELS_DIR}",
+                                       f"{fetch.RELABELS_DIR}/{self.M1}"]))
+        returns_errors = [e for e in self.vk._last if e.startswith(fetch.RETURNS_READ)]
+        self.assertEqual([len(renames_errors), len(returns_errors)], [1, 1])
+        self.assertIn("unknown action `'x'`", returns_errors[0])
+        # A manifest download that failed there isn't tried again for the returns
+        vk, _, calls = self.vk.fetched(renames, m, returns=self.vk.jsonl([r]), fail=(self.M1,))
+        returns_errors = [e for e in self.vk._last if e.startswith(fetch.RETURNS_READ)]
+        self.assertEqual((vk, self.vk._returns, calls.count(f"{fetch.RELABELS_DIR}/{self.M1}")), (None, None, 1))
+        self.assertIn("the manifests didn't read (HTTP 502: Bad Gateway)", returns_errors[0])
+        # Without a renames file (a returns file only): the returns read lists and reads them itself
         vr, errors = self.read(self.vk.jsonl([r]), m)
         self.assertEqual((vr["settled"], errors), (1, []))
-        # A bad manifest line is named for the returns too
-        vr, errors = self.read(self.vk.jsonl([r]), {self.M1: self.vk.jsonl([dict(self.settle(r), action="x")])})
+        vr, errors = self.read(self.vk.jsonl([r]), bad)
         self.assertIsNone(vr)
         self.assertIn("unknown action `'x'`", errors[0])
+        # ... and names a misnamed manifest as the renames read does
+        self.read(self.vk.jsonl([r]), dict(m, **{"relabel-nj.jsonl": ""}))
+        self.assertEqual([e for e in self.vk._last if e.startswith(fetch.RELABELS_NOTE)],
+                         ["vote-key relabels: .windycivi/relabels/`'relabel-nj.jsonl'` not read (a manifest is named "
+                          "<YYYY-MM-DD>-vote-keys-<commit7>.jsonl), so it relabels nothing"])
         # Every returns read asks for at most MAX_FILE_BYTES, and a longer one is refused
         self.assertEqual(set(self.vk._returns_calls), {fetch.MAX_FILE_BYTES})
         with mock.patch.object(fetch, "MAX_FILE_BYTES", 100):

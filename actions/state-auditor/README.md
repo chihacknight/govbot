@@ -26,7 +26,7 @@ this auditor can detect", never "verified".
 | Fallback | `.windycivi/warning_history.json` | Only without an artifact, and only when one run finished that UTC day (it keeps one entry per day) |
 | New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
 | Likely vote-key renames | The data repo's `.windycivi/vote_key_renames.jsonl` (format's, #684) and the relabel manifests in `.windycivi/relabels/` | See the rules below. 1 call for a repo without the file; with it, 1 more for the listing and 1 per manifest (at most 200; 20 MB a file, 50 MB a repo) |
-| Old vote keys back after the relabel | The data repo's `.windycivi/vote_key_returns.jsonl` (format's, #699) and the same relabel manifests | See the rules below. 1 call for a repo without the file; with it, the manifests the renames read already read (or, without a renames file, 1 for the listing and 1 per manifest). Same limits, the returns file counted in the repo's 50 MB |
+| Old vote keys back after the relabel | The data repo's `.windycivi/vote_key_returns.jsonl` (format's, #699) and the same relabel manifests | See the rules below. 1 call for a repo without the file; with it, the manifests the renames read already read, never read again (without a renames file, 1 for the listing and 1 per manifest). Same limits, the returns file counted in the repo's 50 MB |
 | Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting |
 | What it knew yesterday | `state.json`, committed by the calling workflow | Each run judged once; open items and when they started |
 | Patched and local scrapers | `jurisdictions.yml`'s `patch:` and `local_reason:` (through `load_pairs`) | The weekly "Patched scrapers" section and its items, below |
@@ -134,18 +134,24 @@ this auditor can detect", never "verified".
 - **Old vote keys back after the relabel** (format, #699): after a relabel, the scraper logged a roll call under its
   old key again. Each line of `.windycivi/vote_key_returns.jsonl` is one return (path, old_key, new_key, night),
   with `vote` `identical` or `differs` (against the new key's newest line) or `no_line` (the new key has none). For
-  a key relabelled twice (K→N→M) the return names the last key, M. A return is **settled** by a manifest line in
-  `relabels/` for the same (path, old_key, new_key) as written, `relabelled` or `kept`, whose `night` is the
-  return's or later (a manifest line without a night that reads settles nothing). One item per repo,
-  `vote_key_returns:`, while any is open: "NJ 222: 3 old vote keys came back after the relabel, for a person to
-  decide (2 the same vote, 1 different)" (`no_line` reads "nothing under the new key to compare"), with up to 5 of
-  them in code spans in its check; it never asks for a relabel OK, starts at the oldest open night and clears when
-  every return is settled. No file is nothing; a line without path, old_key, new_key, night or vote, a vote
-  outside those three, or a night not in `YYYY-MM-DDTHH:MM:SSZ` is named in "Couldn't read" and keeps the item as
-  it was, as a failed read or the file gone while the item is open does (it's never removed). Lines end at "\n"
-  only, and a missing last newline reads the same. Only this file is read: the errors file's
-  `relabelled_key_returned` findings are the same returns, kept 7 nights, and the jsonl holds every one, settled or
-  not.
+  a key relabelled twice (K→N→M) the return names the last key, M. A return is **settled** only by a manifest line
+  in `relabels/` for the same (path, old_key, new_key) as written, marked `"settles_return": true` (JSON true; a
+  string or 1 isn't), `relabelled` or `kept`, whose `night` is the return's or later (agreed with format fixes on
+  2027-01-01; #699's DATA_STRUCTURES.md says the same). The relabel's own lines carry no `settles_return` and never
+  settle a return: a return's night is a scrape's commit time, which needn't come after the relabel's. A manifest
+  line without a night that reads settles nothing. Open returns count per key (path, old_key, new_key), however
+  many nights it came back on, under the vote of its latest open night. One item per repo, `vote_key_returns:`,
+  while any key is open: "NJ 222: 3 old vote keys came back after the relabel, for a person to decide (2 the same
+  vote, 1 different)" (`no_line` reads "nothing under the new key to compare"), with up to 5 keys in code spans in
+  its check, each with its full night stamp. It never asks for a relabel OK. It's posted with the oldest open night
+  as its start and, as every item, keeps its first start while it's open; it clears when every return is settled.
+  No file is nothing; a line without path, old_key, new_key, night or vote, a vote outside those three, or a night
+  not in `YYYY-MM-DDTHH:MM:SSZ` is named in "Couldn't read" and keeps the item as it was, as a failed read or the
+  file gone while the item is open does (it's never removed). The manifests are read once per repo: the renames
+  read's are used as they are (one that failed there fails here, never read again); a repo without a renames file
+  lists and reads them here, and names misnamed ones the same way. Lines end at "\n" only, and a missing last
+  newline reads the same. Only this file is read: the errors file's `relabelled_key_returned` findings are the same
+  returns, kept 7 nights, and the jsonl holds every one, settled or not.
 - **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
   releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's
   stage, days in it, whether it's checked, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from
