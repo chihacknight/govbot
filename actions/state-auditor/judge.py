@@ -1064,41 +1064,39 @@ def _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, 
                  check="write it (sources, dates, known gaps), as govbot-data/ma-194th's")
 
 
-VOTE_KEY_READ = "vote_key_changes.json"  # fetch's name for the read, as it starts the repo's error line
+RENAMES_READ = "vote-key renames"  # fetch.RENAMES_READ: how a failed read starts the repo's error line
 
 
 def _vote_key_renames(repos, items, unreadable, candidate):
-    """One item per data repo whose vote_key_changes.json lists likely vote-key renames (format, #684: a
-    `renamed_key` finding with a `rule`, added_day or added_part). The scraper renamed a roll call's key, so format
-    logged the same vote again under the new one and readers read it twice, until the one-time relabel of that
-    repo, which runs on Tamara's OK. Open while the file lists any, so the same findings the next night are the same
-    item, not a new one; it clears when they're gone from the file (relabelled, or past its 7 nights), and one back
-    within same_item_within_runs runs is "Back" (the general rule). A file not read today keeps its item as it was;
-    no file, or none listed, is no item."""
+    """One item per data repo with likely vote-key renames pending (format, #684): a pair in its
+    .windycivi/vote_key_renames.jsonl that no manifest in .windycivi/relabels/ lists. The scraper renamed a roll
+    call's key, so format logged the same vote again under the new one and readers read it twice, until the one-time
+    relabel of that repo, which runs on Tamara's OK. Open while any is pending, so the same pairs the next night are
+    the same item, not a new one; it clears only when none is pending, and one back within same_item_within_runs runs
+    is "Back" (the general rule). A file not read today keeps its item as it was; no renames file is no item."""
     for r in repos:
         key, name = r["scraper"], r["name"]
         if key in unreadable:  # its run history wasn't read: its items are kept (the general rule)
             continue
         k = f"vote_keys:{key}"
-        if any(e.startswith(VOTE_KEY_READ) for e in r.get("errors") or []):  # named in "Couldn't read"
+        if any(e.startswith(RENAMES_READ) for e in r.get("errors") or []):  # named in "Couldn't read"
             if k in items:
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
             continue
         vk = r.get("vote_key_renames") or {}
-        likely, more = vk.get("likely") or {}, vk.get("more") or {}
-        if not likely:
+        pending = vk.get("pending") or {}
+        if not pending:
             continue
-        nights = sorted(likely)
-        n = sum(sum(by_rule.values()) for by_rule in likely.values())
-        # The file keeps 50 renamed_key findings a night and counts the rest in one "more" with no rule.
-        at_least = "at least " if any(more.get(night) for night in nights) else ""
-        rules = sorted({rule for by_rule in likely.values() for rule in by_rule})
-        candidate(k, repo=key, name=name, kind="vote_key_renames", since=nights[0], count=n,
-                  what=f"{name}: {at_least}{n:,} likely vote-key renames (the same vote logged again under a new key, "
-                       f"so readers read it twice); a relabel OK is waiting",
-                  evidence=f"https://github.com/{r['data']}/blob/HEAD/.windycivi/errors/vote_key_changes.json",
-                  check=f"the file's `renamed_key` findings with a `rule` ({', '.join(rules)}): old_key → new_key, one "
-                        f"roll call; the one-time relabel of {r['data']} fixes them, on Tamara's OK")
+        n = sum(sum(by_rule.values()) for by_rule in pending.values())
+        rules = sorted({rule for by_rule in pending.values() for rule in by_rule})
+        done = f"; {vk['relabelled']:,} of {vk['pairs']:,} relabelled" if vk.get("relabelled") else ""
+        candidate(k, repo=key, name=name, kind="vote_key_renames", since=min(pending), count=n,
+                  what=f"{name}: {n:,} likely vote-key renames (the same vote logged again under a new key, so readers "
+                       f"read it twice){done}; a relabel OK is waiting",
+                  evidence=f"https://github.com/{r['data']}/blob/HEAD/.windycivi/vote_key_renames.jsonl",
+                  check=f"the pairs in that file ({', '.join(rules)}: old_key → new_key, one roll call) that no "
+                        f"manifest in .windycivi/relabels/ lists; the one-time relabel of {r['data']} fixes them, "
+                        f"on Tamara's OK")
 
 
 def _note(sources, name, cfg):

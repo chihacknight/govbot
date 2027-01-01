@@ -8,8 +8,9 @@ replayed. Shape:
                 "runner", "seeded", "cron_live": [cron...] | null, "workflow_state": str | null,
                 "runs": [run...], "warning_history": {date: entry} | null,
                 "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion}] | null,
-                "vote_key_renames": {"likely": {night: {rule: n}}, "more": {night: n}} | null (see
-                                    read_vote_key_renames; null: the data repo has no vote_key_changes.json),
+                "vote_key_renames": {"pending": {night: {rule: n}}, "pairs": n, "relabelled": n} | null (see
+                                    pending_renames; null: the data repo has no vote_key_renames.jsonl, or a
+                                    file couldn't be read),
                 "errors": ["what couldn't be read: why", ...]}]}
 
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
@@ -166,42 +167,71 @@ def _failure(api, repo, rec):
     return out
 
 
-# Format's vote key findings in the data repo (actions/format/utils/bill_guards.py, VOTE_KEY_FILE): a list of
-# {"kind", ..., "state", "night"}, the last 7 nights. A "renamed_key" with a "rule" is a likely rename, for the
-# one-time relabel (#684): the same roll call logged again under a key the scraper renamed.
-VOTE_KEY_FILE = ".windycivi/errors/vote_key_changes.json"
-LIKELY_RENAME_RULES = ("added_day", "added_part")
+# Format's likely vote-key renames in the data repo (#684, actions/format/utils/bill_guards.py, RENAMES_FILE): one
+# JSON line per pair, deduped by (path, old_key, new_key), appended to and never removed; the file exists only once the
+# repo has one. The relabel tool lists each pair it relabelled in a manifest in RELABELS_DIR, one file per relabel. A
+# pair is pending until a manifest lists it: the same roll call is logged twice until then, and readers read it twice.
+RENAMES_FILE = ".windycivi/vote_key_renames.jsonl"
+RELABELS_DIR = ".windycivi/relabels"
+RELABEL_MANIFEST = re.compile(r"\d{4}-\d{2}-\d{2}-vote-keys-[0-9a-f]{7,40}\.jsonl")
+RENAMES_READ = "vote-key renames"  # how a read that failed starts its error line (judge keeps the item as it was)
 
 
-def read_vote_key_renames(text):
-    """The likely vote-key renames in vote_key_changes.json's text: {"likely": {night: {rule: n}}, "more": {night: n}}.
-    `night` is the scrape the finding is from (its commit time, as format stamps it), in UTC. Only "renamed_key"
-    findings whose "rule" is added_day or added_part count; main's other findings (no "rule",
-    key_names_another_vote) aren't this item's. "more" is a night's renamed_key findings over the file's 50 a
-    night, which has no "rule": the likely count of that night is then at least the listed ones. Raises ValueError
-    on a file that isn't that shape, so a broken file is named, never read as "no renames"."""
-    data = json.loads(text)
-    if not isinstance(data, list):
-        raise ValueError(f"not a list of findings (a {type(data).__name__})")
-    likely, more = {}, {}
-    for i, e in enumerate(data):
-        if not isinstance(e, dict):
-            raise ValueError(f"entry {i} is not an object")
-        if e.get("kind") != "renamed_key" or not ("more" in e or e.get("rule") in LIKELY_RENAME_RULES):
+def _jsonl(text, where, fields):
+    """The (path, old_key, new_key) of each line, and the line. Raises ValueError, naming the file and line, on a line
+    that isn't a JSON object with those as strings: a broken file is named, never read as fewer pairs."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
             continue
         try:
-            t = dt.datetime.fromisoformat(str(e["night"]).replace("Z", "+00:00"))
-            night = _iso((t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc))
-        except (KeyError, ValueError, TypeError):
-            raise ValueError(f"entry {i} has no readable \"night\" ({e.get('night')!r})") from None
-        if "more" in e:
-            if not isinstance(e["more"], int) or isinstance(e["more"], bool) or e["more"] < 0:
-                raise ValueError(f"entry {i}'s \"more\" is not a count ({e['more']!r})")
-            more[night] = more.get(night, 0) + e["more"]
-        else:
-            rules = likely.setdefault(night, {})
-            rules[e["rule"]] = rules.get(e["rule"], 0) + 1
-    return {"likely": likely, "more": more}
+            e = json.loads(line)
+        except ValueError as err:
+            raise ValueError(f"{where} line {n}: not JSON ({err})") from None
+        if not isinstance(e, dict):
+            raise ValueError(f"{where} line {n}: not a JSON object")
+        bad = [f for f in fields if not isinstance(e.get(f), str) or not e[f]]
+        if bad:
+            raise ValueError(f"{where} line {n}: no {', '.join(bad)}")
+        out.append(((e["path"], e["old_key"], e["new_key"]), e))
+    return out
+
+
+def pending_renames(renames_text, manifests):
+    """{"pending": {night: {rule: n}}, "pairs": n, "relabelled": n} from vote_key_renames.jsonl's text and the
+    manifests' texts ({file name: text}). A pair is its (path, old_key, new_key); pending = in the renames file and
+    in no manifest. `night` is the UTC time format first noted the pair (the scrape's commit time)."""
+    pairs = {}
+    for ident, e in _jsonl(renames_text, RENAMES_FILE, ("path", "old_key", "new_key", "rule", "night")):
+        try:
+            t = dt.datetime.fromisoformat(e["night"].replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(f"{RENAMES_FILE}: {e['path']} {e['old_key']}: unreadable night {e['night']!r}") from None
+        pairs.setdefault(ident, (_iso((t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc)),
+                                 e["rule"]))
+    done = set()
+    for name, text in sorted(manifests.items()):
+        done |= {ident for ident, _ in _jsonl(text, f"{RELABELS_DIR}/{name}", ("path", "old_key", "new_key"))}
+    pending = {}
+    for ident, (night, rule) in pairs.items():
+        if ident not in done:
+            by_rule = pending.setdefault(night, {})
+            by_rule[rule] = by_rule.get(rule, 0) + 1
+    return {"pending": pending, "pairs": len(pairs), "relabelled": len(pairs.keys() & done)}
+
+
+def _read_renames(api, data):
+    """The data repo's pending likely renames, or None when it has no renames file. 1 call for a repo without one
+    (most); with one, 1 more for the relabels listing and 1 per manifest. A manifest named otherwise isn't read."""
+    text = _maybe(api.raw, data, RENAMES_FILE)
+    if text is None:
+        return None
+    listing = _maybe(api.get, f"repos/{data}/contents/{RELABELS_DIR}")
+    if listing is not None and not isinstance(listing, list):
+        raise ValueError(f"{RELABELS_DIR} is not a folder")
+    names = sorted(e["name"] for e in listing or [] if isinstance(e, dict) and e.get("type") == "file"
+                   and RELABEL_MANIFEST.fullmatch(str(e.get("name"))))
+    return pending_renames(text, {n: api.raw(data, f"{RELABELS_DIR}/{n}") for n in names})
 
 
 def _maybe(fn, *args):
@@ -318,11 +348,9 @@ def fetch_repo(api, repo, now, since, known_ids):
     r["new_bills_file"] = lts is not None
     if lts:
         r["new_bills_seen"] = json.loads(lts).get("new_bills_seen") or {}
-    # A 404 (no findings tonight: format removes the file) is no renames; a file that isn't JSON or isn't the list
-    # format writes is named in errors, and its item is kept as it was.
-    vk = attempt("vote_key_changes.json", lambda: _maybe(api.raw, data, VOTE_KEY_FILE))
-    if vk is not None:
-        r["vote_key_renames"] = attempt("vote_key_changes.json", lambda: read_vote_key_renames(vk))
+    # No renames file (a 404) or no relabels folder is none; a line that isn't what format or the relabel writes, or
+    # a read that failed, is named in errors, and the repo's item is kept as it was.
+    r["vote_key_renames"] = attempt(RENAMES_READ, lambda: _read_renames(api, data))
     fsince = _iso(now - dt.timedelta(days=3))[:10]
     fruns = attempt("format runs", lambda: api.get_pages(
         f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))
