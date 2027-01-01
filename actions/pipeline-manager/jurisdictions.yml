@@ -561,7 +561,12 @@ states:
     - working
     scraper_labels:
     - working
-    sessions: []
+    sessions:
+    - id: '70'
+      # New session (2027-01-01): the 70th Legislative Assembly begins in early January 2027
+      # (OpenStates says 01-07, approximate). Listed once it had bills (242 in OpenStates, 01-01),
+      # and applied right after the merge: a pair is listed only when its session has bills. No
+      # `seed: true`: no old data repo holds it. Daily until the session is archived (12-06 rule).
     old_repos:
       status: history
       scraper: govbot-history/nd-legislation-scraper
@@ -694,6 +699,15 @@ states:
       # The first run is also a test of NY's 12-01 API change (openstates/issues#1461).
       # runner: github is a test: no address block is recorded for NY's proxy. It goes back to
       # the proxy only if a GitHub run with a cold cache proves one.
+    - id: '2027-2028'
+      runner: github
+      # New session (2027-01-01): the 2027 Regular Session begins 2027-01-06. Listed once it had
+      # bills (about 740 on NY's site, 01-01; OpenStates had none yet), and applied right after the
+      # merge: a pair is listed only when its session has bills. No `seed: true`: no old data repo
+      # holds it. Daily until the session is archived (12-06 rule).
+      # runner: github, as for 2025-2026: its GitHub runs since 12-06 show no address block. It goes
+      # back to the proxy only if a GitHub run with a cold cache proves one. It runs OpenStates' own
+      # image, like 2025-2026.
     old_repos:
       status: history
       scraper: govbot-history/ny-legislation-scraper
