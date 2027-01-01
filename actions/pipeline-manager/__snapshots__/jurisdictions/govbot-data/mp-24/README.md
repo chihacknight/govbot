@@ -26,6 +26,17 @@ The documents as the states sent them (PDFs and web pages), and the text read fr
   - All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then `git show refs/govbot/files:<path>`.
 - **An older repo** (no `.windycivi/layout`) keeps them on `main`, so the clone above already has them.
 
+## Where this data comes from
+
+**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until OpenStates releases the fix.
+
+- **The fix:** Adds each bill's House and Senate committee reports, with links to their PDFs, to the bill's documents.
+- **Its code:** [`tamara-builds/openstates-scrapers` commit `b05f6e178`](https://github.com/tamara-builds/openstates-scrapers/commit/b05f6e1781020ac2513f45f1195ddca762b43d21) on branch [`fix/mp-committee-reports`](https://github.com/tamara-builds/openstates-scrapers/tree/fix/mp-committee-reports), built on OpenStates' [`1945e4427`](https://github.com/openstates/openstates-scrapers/commit/1945e4427f2e85d610bc7dc9e74adac886e61002).
+- **The image:** `ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:d7cdc79bd32ff9a5dc03cb7a3a98f9b77a3a5b5f843acd8764b3b158fd429e63`
+- **At OpenStates:** not sent yet. This session goes back to OpenStates' own image once the fix is merged and released.
+
+Sources, dates and known gaps: [PROVENANCE.md](PROVENANCE.md).
+
 ---
 
 ## ⚙️ Where This Repo Fits

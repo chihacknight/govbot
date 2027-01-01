@@ -677,8 +677,8 @@
         "votes",
         "Florida"
       ],
-      "modified": "R/P1D",
-      "accrualPeriodicity": "R/P1D",
+      "modified": "2026-11-28",
+      "accrualPeriodicity": "irregular",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -698,6 +698,11 @@
       "references": [
         "https://github.com/govbot-history/fl-legislation-data",
         "https://github.com/govbot-data/fl-2027",
+        "https://github.com/govbot-data/fl-2025",
+        "https://github.com/govbot-data/fl-2025a",
+        "https://github.com/govbot-data/fl-2025b",
+        "https://github.com/govbot-data/fl-2025c",
+        "https://github.com/govbot-data/fl-2026e",
         "https://github.com/govbot-archive/fl-2026",
         "https://github.com/govbot-archive/fl-2026d",
         "https://github.com/govbot-archive/fl-2026f"
@@ -715,6 +720,41 @@
           "title": "govbot-data/fl-2027",
           "description": "git repository (session)",
           "accessURL": "https://github.com/govbot-data/fl-2027",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/fl-2025",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/fl-2025",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/fl-2025a",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/fl-2025a",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/fl-2025b",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/fl-2025b",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/fl-2025c",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/fl-2025c",
+          "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-data/fl-2026e",
+          "description": "git repository (session)",
+          "accessURL": "https://github.com/govbot-data/fl-2026e",
           "format": "git"
         },
         {
@@ -747,7 +787,12 @@
           "people"
         ],
         "repos": [
-          "govbot-data/fl-2027"
+          "govbot-data/fl-2027",
+          "govbot-data/fl-2025",
+          "govbot-data/fl-2025a",
+          "govbot-data/fl-2025b",
+          "govbot-data/fl-2025c",
+          "govbot-data/fl-2026e"
         ],
         "coverage": "current-session",
         "x-filesystem-path": "country:us/state:fl/sessions/{session}/bills/{bill_id}/metadata.json"
@@ -1450,8 +1495,8 @@
         "votes",
         "Massachusetts"
       ],
-      "modified": "2026-11-28",
-      "accrualPeriodicity": "irregular",
+      "modified": "R/P1D",
+      "accrualPeriodicity": "R/P1D",
       "publisher": {
         "@type": "org:Organization",
         "name": "Govbot",
@@ -3569,10 +3614,10 @@
       "landingPage": "http://virginiageneralassembly.gov/",
       "references": [
         "https://github.com/govbot-history/va-legislation-data",
-        "https://github.com/govbot-data/va-2026s1",
         "https://github.com/govbot-data/va-2027",
         "https://github.com/govbot-archive/va-2025",
-        "https://github.com/govbot-archive/va-2026"
+        "https://github.com/govbot-archive/va-2026",
+        "https://github.com/govbot-archive/va-2026s1"
       ],
       "distribution": [
         {
@@ -3580,13 +3625,6 @@
           "title": "govbot-history/va-legislation-data",
           "description": "git repository (history)",
           "accessURL": "https://github.com/govbot-history/va-legislation-data",
-          "format": "git"
-        },
-        {
-          "@type": "dcat:Distribution",
-          "title": "govbot-data/va-2026s1",
-          "description": "git repository (session)",
-          "accessURL": "https://github.com/govbot-data/va-2026s1",
           "format": "git"
         },
         {
@@ -3609,6 +3647,13 @@
           "description": "git repository (archive)",
           "accessURL": "https://github.com/govbot-archive/va-2026",
           "format": "git"
+        },
+        {
+          "@type": "dcat:Distribution",
+          "title": "govbot-archive/va-2026s1",
+          "description": "git repository (archive)",
+          "accessURL": "https://github.com/govbot-archive/va-2026s1",
+          "format": "git"
         }
       ],
       "x-govbot": {
@@ -3619,7 +3664,6 @@
           "people"
         ],
         "repos": [
-          "govbot-data/va-2026s1",
           "govbot-data/va-2027"
         ],
         "coverage": "current-session",

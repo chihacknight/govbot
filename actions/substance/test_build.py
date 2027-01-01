@@ -7,6 +7,8 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import sessions  # noqa: E402
 # No git identity needed on the machine: the commits these tests make (and commit.py/lean.py make) use this one.
 for _k, _v in (("AUTHOR_NAME", "t"), ("AUTHOR_EMAIL", "t@example.org"), ("COMMITTER_NAME", "t"),
                ("COMMITTER_EMAIL", "t@example.org")):
@@ -81,7 +83,7 @@ class AnyRepo(unittest.TestCase):
         self.assertFalse(os.path.exists(f"{self.out}/tx.checks.json"))
 
     def test_a_state_with_no_settings(self):
-        self.assertNotIn("fl", json.load(open(f"{HERE}/states.json")))
+        self.assertEqual(sessions.settings("fl"), {})  # no settings (an entry with only a rebuild token is none)
         make_bill(self.repo, "fl", "2027", "HB1")
         make_bill(self.repo, "fl", "2027", "HB2", with_text=False)
         commit_all(self.repo)
@@ -99,6 +101,66 @@ class AnyRepo(unittest.TestCase):
         self.assertEqual(len(text), 1)
         self.assertEqual((text[0]["source"], text[0]["extractor"]["tool_used"]), ("pdf_text", "pdfplumber"))
         self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
+
+    def test_a_version_whose_name_was_too_long_is_found_under_the_cut_name(self):
+        # the same name as actions/extract/test_two_branch.py MP_CAPPED: extract saves it so, the builder reads it so
+        url = "https://cnmileg.net/documents/files/23rd%20update/TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3B%20and%20for%20other%20purposes).pdf"
+        capped = "TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3_81c36096ad61.pdf"
+        make_bill(self.repo, "fl", "2027", "HB1", with_text=False)
+        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md["versions"] = [{"note": "T.L.L. 24-03", "date": "2027-01-10", "links": [{"url": url, "media_type": "application/pdf"}]}]
+        write(f"{d}/metadata.json", json.dumps(md))
+        write(f"{d}/files/{capped}", PDF)
+        write(f"{d}/files/{capped[:-len('.pdf')]}_extracted.txt", TEXT)
+        commit_all(self.repo)
+        r = self.build("fl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = [l for l in self.lines("fl", "2027", "HB1") if l["source"] == "pdf_text"]
+        self.assertEqual([l["status"] for l in got], ["have"], got)
+        self.assertTrue(got[0]["original"]["path"].endswith("/" + capped), got[0]["original"])
+
+    def test_an_empty_field_is_none_for_this_bill_only_where_the_map_says_we_collect_it(self):
+        # quirks #4, #8, #148, #465: a field read (here the defaults: no settings) but not collected stayed
+        # "none for this bill", which said the state has none
+        for st in ("pa", "ia", "id", "wa"):
+            self.assertEqual(sessions.settings(st), {})
+            make_bill(self.repo, st, "2025-2026", "HB1")
+        d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/HB2"
+        make_bill(self.repo, "ia", "2025-2026", "HB2")
+        md = json.load(open(f"{d}/metadata.json"))
+        md["subject"] = ["Taxation"]
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        for st in ("pa", "ia", "id", "wa"):
+            r = self.build(st)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        by = lambda st, bill: {l["source"]: l for l in self.lines(st, "2025-2026", bill) if l["id"].endswith(":status")}
+        pa, ia = by("pa", "HB1"), by("ia", "HB1")
+        # PA tags: published, not collected (the map), so not "none"; where to get them is said
+        self.assertEqual(pa["state_tags"]["status"], "not_collected")
+        self.assertIn("topic", pa["state_tags"]["where_to_get_it"])
+        self.assertTrue(pa["state_tags"]["state_note"].startswith("Published for: every bill (guess)."))  # coverage kept
+        # IA summaries: collected for some bills, the state has them for every bill: not collected for this one
+        self.assertEqual(ia["state_summary"]["status"], "not_collected")
+        self.assertIn("EXPLANATION", ia["state_summary"]["where_to_get_it"])
+        # IA tags: the map says we collect them, so an empty field is the bill's: none for this bill
+        self.assertEqual(ia["state_tags"]["status"], "none_for_this_bill")
+        self.assertIsNone(ia["state_tags"]["where_to_get_it"])
+        # ID tags: "partly" because special sessions have none, not "we hold some": an empty field is the bill's
+        idl = by("id", "HB1")["state_tags"]
+        self.assertEqual(idl["status"], "none_for_this_bill")
+        self.assertIn("special sessions have none", idl["state_note"])
+        # WA tags: the map's coverage is "unsure", which isn't given as "Published for"
+        wal = by("wa", "HB1")["state_tags"]
+        self.assertEqual(wal["status"], "not_collected")
+        self.assertNotIn("Published for", wal["state_note"] or "")
+        self.assertIn("topicalindex", wal["state_note"])  # the quirk is kept
+        # and a bill with the data still says have
+        tags = [l for l in self.lines("ia", "2025-2026", "HB2") if l["source"] == "state_tags"]
+        self.assertEqual([l["status"] for l in tags], ["have"])
+        for st in ("pa", "ia", "id"):
+            self.assertTrue(json.load(open(f"{self.out}/{st}.checks.json"))["ok"])
 
     def test_no_settings_never_says_a_filled_field_is_missing(self):
         # review finding 1: fl and az had "not_collected" titles and "none_for_this_bill" summaries next to a
@@ -140,6 +202,33 @@ class AnyRepo(unittest.TestCase):
                 % (HERE, json.dumps(settings), f"{HERE}/build.py", st, self.repo, self.out))
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
 
+    def test_a_rebuild_token_alone_is_no_settings(self):
+        # review of #645, 2: {"pa": {"rebuild": ...}} counted as settings with no fields, so titles, tags and
+        # summaries went false on every bill of a state with no settings
+        self.assertEqual(sessions.settings_from({"pa": {"rebuild": "t1"}}, "pa"), {})
+        self.assertEqual(sessions.settings_from({"pa": {"rebuild": {"*": "t1"}}}, "pa"), {})
+        self.assertEqual(sessions.settings_from({"nj": {"rebuild": "t1", "fields": {}}}, "nj"), {"fields": {}})
+        make_bill(self.repo, "pa", "2025-2026", "HB1")
+        d = f"{self.repo}/country:us/state:pa/sessions/2025-2026/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md.update(subject=["Taxation"], abstracts=[{"abstract": "Taxes things.", "note": ""}])  # a title, a subject, an abstract
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        self.assertEqual(self.build("pa").returncode, 0)
+        before = self.lines("pa", "2025-2026", "HB1")
+        shutil.rmtree(self.out)
+        code = ("import runpy, sys; sys.path.insert(0, %r); import sessions; "
+                "sessions.settings = lambda st: sessions.settings_from({st: {'rebuild': {'*': 't1', '2025-2026': 't2'}}}, st); "
+                "sys.argv = [%r, 'pa', '--repo', %r, '--out', %r]; runpy.run_path(sys.argv[0], run_name='__main__')"
+                % (HERE, f"{HERE}/build.py", self.repo, self.out))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        after = self.lines("pa", "2025-2026", "HB1")
+        self.assertEqual(after, before)  # the same lines as with no entry at all
+        st = {l["source"]: l["status"] for l in after if l["id"].endswith(":status")}
+        self.assertEqual([st.get(s, "have") for s in ("state_title", "state_tags", "state_summary")], ["have"] * 3)
+        self.assertTrue(all("state_settings_unchecked" in self.codes(l) for l in after))
+
     def test_citations_with_settings_are_one_line_each_cite_once(self):
         make_bill(self.repo, "ny", "2025-2026", "A1001")
         make_bill(self.repo, "ny", "2025-2026", "A1002")
@@ -165,7 +254,7 @@ class AnyRepo(unittest.TestCase):
         one = next(l for l in self.lines("ny", "2025-2026", "A1001") if l["source"] == "state_statutes")
         self.assertEqual((one["id"], one["how"], one["read_from"]), ("state_statutes:citations", "copied", "data"))
         self.assertEqual(one["state_note"], "published in New York Laws")
-        # no cite of the kept types: the field was read, so the bill has none (not "not collected")
+        # no cite of the kept types: the map says we collect NY's cites, so the bill has none (not "not collected")
         for b in ("A1002", "A1003"):
             self.assertEqual([s for s, _, _ in got[b]], ["none_for_this_bill"], b)
         self.assertTrue(json.load(open(f"{self.out}/ny.checks.json"))["ok"])

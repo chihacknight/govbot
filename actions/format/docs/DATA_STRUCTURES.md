@@ -691,6 +691,21 @@ All processed data includes `_processing` fields to track when updates occurred.
   rebuilds the bill's `substance.jsonl` when it differs from `text_extraction_from_content_update`, the one it
   recorded at the bill's last extraction
 - **text_extraction_latest_update**: When bill text was last extracted
+- **substance_rebuild** (two-branch repos, written by extract): the rebuild token(s) the bill's `substance.jsonl`
+  was last built under (`all:<token> <state>:<token>`, from states.json's `_rebuild` and the state's `rebuild`). When
+  a PR changes a token, extract rebuilds every bill of that state (or every state) once, from its originals on
+  `files`, downloading nothing. A token for some sessions only (`{"*": <as before>, "222": <new>}`) is recorded with
+  the session (`nj/222:<token>`) and rebuilds those sessions only; a map without `"*"` is refused. Rebuilds run
+  after the run's new and changed bills. Absent while no token is set
+- **substance_rebuild_failed** (two-branch repos, written by extract): the token a rebuild of this bill failed
+  under (the builder failed on the bill alone, and built another bill of its session). Its `substance.jsonl`
+  stays the one from before; it's an error the night it fails and isn't rebuilt again for that token. Removed when
+  the bill is next built
+- **text_extraction_from_content_update** (two-branch repos, written by extract): the `content_latest_update` of
+  the version last extracted (`""` if it had none). `versions-not-held` instead means a rebuild found versions in
+  the bill's metadata that `files` holds no copy of: the next normal extract takes the bill down the full path
+  once, tries to download them and writes the real value back. If a download fails but the bill holds another
+  version, the bill counts as extracted: the missing version waits for the bill to change or the next token
 
 ### Action-Level Processing
 
