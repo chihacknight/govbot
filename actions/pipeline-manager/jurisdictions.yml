@@ -521,7 +521,7 @@ states:
         fork_branch: tamara-builds/openstates-scrapers:mp-25-session
         fix_commit: '8e21442ff6d421791840289c115a6b47f23f5662'
         base_upstream: '372608d7b02bdf13cf650fd69353f4773ae62afd'
-        since: '2027-01-02'
+        since: '2027-01-01'
     old_repos:
       status: history
       data: govbot-history/mp-legislation-pre-fresh-2026-12-12
