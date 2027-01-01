@@ -2882,7 +2882,8 @@ class VoteKeyReturns(unittest.TestCase):
         # #702 reports a "differs" return that's the same vote as an earlier version of the new key (corrected after
         # the return): keeping it would record the vote twice. The check says so only while a "different" is open.
         note = ("A \"different\" can also be the same vote as an earlier version of the new key's roll call (it was "
-                "corrected later); the relabel tool's report says which: don't keep such a key, it would record the vote twice")
+                "corrected later): before keeping one, compare it with the new key's earlier lines in the bill's vote "
+                "log, as keeping the same vote records it twice")
         for votes, shown in ((["identical"], False), (["no_line"], False), (["identical", "no_line"], False),
                              (["differs"], True), (["identical", "differs"], True)):
             vr, _ = self.read(self.vk.jsonl([self.ret(n, vote=v) for n, v in enumerate(votes)]))
