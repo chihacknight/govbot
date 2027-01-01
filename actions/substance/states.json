@@ -448,21 +448,17 @@
   },
   "version_sources": [
    {
-    "match": "(?i)fiscal note",
-    "source": "fiscal_note"
-   },
-   {
-    "match": "(?i)auditor.?s certification|actuarial investigation",
+    "match": "(?i)fiscal note|auditor.?s certification|actuarial investigation",
     "source": "fiscal_note"
    },
    {
     "match": "(?i)^(\\w+ \\d+ )?local ads?$",
     "source": "pdf_text",
     "skip": true,
-    "why": "the published notice of intent to introduce a local act, not the bill's text"
+    "label_note": "the published notice of intent to introduce a local act, not the bill's text"
    },
    {
-    "match": "(?i)floor amend|\\bAM \\d+ \\d+|\\bS?C?SFA\\b",
+    "match": "(?i)floor amend|\\bAM \\d+ \\d+|\\bSFA\\b",
     "source": "amendment_text"
    }
   ],
@@ -500,7 +496,7 @@
    {
     "match": "^Legislative Co-sponsors$",
     "skip": true,
-    "why": "the list of legislators who co-sponsor the bill, not what the bill says"
+    "label_note": "the list of legislators who co-sponsor the bill, not what the bill says"
    }
   ],
   "also_inside": [
@@ -538,7 +534,7 @@
    {
     "match": "Proposed Amendment",
     "source": "amendment_text",
-    "label_note": "a committee amendment that was proposed and, when OpenStates last read the bill, not adopted (adopted ones are listed as versions)"
+    "label_note": "a committee amendment listed as proposed, not adopted, when OpenStates last read the bill (adopted ones are listed as versions; 'Combined' ones aren't collected)"
    }
   ]
  },
@@ -558,7 +554,8 @@
   "version_sources": [
    {
     "match": "^Racial Equity Impact Note",
-    "source": "fiscal_note"
+    "skip": true,
+    "label_note": "Maryland's racial equity impact note (what the bill may mean for racial and ethnic groups): not a fiscal note, and none of govbot's sources fits it"
    }
   ],
   "document_sources": [
@@ -569,7 +566,7 @@
    {
     "match": "^Attorney General's Review Letter",
     "skip": true,
-    "why": "the Attorney General's letter on whether the bill is constitutional and legally sufficient: none of govbot's sources fits it"
+    "label_note": "the Attorney General's letter on whether the bill is constitutional and legally sufficient: none of govbot's sources fits it"
    }
   ]
  },
@@ -591,7 +588,7 @@
     "match": "\\(Roll No\\. \\d+\\)$",
     "source": "pdf_text",
     "skip": true,
-    "why": "a roll-call vote's PDF, not the bill's text (the scraper stopped listing these as versions on 2026-10-30)"
+    "label_note": "a roll-call vote's PDF, not the bill's text (the scraper stopped listing these as versions on 2026-10-30)"
    },
    {
     "match": "(?i)adopted(\\.htm)?$",
@@ -617,18 +614,15 @@
     "label": "short title",
     "note": "Alabama's title is the one-sentence short title ('Motor vehicles; suspension of driver license ...'); the long title ('Relating to ...; to amend Section ...') is only in the bill text."
    },
-   "abstracts": {
-    "by_note": {
-     "full subject": {
-      "source": "state_tags",
-      "label": "subject category, in full (OpenStates labels it an abstract; its 'subject' field keeps only the part before the first comma)"
-     }
-    }
+   "subject": {
+    "source": "state_tags",
+    "label": "subject category (OpenStates keeps only the part before the first comma or semicolon)",
+    "note": "the full category ('Authorities, Boards, & Commissions') is in OpenStates' abstracts (note 'full subject'), which this line doesn't read yet"
    }
   },
   "version_sources": [
    {
-    "match": "^(?!(Introduced|Engrossed|Enrolled)$)(?!Act \\d)",
+    "match": "^(?!(Introduced|Engrossed|Enrolled)$)(?!Act \\d).",
     "source": "amendment_text"
    }
   ],
@@ -640,7 +634,7 @@
    {
     "match": "^Budget Isolation Resolution",
     "skip": true,
-    "why": "a procedural resolution letting a chamber take up the bill before the budget, not what the bill says"
+    "label_note": "a procedural resolution letting a chamber take up the bill before the budget, not what the bill says"
    }
   ]
  },

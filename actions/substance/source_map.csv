@@ -11,11 +11,11 @@ ak,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (applic
 ak,amendment_text,yes,legislature,pdf,amended bills (floor amendments; committee amendments as documents),partly,documents (committee-uploaded amendment PDFs only),PDF only,no,
 ak,amendment_summary,yes,sponsor,pdf,some (~137 bills with a Summary of Changes),yes,"documents (""Summary of Changes"")",PDF only,no,Not staff-written: AK summaries of changes come from the sponsor packet.
 al,state_title,yes,legislature,json; pdf,every bill,partly,title (= GraphQL shortTitle),OpenStates title (short title); long title PDF only,no,"AL OpenStates title is the API shortTitle (a one-sentence catchline, e.g. ""Motor vehicles; suspension of driver license ...""), not the ""Relating to ...; to amend Section ..."" long title, which is only in the bill PDF."
-al,state_tags,yes,legislature,json; html,every bill (one category each),yes,"abstracts (note ""full subject""); subject keeps only the part before the first comma or semicolon","OpenStates abstracts (note ""full subject"")",no,"AL `abstracts` is the subject category in full (note ""full subject""), not a summary; `subject` cuts it at the first comma (""Authorities"" for ""Authorities, Boards, & Commissions"", 62 of 1,507 bills in 2026rs), so govbot reads the full one."
+al,state_tags,yes,legislature,json; html,every bill (one category each),partly,"subject (only the part before the first comma or semicolon; the full category is in abstracts, note ""full subject"")","OpenStates abstracts (note ""full subject"")",no,"AL `subject` keeps only the part before the first comma or semicolon (""Authorities"" for ""Authorities, Boards, & Commissions"", 62 of 1,507 bills in 2026rs). The full category is in `abstracts` (note ""full subject""), not a summary; govbot reads `subject` until the builder can file an abstract as tags."
 al,state_statutes,no,n/a,n/a,,no,,,no,
 al,state_summary,yes,nonpartisan_staff,json; pdf,"SYNOPSIS: introduced bills (~87%: 566/666 HB, 350/380 SB, none on resolutions); actSummary: enacted only",no,,GraphQL instruments.actSummary (enacted only); SYNOPSIS PDF only,yes,"AL `abstracts` is a subject label (note ""full subject""), not a summary; the scraper requests actSummary and drops it."
 al,sponsor_statement,no,n/a,n/a,,no,,,no,
-al,fiscal_note,yes,fiscal_office,pdf,some (~44% of 2026rs bills; one per stage),yes,"documents (""Fiscal Note: Introduced"" ... ""Enacted"")",PDF only,no,
+al,fiscal_note,yes,fiscal_office,pdf,some (~44% of 2026rs bills; one per stage),yes,"documents (""Fiscal Note: Introduced"" ... ""Enacted"")",PDF only,no,"The scraper would also list Budget Isolation Resolutions as documents, but only those with a file (none in 2026rs); govbot would leave them out: a procedural resolution, not what the bill says."
 al,committee_report,no,n/a,n/a,,no,,,no,
 al,state_text,no,n/a,n/a,,no,,,no,
 al,pdf_text,yes,legislature,pdf,every bill (introduced; engrossed/enrolled when they exist),yes,versions (application/pdf),PDF only,no,
@@ -114,11 +114,11 @@ ga,state_tags,yes,legislature,xml; json,some (39.6% of 2025-26 bills; 10.8% of 2
 ga,state_statutes,yes,legislature,xml; json; pdf,every bill (named in the long title),no,,"the long title (OpenStates abstracts, note ""description"") names the Code sections; OpenStates subject has Code title names only",no,"Sections only in the long title (""to amend Part 3 of Article 4 of Chapter 11 of Title 16""); OpenStates subject holds Code title names (""LABOR AND INDUSTRIAL RELATIONS""), filed as subjects; citations holds Acts of Georgia numbers (session laws), not Code sections."
 ga,state_summary,no,n/a,n/a,,no,,,no,
 ga,sponsor_statement,no,n/a,n/a,,no,,,no,
-ga,fiscal_note,unsure,fiscal_office,pdf,unsure,no,,,no,
+ga,fiscal_note,yes,fiscal_office,pdf,"some bills (66 of 5,480 in 2025_26: fiscal notes, auditor's certifications, actuarial investigations)",yes,"versions (""Fiscal Note"", ""... Auditor's Certification"", ""actuarial investigation"")",PDF only,no,Georgia's fiscal papers are listed among the bill's versions (OpenStates lists no documents for GA); govbot files them as fiscal notes by name.
 ga,committee_report,unsure,committee,unsure,unsure,no,,,no,
 ga,state_text,no,n/a,n/a,,no,,,no,
-ga,pdf_text,yes,legislature,pdf,"every bill, every version",yes,"versions (application/pdf; ""LC 112 4304/a"", ""HB 1015/AP"")",PDF only,no,
-ga,amendment_text,unsure,legislature,pdf,unsure,partly,"versions (floor amendments: ""Floor Amend 1 AM 49 0318"", ""SFA to HB 1020""; substitutes are versions of the bill's text)",,no,
+ga,pdf_text,yes,legislature,pdf,"every bill, every version",yes,"versions (application/pdf; ""LC 112 4304/a"", ""HB 1015/AP"")",PDF only,no,"Versions named ""Local Ad"" (415 in 2025_26) are the published notice of intent to introduce a local act, not the bill's text: govbot leaves them out. ""SCSFA"" versions (31) are the Senate committee substitute as floor amended, a whole text of the bill."
+ga,amendment_text,yes,legislature,pdf,"bills amended on the floor (182 of 5,480 in 2025_26)",partly,"versions (floor amendments: ""Sen Floor Amend 1 AM 49 0318"", ""SFA to SB 293""; substitutes, ""SCSFA"" included, are versions of the bill's text)",,no,
 ga,amendment_summary,unsure,unsure,unsure,unsure,no,,,no,
 gu,state_title,yes,legislature,html,every bill,yes,title,OpenStates title,no,
 gu,state_tags,no,n/a,n/a,,no,,,no,
@@ -157,7 +157,7 @@ id,state_title,yes,legislature,html; pdf,every bill,yes,"title (the one-line des
 id,state_tags,yes,unsure,html,regular-session bills (special sessions have none),partly,subject (100%),OpenStates subject; topic index https://legislature.idaho.gov/sessioninfo/2026/legislation/topicind/,no,
 id,state_statutes,no,n/a,n/a,,no,"citations (session-law chapters only, not statutes)",,no,"`citations` (42%) holds Idaho Session Laws chapters + effective dates, not Idaho Code sections."
 id,state_summary,no,n/a,n/a,,no,abstracts (0%),,no,"The ""Statement of Purpose"" looks like a staff summary but is written by the bill's proponent (Joint Rule 18); see sponsor_statement."
-id,sponsor_statement,yes,sponsor,pdf,every bill (introduced version only),yes,"documents (""Statement of Purpose / Fiscal Note"", 817 of 817)",PDF only,no,"Statement of Purpose is the sponsor's, not staff's: Joint Rule 18(f) requires each one to say it is ""prepared by a proponent of the bill"" and is not legislative intent; it covers the bill as introduced only (18(a))."
+id,sponsor_statement,yes,sponsor,pdf,every bill (introduced version only),yes,"documents (""Statement of Purpose / Fiscal Note"", 817 of 817)",PDF only,no,"Statement of Purpose is the sponsor's, not staff's: Joint Rule 18(f) requires each one to say it is ""prepared by a proponent of the bill"" and is not legislative intent; it covers the bill as introduced only (18(a)). The ""Legislative Co-sponsors"" page (126 bills in 2026) only lists co-sponsors: govbot leaves it out."
 id,fiscal_note,yes,sponsor,pdf,every bill (introduced version only),yes,"documents (""Statement of Purpose / Fiscal Note"")",PDF only,no,"Idaho's fiscal note is written by the proponent (Joint Rule 18(b): ""the proponent's full fiscal year projected increase or decrease""), not by a fiscal office; it is in the same PDF as the Statement of Purpose."
 id,committee_report,yes,committee,pdf,"some (bills heard in committee; minutes are per meeting, not per bill)",no,,PDF only,no,
 id,state_text,no,legislature,n/a,,no,,,no,
@@ -235,7 +235,7 @@ md,state_tags,yes,nonpartisan_staff,json; html,every bill,partly,"subject (2.7%,
 md,state_statutes,yes,nonpartisan_staff,json; html,"most (2,511 of 2,671 bills)",no,citations (0%),"legislation.json Statutes (Article code + title, Sections)",no,
 md,state_summary,yes,nonpartisan_staff,json; html; pdf,"every bill (2,671 of 2,671)",no,abstracts (0%),legislation.json Synopsis,no,
 md,sponsor_statement,no,sponsor,n/a,some (when the sponsor files written testimony),no,,,no,
-md,fiscal_note,yes,nonpartisan_staff,pdf,most (~92% of bills),yes,"documents (""Fiscal and Policy Note"", ""Fiscal and Policy Note (Revised)"")",PDF only,no,"The ""Racial Equity Impact Note"" (34 bills) is filed under `versions`, not `documents`."
+md,fiscal_note,yes,nonpartisan_staff,pdf,most (~92% of bills),yes,"documents (""Fiscal and Policy Note"", ""Fiscal and Policy Note (Revised)"")",PDF only,no,"The ""Racial Equity Impact Note"" (69 bills in 2026, filed under `versions`) is not a fiscal note, and neither is the Attorney General's review letter (2 in the 2026 copy): govbot leaves both out."
 md,committee_report,yes,committee,json; pdf,bills out of committee,no,,legislation.json ReportActionHouseOfOrigin / ReportActionOppositeHouse + report dates; committee vote sheets PDF only,no,"Only the report action (""Favorable with Amendments Report by ..."") is collected, as an action in metadata.json; no report document."
 md,state_text,no,legislature,n/a,,no,,,no,
 md,pdf_text,yes,legislature,pdf,"every bill, every reader (first, third, enrolled, chapter)",yes,"versions (application/pdf; notes ""First - <title>"", ""Third - ..."", ""Enrolled - ..."", ""Chapter - ..."")",PDF only,no,
@@ -437,7 +437,7 @@ or,fiscal_note,yes,fiscal_office,pdf; json,bills heard in committee,no,,"PDF via
 or,committee_report,no,n/a,n/a,n/a,no,,,no,
 or,state_text,no,n/a,n/a,n/a,no,,,no,
 or,pdf_text,yes,legislature,pdf,"every measure, every version",yes,versions (application/pdf),PDF only,no,
-or,amendment_text,yes,legislature,pdf,every proposed and adopted committee amendment,yes,"versions (adopted, '<CMTE> Amendment -N'); documents ('<date> Proposed Amendment -N')",PDF only (index: OData CommitteeProposedAmendments.ProposedAmendmentUrl),no,"OData `Meaning` is the status (Proposed/Adopted/Combined), not a description"
+or,amendment_text,yes,legislature,pdf,every proposed and adopted committee amendment,yes,"versions (adopted, '<CMTE> Amendment -N'); documents ('<date> Proposed Amendment -N')",PDF only (index: OData CommitteeProposedAmendments.ProposedAmendmentUrl),no,"OData `Meaning` is the status (Proposed/Adopted/Combined), not a description; the scraper keeps Adopted ones (as versions) and Proposed ones (as documents) only, so 'Combined' amendments aren't collected"
 or,amendment_summary,yes,nonpartisan_staff,pdf,bills out of committee (measures reported with amendments; adopted amendments only),no,,"PDF only (OData MeasureAnalysisDocuments, DocumentType 'Staff Measure Summary', 'EFFECT OF AMENDMENT' section)",no,one 'EFFECT OF AMENDMENT' section per committee action describes the adopted amendments together (HB 4004 A: -11/-13/-14 as 'The amendment'); proposed amendments that were not adopted get none; footer: 'This summary has not been adopted or officially endorsed by action of the committee.'
 pa,state_title,yes,legislature,xml; html; word; pdf,every bill,yes,title,OpenStates title / Bill History XML <shortTitle>,no,PA `title` is the long 'An Act amending ...' title (the XML calls it shortTitle)
 pa,state_tags,yes,nonpartisan_staff,html,every bill (guess),no,,topic HTML (/legislation/bills/topics/similar-bills-by-topic?...BillNbr={n}),no,

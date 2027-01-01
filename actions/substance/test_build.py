@@ -363,7 +363,6 @@ def made_up(repo, st, sess, bill, versions=(), documents=(), texts=None, **field
 def safe_filename_for_test(url, note):
     """The name govbot extract saves a version's PDF under (build.py's safe_filename, which mirrors extract's)."""
     if "build" not in sys.modules:  # build.py reads sys.argv when imported: give it one with no options
-        sys.path.insert(0, HERE)
         argv, sys.argv = sys.argv, ["build.py"]
         try:
             import build  # noqa: F401
@@ -414,19 +413,31 @@ class NewRepoSettings(unittest.TestCase):
         self.assertEqual(by("committee_report"), [("not_collected", None)])  # the list pages are left out
         self.assertEqual([s for s, _ in by("pdf_text")], ["link_only"])
 
+    def test_vt_weekend_adjournment_resolutions_are_an_expected_repeat(self):
+        text = ("Joint resolution relating to weekend adjournment on January %d, 2027. Resolved by the Senate and House "
+                "of Representatives: that when the two Houses adjourn on Friday, they adjourn to Tuesday next.")
+        for n in range(1, 6):
+            made_up(self.repo, "vt", "2025-2026", f"JRS{n}", versions=["As Introduced"], texts={"As Introduced": text % n})
+        commit_all(self.repo)
+        self.assertEqual(self.build("vt").returncode, 0)
+        c = json.load(open(f"{self.out}/vt.checks.json"))
+        self.assertFalse([f for f in c["flags"] if "the same text in" in f], c["flags"])
+        self.assertEqual([(e["groups"], e["bills"]) for e in c["repeated_texts"]["expected"]], [(1, 5)])
+
     def test_ga_long_title_code_titles_and_versions_sorted(self):
         ls, by = self.run_one(
             "ga", "2025_26", "HB1020", subject=["LABOR AND INDUSTRIAL RELATIONS"],
             abstracts=[{"note": "description", "abstract": "A BILL to be entitled an Act to amend Title 34 ..."}],
             versions=["LC 56 0573", "LC 56 0573S/hcs", "Fiscal Note", "LC 56 0476 Auditor's Certification",
-                      "Local Ad", "Sen Floor Amend 1 AM 49 0318", "SCSFA to HB 1020"])
+                      "Local Ad", "Sen Floor Amend 1 AM 49 0318", "SFA to HB 1020", "SCSFA to HB 1020", "HB 1020/SFA"])
         self.assertEqual(by("state_summary"), [("not_published", None)])
         self.assertIn(("have", "long title ('A BILL to be entitled an Act ...'; OpenStates labels it 'description', but it is not a summary)"),
                       by("state_title"))
         self.assertEqual(by("state_tags"), [("have", "Georgia Code titles")])
         self.assertEqual([l for _, l in by("fiscal_note")], ["Fiscal Note", "LC 56 0476 Auditor's Certification"])
-        self.assertEqual([l for _, l in by("amendment_text")], ["Sen Floor Amend 1 AM 49 0318", "SCSFA to HB 1020"])
-        self.assertEqual([l for _, l in by("pdf_text")], ["LC 56 0573", "LC 56 0573S/hcs"])  # no Local Ad line
+        self.assertEqual([l for _, l in by("amendment_text")], ["Sen Floor Amend 1 AM 49 0318", "SFA to HB 1020", "HB 1020/SFA"])
+        # SCSFA is the Senate committee substitute as floor amended: a whole text of the bill; no Local Ad line
+        self.assertEqual([l for _, l in by("pdf_text")], ["LC 56 0573", "LC 56 0573S/hcs", "SCSFA to HB 1020"])
         self.assertEqual(by("state_statutes"), [("not_collected", None)])  # Acts of Georgia numbers aren't statutes
 
     def test_id_amendments_and_the_statement_of_purpose(self):
@@ -459,7 +470,7 @@ class NewRepoSettings(unittest.TestCase):
             "md", "2026", "HB0012", subject=["Education"],
             versions=["First - Higher Education - Something", "Racial Equity Impact Note"],
             documents=["Fiscal and Policy Note (Revised)", "Attorney General's Review Letter"])
-        self.assertEqual([l for _, l in by("fiscal_note")], ["Racial Equity Impact Note", "Fiscal and Policy Note (Revised)"])
+        self.assertEqual([l for _, l in by("fiscal_note")], ["Fiscal and Policy Note (Revised)"])  # no equity note
         self.assertEqual([l for _, l in by("pdf_text")], ["First - Higher Education - Something"])
         self.assertEqual(by("committee_report"), [("not_collected", None)])
         self.assertEqual(by("state_tags"), [("have", "subjects (subject index)")])
@@ -483,17 +494,17 @@ class NewRepoSettings(unittest.TestCase):
                               texts={"Introduced Version": "skip navigation A RESOLUTION honoring someone. " * 5})
         self.assertEqual([s for s, _ in by("state_summary")], ["rule_found_nothing"])
 
-    def test_al_full_subject_amendments_substitutes_and_fiscal_notes(self):
+    def test_al_subject_amendments_substitutes_and_fiscal_notes(self):
         ls, by = self.run_one(
             "al", "2026rs", "HB148", subject=["Authorities"],
             abstracts=[{"note": "full subject", "abstract": "Authorities, Boards, & Commissions"}],
-            versions=["Introduced", "Judiciary 1st Substitute", "Orr motion to Adopt - Adopted Roll Call 1246", "Enrolled", "Act 2026-559"],
+            versions=["Introduced", "Judiciary 1st Substitute", "Orr motion to Adopt - Adopted Roll Call 1246", "Enrolled", "Act 2026-559", ""],
             documents=["Fiscal Note: Introduced", "Budget Isolation Resolution: x"])
         tags = [l for l in ls if l["source"] == "state_tags"]
-        self.assertEqual([(l["status"], l["text"]) for l in tags], [("have", "Authorities, Boards, & Commissions")])
+        self.assertEqual([(l["status"], l["items"]) for l in tags], [("have", ["Authorities"])])  # the abstract isn't read
         self.assertEqual(by("state_summary"), [("not_collected", None)])
         self.assertEqual([l for _, l in by("amendment_text")], ["Judiciary 1st Substitute", "Orr motion to Adopt - Adopted Roll Call 1246"])
-        self.assertEqual([l for _, l in by("pdf_text")], ["Introduced", "Enrolled", "Act 2026-559"])
+        self.assertEqual([l for _, l in by("pdf_text")], ["Introduced", "Enrolled", "Act 2026-559", ""])  # an empty note isn't an amendment
         self.assertEqual(by("fiscal_note"), [("link_only", "Fiscal Note: Introduced")])
 
     def test_la_amendments_digests_and_amendment_summaries(self):
