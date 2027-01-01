@@ -652,6 +652,17 @@ states:
       # newer actions and OpenStates lists 332 we never had. No `seed: true`: no old data repo
       # holds 221. Seeded by hand after apply and before its run, from the completeness audit's
       # restore (nj-legislation's raw scrapes with first_seen filled in), as MA's seed was.
+      # Its last scrape runs our NJ fix, as 222 does (same image and fix; on OpenStates' image it
+      # gets no codification cites, 542 to collect). Still manual: that one run is started by hand.
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:5539e4ab4e79fd75de54847c4b37debc226738f39ddfda9b451dfc890eb1ca1e
+      patch:
+        stage: running-patched
+        fixes: adds the New Jersey Statutes an enacted law is codified at (the Legislature's
+          Codification column) as the bill's citations
+        fork_branch: tamara-builds/openstates-scrapers:fix/nj-codification-citations
+        fix_commit: '45ae27a505a64bd79915af5b95b06ee75fc5692e'
+        base_upstream: '1945e4427f2e85d610bc7dc9e74adac886e61002'
+        since: '2027-01-01'
     - id: '222'
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/nj-legislation, now old_repos.data in govbot-history. Its scraper was renamed
