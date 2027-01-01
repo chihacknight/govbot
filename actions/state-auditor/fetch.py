@@ -226,7 +226,8 @@ def pending_renames(renames_text, manifests):
     - "declined": a person decides.
     A kept or declined line needs a "reason" in [a-z_]{1,40} (#688: kept's default is "person_separate"); a relabelled
     line's isn't read. Any other action, or none, or such a line without a readable reason, is a ValueError; every
-    other field (a "note", prose, #688's ids and commits) isn't read. A pair in no manifest is
+    other field (a "note", prose, #688's ids and commits, a person's decided_by / superseded_*) isn't read. A manifest
+    triple that isn't in the renames file (a person keeping a separate roll call) is ignored: not counted, no error. A pair in no manifest is
     pending ("pending": a relabel OK is waiting), unless it's "ambiguous" (two or more new keys could be the one old
     vote; one line per candidate). An ambiguous group, (path, old_key, night), is done only when every candidate is;
     otherwise a person decides it, counted once, under its open candidates' decline reason (the first, sorted, if

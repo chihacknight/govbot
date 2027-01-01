@@ -2384,6 +2384,32 @@ class VoteKeyRenames(unittest.TestCase):
                 fetch.pending_renames(raw, {m: self.jsonl([bad])})
             self.assertIn(f".windycivi/relabels/{m} line 1: {why}", str(e.exception))
 
+    def test_declines_a_persons_relabel_with_extra_fields_reads_as_relabelled(self):
+        # #688's person decisions: a relabelled line may carry decided_by, superseded_lines, superseded_reason and a
+        # reason (here one that isn't a code): all ignored
+        import fetch
+        raw, lines = self.real_nj_222()
+        by = {(e["path"], e["old_key"], e["new_key"]): e for e in lines}
+        a4071 = by[("country:us/state:nj/sessions/222/bills/A4071", "A4071_lower_MOTION_TAB_MOTION",
+                    "A4071_lower_MOTION_TAB_MOTION_2026-03-23")]
+        line = {**self.relabelled(a4071), "decided_by": "person", "superseded_lines": [4],
+                "superseded_reason": "glued_two_roll_calls", "reason": "a person split the glued roll calls"}
+        vk = fetch.pending_renames(raw, {"2027-01-05-vote-keys-4765fba.jsonl": self.jsonl([line])})
+        self.assertEqual((vk["relabelled"], vk["kept"], vk["person"]), (1, 0, {"2026-12-16T00:43:28Z": {"ambiguous": 1}}))
+
+    def test_declines_a_kept_triple_not_in_the_renames_file_is_ignored(self):
+        # NJ's old_key_two_ids cases: a person keeps (K, D2), where D2 is a separate roll call and (K, D2) was never
+        # a likely rename: not counted in "N of M", no error
+        import fetch
+        raw, lines = self.real_nj_222()
+        k = ("country:us/state:nj/sessions/222/bills/S420", "S420_upper_RECONSIDER", "S420_upper_RECONSIDER_2026-03-23_2")
+        self.assertNotIn(k, {(e["path"], e["old_key"], e["new_key"]) for e in lines})
+        line = {"path": k[0], "old_key": k[1], "new_key": k[2], "action": "kept", "reason": "person_separate",
+                "note": "a separate roll call", "commit_before": "4765fba"}
+        vk = fetch.pending_renames(raw, {"2027-01-05-vote-keys-4765fba.jsonl": self.jsonl([line])})
+        self.assertEqual((vk["pairs"], vk["relabelled"], vk["kept"], sum(vk["pending"]["2026-12-16T00:43:28Z"].values())),
+                         (1813, 0, 0, 1811))
+
     def test_declines_a4071_upper_kept_and_declined_is_a_persons(self):
         """#688's real case: both A4071 upper candidates declined as ambiguous in the first manifest; in a later one the
         _2 candidate is kept and the dated one declined again (old_key_two_ids). Not every candidate is done: the
