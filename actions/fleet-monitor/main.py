@@ -409,7 +409,8 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
         else {}
     )
     batches, new_watermarks, errors = harvest_logs(
-        jurisdictions, watermarks, fetch_runs, fetch_archive, now
+        jurisdictions, watermarks, fetch_runs, fetch_archive, now,
+        note=lambda message: click.echo(f"log harvest note: {message}", err=True),
     )
     for error in errors:
         click.echo(f"log harvest error: {error}", err=True)
