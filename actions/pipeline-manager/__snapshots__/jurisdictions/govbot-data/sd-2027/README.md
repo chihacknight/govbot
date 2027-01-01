@@ -38,7 +38,7 @@ This is the **formatted data repo** for South Dakota (2027) — one of two repos
    2. 🧠 **Formats** it into a blockchain-style, versioned structure with incremental processing
    3. 🔗 **Links** events to bills and sessions automatically
    4. 🩺 **Monitors** data quality by tracking orphaned bills
-   5. 📄 **Extracts** full text from bills, amendments, and supporting documents (PDFs, XMLs, HTMLs)
+   5. 📄 **Extracts** full text from each bill's versions (PDFs, XMLs, HTMLs)
    6. 📂 **Commits** the formatted output and extracted text nightly (or manually), with auto-save
 
 This split keeps scraping (which can be blocked/rate-limited per state) independent from formatting/extraction, and keeps every jurisdiction's repo consistent, auditable, and easy to maintain.
