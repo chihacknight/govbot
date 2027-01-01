@@ -291,9 +291,17 @@ def _append(path: Path, lines: list[dict[str, Any]], kind: str, keep_order: bool
 
 
 def _unique_id(line: dict[str, Any], taken: set[str], identity: Any) -> None:
-    """Give `line` an id no other entry in its file has (in place)."""
+    """Give `line` an id no other entry in its file has (in place): its own id if free, else the id plus
+    "~" and a hash of `identity`, else (that one taken too) of `identity` and a count, until one is free.
+    The hash alone isn't enough: `identity` leaves out some of what tells two votes apart (vote_keys has no
+    dedupe_key), so two votes that differ only in their key got one id (NJ 221, 2027-01-01: 80 of a night's
+    3,886 new votes), and the writer then took the other vote's last line for this one's."""
     if line["id"] in taken:
-        line["id"] = f"{line['id']}~{_short_hash(identity)}"
+        base, n = line["id"], 1
+        line["id"] = f"{base}~{_short_hash(identity)}"
+        while line["id"] in taken:
+            n += 1
+            line["id"] = f"{base}~{_short_hash([identity, n])}"
     taken.add(line["id"])
 
 

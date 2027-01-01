@@ -392,6 +392,30 @@ class VoteLogTests(Tmp):
         self.assertEqual(len(got), 2)
         self.assertNotEqual(got[0]["id"], got[1]["id"])
 
+    def test_votes_that_differ_only_in_their_key_never_share_an_id(self):
+        # Three roll call PDFs with equal counts on one day (IL HB 4340's shape): the old file name is taken,
+        # and so is its "~hash" (the hash leaves the key out), so the third needs an id of its own.
+        pdfs = [f"https://ilga.gov/v/10400HB1_{n}.pdf" for n in (1, 2, 3)]
+        self.assertEqual(self.add_votes([vote(dedupe_key=k) for k in pdfs[:2]]), 2)
+        self.assertEqual(self.add_votes([vote(dedupe_key=k) for k in pdfs], seen=SEEN_2), 1)  # a new roll call
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual(len({l["id"] for l in got}), 3)
+        # each vote keeps matching its own line: nothing more on later nights, and a correction of one
+        # goes under its own id
+        self.assertEqual(self.add_votes([vote(dedupe_key=k) for k in pdfs], seen="2026-09-30T10:00:00+00:00"), 0)
+        fixed = [vote(dedupe_key=pdfs[0]), vote(dedupe_key=pdfs[1]), vote(dedupe_key=pdfs[2], counts=(("yes", 21), ("no", 10)))]
+        self.assertEqual(self.add_votes(fixed, seen="2026-10-01T10:00:00+00:00"), 1)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual(got[-1]["id"], got[2]["id"])
+        self.assertEqual(len({l["id"] for l in got}), 3)
+
+    def test_a_free_id_is_kept_as_it_is(self):
+        # Ids that were free are made exactly as before: existing lines, and the next night's, don't change.
+        self.add_votes([vote(dedupe_key="https://ilga.gov/v/10400HB1_1.pdf"), vote(dedupe_key="https://ilga.gov/v/10400HB1_2.pdf")])
+        ids = [l["id"] for l in lines(self.bill / L.VOTE_EVENT_LOG_FILE)]
+        self.assertEqual(ids[0], "20260217T181005Z.vote_event.pass.upper")
+        self.assertEqual(ids[1], "20260217T181005Z.vote_event.pass.upper~" + L._short_hash(L.vote_keys(vote())))
+
     def test_same_old_filename_different_votes_both_kept(self):
         # The old layout overwrote these (same second, result, chamber).
         self.add_votes([vote(motion="Amendment 1 adopted"), vote(motion="Amendment 2 adopted")])
