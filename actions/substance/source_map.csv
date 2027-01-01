@@ -291,7 +291,7 @@ mp,state_statutes,no,n/a,n/a,,no,,,no,
 mp,state_summary,no,n/a,n/a,,no,,,no,
 mp,sponsor_statement,no,n/a,n/a,,no,,,no,
 mp,fiscal_note,no,n/a,n/a,,no,,,no,
-mp,committee_report,yes,committee,pdf,bills out of committee,stopped,documents (code tries; 0 collected),PDF only,no,"Report numbers and actions ('SCR 24-4 (HS1)', 'A-5/15/2025') are HTML on the bill page; the reports themselves are PDF."
+mp,committee_report,yes,committee,pdf,bills out of committee,yes,"documents ('House/Senate Committee Report ...', PDF)",PDF only,no,"Report numbers and actions ('SCR 24-4 (HS1)', 'A-5/15/2025') are HTML on the bill page; the reports themselves are PDF."
 mp,state_text,no,n/a,n/a,,no,,,no,
 mp,pdf_text,yes,legislature,pdf,every bill as introduced; public law for enacted,yes,versions (application/pdf),PDF only,no,
 mp,amendment_text,yes,legislature,pdf,amended bills,no,,PDF only,no,

@@ -114,6 +114,15 @@ def main(state: str, data_folder: Path, incremental: bool = False, files_view: P
         print(f"Unavailable: {stats.get('unavailable', 0)}")
         if stats.get("skipped", 0) > 0:
             print(f"Skipped (already processed): {stats['skipped']}")
+        if stats.get("rebuilt_only", 0) > 0:
+            print(f"Rebuilt for new settings (substance only, nothing downloaded): {stats['rebuilt_only']}")
+            if stats.get("rebuilt_versions_not_held", 0) > 0:
+                print(f"  of those, with versions not downloaded yet (the next extract tries once to fetch them): "
+                      f"{stats['rebuilt_versions_not_held']}")
+        failed_before = stats.get("rebuild_failed_before") or []
+        if failed_before:
+            print(f"Rebuild failed on an earlier run (old substance kept, not tried again for this token): "
+                  f"{len(failed_before)} ({', '.join(failed_before[:10])}{', ...' if len(failed_before) > 10 else ''})")
 
         unavailable_bills = stats.get("unavailable_bills", [])
         if unavailable_bills:

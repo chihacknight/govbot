@@ -187,6 +187,31 @@ states:
       # the state's 2520-minute limit. Daily until the session is archived (12-06 rule). If a run
       # outlasts a day, the next one waits for it (concurrency group `scrape`, cancel-in-progress
       # false).
+    - id: '2025'
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Regular Session (2025-03-04 to
+      # 05-02), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
+    - id: 2025A
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session A (from
+      # 2025-01-27), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
+    - id: 2025B
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session B (from
+      # 2025-01-27), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
+    - id: 2025C
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session C (from
+      # 2025-02-11), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
+    - id: 2026E
+      schedule: manual
+      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2026 Special Session E (2026-05-12
+      # to 05-29), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
+      # true`: no old data repo holds it.
     old_repos:
       status: history
       scraper: govbot-history/fl-legislation-scraper
@@ -448,14 +473,6 @@ states:
     scraper_labels:
     - working
     sessions:
-    - id: '2025'
-      schedule: manual
-      runner: github
-      # Catch-up (2026-12-06): archived (govbot-archive/mo-2025) from the July 2025 snapshot; 7 bills
-      # behind (the September 2025 veto session). One last scrape for a correction commit to the
-      # archive repo. No seed: mo-legislation-data doesn't hold 2025.
-      # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
-      # the proxy only if a GitHub run with a cold cache proves one.
     - id: '2027'
       # New session (2026-12-30): the 2027 Regular Session begins 2027-01-06; OpenStates has 1,447
       # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
@@ -476,6 +493,18 @@ states:
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/mp-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
+      # Our MP committee-reports fix: upstream openstates/scrapers eb7fcdccb (pinned by digest) +
+      # scrapers/mp/bills.py from the patch entry's fix_commit. Stage 1 on Ida 2026-12-31: the same
+      # 368 bills; only `documents` differ (106 committee reports on 85 bills). Stays on GitHub's runner.
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:d7cdc79bd32ff9a5dc03cb7a3a98f9b77a3a5b5f843acd8764b3b158fd429e63
+      patch:
+        stage: running-patched
+        fixes: adds each bill's House and Senate committee reports, with links to their PDFs, to
+          the bill's documents
+        fork_branch: tamara-builds/openstates-scrapers:fix/mp-committee-reports
+        fix_commit: 'b05f6e1781020ac2513f45f1195ddca762b43d21'
+        base_upstream: '1945e4427f2e85d610bc7dc9e74adac886e61002'
+        since: '2027-01-01'
     old_repos:
       status: history
       data: govbot-history/mp-legislation-pre-fresh-2026-12-12
@@ -902,13 +931,6 @@ states:
     labels:
     - working
     sessions:
-    - id: '2026S1'
-      seed: true
-      runner: github
-      # Catch-up (2026-12-06): paused since 09-29; 12 bills have newer actions.
-      # Daily until the session is archived (12-06 rule).
-      # runner: github is a test: no address block is recorded for VA's proxy. It goes back to
-      # the proxy only if a GitHub run with a cold cache proves one.
     - id: '2027'
     old_repos:
       status: history

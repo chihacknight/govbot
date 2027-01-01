@@ -720,9 +720,9 @@ EOF
 # per-job .txt only, step folders ignored), parse GitHub's RFC3339 line-timestamp
 # prefix (incl. a 7-digit fractional part and trailing Z), drop
 # ##[group]/##[endgroup] noise, apply the volume policy (full logs for a failure,
-# the last ~100 lines for a success), advance the per-repo/workflow watermark only
-# across contiguous shipped runs (an in-progress run or a failed archive fetch
-# halts advance so the run retries next sweep), bound a cold start to a 24h
+# the last ~100 lines for a success), keep an in-progress run or a failed
+# archive fetch waiting beside the per-repo/workflow watermark (so the run retries
+# next sweep and blocks no other), bound a cold start to a 24h
 # look-back, and never raise per repo.
 pipenv run python3 - <<'EOF'
 import io, zipfile
@@ -813,7 +813,7 @@ def runs_mix(o, r, w):
 b3, wm3, _ = harvest_logs(juris, {"o/r/w.yml": 10}, runs_mix,
                           lambda o, r, i: zip_of({"1.txt": "2026-07-21T11:30:00.0000000Z x\n"}), NOW)
 assert {e["metadata"]["run_id"] for b in b3 for e in b["entries"]} == {"11"}, "only the new completed run ships"
-assert wm3 == {"o/r/w.yml": 11}, "watermark not advanced past the in-progress run"
+assert wm3 == {"o/r/w.yml": 11, "o/r/w.yml#12": "2026-07-21T11:45:00Z"}, "the in-progress run waits"
 
 def runs_hist(o, r, w):
     return [{"id": 1, "status": "completed", "conclusion": "failure",
@@ -830,7 +830,30 @@ def boom(o, r, i):
     raise RuntimeError("archive 500")
 b6, wm6, e6 = harvest_logs(juris, {}, runs_hist, boom, NOW)
 assert b6 == [] and e6 and "archive 500" in e6[0], (b6, e6)
-assert wm6.get("o/r/w.yml", 0) == 0, "watermark held below a run whose archive fetch failed"
+assert wm6.get("o/r/w.yml", 0) == 0, "a run whose archive fetch failed is not marked shipped"
+
+# Two recent runs of one workflow, the older one's download fails: the newer one
+# ships, and the watermark it moves must not skip the failed one. That one waits and
+# ships next sweep, and only that one.
+def runs_two(o, r, w):
+    return [{"id": i, "status": "completed", "conclusion": "success",
+             "created_at": f"2026-07-21T0{i}:00:00Z", "html_url": "u"} for i in (8, 9)]
+def boom_8(o, r, i):
+    return boom(o, r, i) if i == 8 else zip_of({"1.txt": "x\n"})
+def shipped(batches):
+    return [e["metadata"]["run_id"] for b in batches for e in b["entries"]]
+b_one, wm_one, e_one = harvest_logs(juris, {"o/r/w.yml": 7}, runs_two, boom_8, NOW)
+assert shipped(b_one) == ["9"], b_one
+assert wm_one == {"o/r/w.yml": 9, "o/r/w.yml#8": "2026-07-21T08:00:00Z"}, wm_one
+assert len(e_one) == 1 and "run 8: archive 500" in e_one[0], e_one
+b_next, wm_next, e_next = harvest_logs(juris, wm_one, runs_two, lambda o, r, i: zip_of({"1.txt": "x\n"}), NOW)
+assert shipped(b_next) == ["8"] and wm_next == {"o/r/w.yml": 9} and e_next == [], (b_next, wm_next, e_next)
+print("✓ harvester: a failed download blocks nothing and is not skipped: it ships next sweep")
+
+# A run listed twice (a new run started while we paged) ships once.
+b_dup, _, _ = harvest_logs(juris, {"o/r/w.yml": 7}, lambda *a: runs_two(*a) * 2,
+                           lambda o, r, i: zip_of({"1.txt": "x\n"}), NOW)
+assert shipped(b_dup) == ["8", "9"], b_dup
 
 # The look-back bounds every sweep, not just a cold start: with a warm watermark,
 # a new-by-id run created outside the window is skipped by the same policy the
@@ -856,8 +879,164 @@ print("✓ harvester: unpack/parse/noise/volume policy; incremental watermark; l
 print("✓ harvester: a shipper-rejectable label errors at harvest time and holds the watermark")
 EOF
 
-# The live run listing pages until the harvest window is covered: stops on a
-# short page, stops once a page dips past the look-back boundary, and never
+# A spent request budget: archives go oldest run first across the fleet, whatever
+# the config order, so the newest runs wait. Waiting is a note while the next sweep
+# can still reach them, an error once the oldest may age out of the window.
+pipenv run python3 - <<'EOF'
+import io, zipfile
+from datetime import datetime, timedelta, timezone
+
+from log_harvester import BudgetExhausted, harvest_logs
+
+NOW = datetime(2026, 7, 21, 12, 0, 0, tzinfo=timezone.utc)
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as archive:
+    archive.writestr("1.txt", "2026-07-21T11:00:00.0000000Z x\n")
+
+# Two repos, two runs each; "a" comes first in the config but holds the newest run.
+HOURS = {("a", 1): 20, ("b", 2): 15, ("b", 3): 9, ("a", 4): 3}
+fleet = [{"org": "o", "state": s, "repo": s, "expected_workflows": ["w.yml"]} for s in "ab"]
+def runs(org, repo, workflow):
+    return [{"id": i, "status": "completed", "conclusion": "success",
+             "created_at": (NOW - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for (r, i), h in HOURS.items() if r == repo]
+
+def sweep(watermarks, budget):
+    asked, notes = [], []
+    def fetch(org, repo, run_id):
+        if len(asked) == budget:
+            raise BudgetExhausted("spent")
+        asked.append(run_id)
+        return buf.getvalue()
+    batches, marks, errors = harvest_logs(fleet, watermarks, runs, fetch, NOW, note=notes.append)
+    return asked, marks, errors, notes
+
+asked, marks, errors, notes = sweep({}, 2)
+assert asked == [1, 2] and marks == {
+    "o/a/w.yml": 1, "o/a/w.yml#4": "2026-07-21T09:00:00Z",
+    "o/b/w.yml": 2, "o/b/w.yml#3": "2026-07-21T03:00:00Z"}, (asked, marks)
+assert errors == [] and notes == ["2 run(s) wait for the next sweep: GitHub request budget "
+                                  "exhausted, oldest finished 2026-07-21T03:00:00Z"], (errors, notes)
+asked, marks, errors, notes = sweep(marks, 2)
+assert asked == [3, 4] and marks == {"o/a/w.yml": 4, "o/b/w.yml": 3}, "the next sweep catches up"
+assert errors == [] and notes == [], (errors, notes)
+asked, marks, errors, notes = sweep({}, 1)
+assert asked == [1] and marks["o/a/w.yml"] == 1 and notes == [], (asked, marks, notes)
+assert len(errors) == 1 and "3 run(s)" in errors[0] and "may be lost" in errors[0], errors
+print("✓ harvester: a spent budget ships the oldest runs first; waiting runs are a note, or an error once at risk")
+EOF
+
+# Runs that take longer than the 24-hour window, or longer than the runs after them:
+# each ships once, when it has finished, and holds up nothing meanwhile. The window
+# goes by when a run finished; what was seen and not shipped waits in a "#" entry.
+pipenv run python3 - <<'EOF'
+import io, json, tempfile, zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import main
+from log_harvester import BudgetExhausted, harvest_logs
+
+START = datetime(2026, 7, 21, tzinfo=timezone.utc)
+KEY = "o/r/w.yml"
+fleet = [{"org": "o", "state": "ak", "repo": "r", "expected_workflows": ["w.yml"]}]
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as archive:
+    archive.writestr("1.txt", "2026-07-21T11:00:00.0000000Z x\n")
+
+def iso(hour):
+    return (START + timedelta(hours=hour)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def sweep(hour, marks, spans, budget=99, broken=(), unlisted=()):
+    """One sweep at ``hour``; ``spans`` is {run id: (created, finished)} in hours."""
+    asked, notes = [], []
+    def runs(org, repo, workflow):
+        return [{"id": i, "created_at": iso(a), "updated_at": iso(min(b, hour)),
+                 "status": "completed" if b <= hour else "in_progress",
+                 "conclusion": "cancelled" if b <= hour else None}
+                for i, (a, b) in spans.items() if a <= hour and i not in unlisted]
+    def fetch(org, repo, run_id):
+        if len(asked) == budget:
+            raise BudgetExhausted("spent")
+        if run_id in broken:
+            raise RuntimeError("archive 500")
+        asked.append(run_id)
+        return buf.getvalue()
+    _, marks, errors = harvest_logs(fleet, marks, runs, fetch, START + timedelta(hours=hour),
+                                    note=notes.append)
+    return asked, marks, errors, notes
+
+# Run 1 takes 47 hours. Run 2 starts later and ships at once; run 1 ships once it is done.
+spans = {1: (0, 47), 2: (20, 21), 3: (46, 46.5)}
+asked, marks, errors, notes = sweep(22, {}, spans)
+assert asked == [2] and marks == {KEY: 2, f"{KEY}#1": iso(0)}, (asked, marks)
+assert sweep(30, marks, spans)[:2] == ([], marks), "still running: nothing ships, still remembered"
+asked, marks, errors, notes = sweep(48, marks, spans)
+assert asked == [3, 1] and marks == {KEY: 3}, ("first finished ships first", asked, marks)
+assert sweep(49, marks, spans)[:2] == ([], {KEY: 3}), "no run ships twice"
+assert errors == [] and notes == [], (errors, notes)
+
+# The first run of a workflow waits too, with nothing after it.
+asked, marks, _, _ = sweep(5, {}, {1: (0, 24)})
+assert asked == [] and marks == {f"{KEY}#1": iso(0)}, (asked, marks)
+assert sweep(25, marks, {1: (0, 24)})[:2] == ([1], {KEY: 1})
+
+# GitHub leaves the waiting run out of one listing, empty or partial: it keeps waiting,
+# and ships once it is listed again. An entry holding 0 has no creation time, so it
+# counts from now on.
+waiting = {KEY: 2, f"{KEY}#1": iso(0)}
+for unlisted in ((1, 2, 3), (1,)):
+    for before in (waiting, {KEY: 2, f"{KEY}#1": 0}):
+        asked, marks, errors, notes = sweep(46, before, spans, unlisted=unlisted)
+        since = iso(0) if before is waiting else iso(46)
+        assert (asked, errors, notes) == ([], [], []), (asked, errors, notes)
+        assert marks[f"{KEY}#1"][:19] == since[:19] and marks[KEY] == 2, marks
+        asked, marks, errors, notes = sweep(48, marks, spans)
+        assert asked == [3, 1] and marks == {KEY: 3} and notes == [], (asked, marks, notes)
+# Unlisted for good: given up on after 72 hours, and said so once.
+asked, marks, _, notes = sweep(71, waiting, {})
+assert marks == waiting and notes == [], (marks, notes)
+asked, marks, _, notes = sweep(73, marks, {})
+assert marks == {KEY: 2} and notes == ["o/r run 1: given up on, its logs were never sent"], (marks, notes)
+
+# A spent budget or a failed download leaves the long run waiting, not skipped.
+asked, marks, _, notes = sweep(48, waiting, spans, budget=1)
+assert asked == [3] and marks == {KEY: 3, f"{KEY}#1": iso(0)} and "1 run(s) wait" in notes[0], (asked, marks, notes)
+asked, marks, errors, _ = sweep(48, waiting, {1: (0, 47), 2: (20, 21), 3: (46, 47.5)}, broken=(1,))
+assert asked == [3] and marks == {KEY: 3, f"{KEY}#1": iso(0)} and "run 1: archive 500" in errors[0], (asked, marks, errors)
+
+# A run that is never done is dropped after 72 hours, and said so once.
+# That holds for the newest run as well, which no later run has passed.
+for last in (2, 0):
+    asked, marks, errors, notes = sweep(73, {KEY: last, f"{KEY}#1": iso(0)}, {1: (0, 999)})
+    assert (asked, marks, errors) == ([], {KEY: last}, []), (asked, marks, errors)
+    assert notes == ["o/r run 1: given up on, its logs were never sent"], notes
+    assert sweep(73.5, marks, {1: (0, 999)})[3] == [], "said once"
+
+# GitHub touches updated_at when logs expire after 90 days: that run is not new.
+assert sweep(0, {}, {1: (-24 * 90, -1)})[:2] == ([], {}), "an old run with expired logs must not be fetched"
+
+# A failed push keeps the workflow's old entries, so the long run ships again next time;
+# an accepted one drops its waiting entry from the saved file.
+batch = {"watermark_key": KEY, "labels": {}, "entries": []}
+for error, saved in ((RuntimeError("down"), waiting), (None, {KEY: 3})):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "wm.json"
+        path.write_text(json.dumps(waiting))
+        with patch.object(main, "_log_sources", return_value=([], None, None)), \
+             patch.object(main, "harvest_logs", return_value=([batch], {KEY: 3}, [])), \
+             patch("logs_push.push_logs", side_effect=error):
+            try:
+                main._collect_logs(None, None, path, False, START, ())
+            except main.click.ClickException:
+                assert error
+        assert json.loads(path.read_text()) == saved, path.read_text()
+print("✓ harvester: a run longer than the window ships once, when it finishes, and blocks nothing")
+EOF
+
+# The live run listing pages until MAX_RUN_HOURS is covered: stops on a
+# short page, stops once a page dips past that boundary, and never
 # exceeds MAX_RUN_PAGES — so a burst of more than one page of new runs can't
 # leave a gap for the watermark to leap. Offline: request_json is monkeypatched.
 pipenv run python3 - <<'EOF'
@@ -883,12 +1062,14 @@ def fake_request_json(url, headers=None):
     return {"workflow_runs": fake_request_json.pages.get(page, [])}
 log_harvester.request_json = fake_request_json
 
-full_recent = [{"id": 200 - i, "created_at": iso(1)} for i in range(30)]
-full_old = [{"id": 100 - i, "created_at": iso(30)} for i in range(30)]
+W = ".github/workflows/w.yml"
+full_recent = [{"id": 200 - i, "path": W, "created_at": iso(1)} for i in range(30)]
+full_old = [{"id": 100 - i, "path": W, "created_at": iso(80)} for i in range(30)]
+def fetch_runs(org, repo, workflow):  # a fresh sweep: a fetcher keeps each repo's listing
+    return log_harvester.github_log_fetchers(ANCHOR)[0](org, repo, workflow)
 
 # Page 2's oldest run predates the boundary -> stop after 2 pages, keep both.
 fake_request_json.pages = {1: full_recent, 2: full_old, 3: full_recent}
-fetch_runs, _ = log_harvester.github_log_fetchers(ANCHOR)
 runs = fetch_runs("o", "r", "w.yml")
 assert pages_requested == [1, 2], pages_requested
 assert len(runs) == 60, len(runs)
@@ -910,17 +1091,32 @@ assert pages_requested == [1, 2, 3, 4], pages_requested
 # stopping early would let the watermark leap runs that were never fetched.
 pages_requested.clear()
 one_bad = [dict(run) for run in full_recent]
-one_bad[7] = {"id": 193}                                 # no created_at at all
+one_bad[7] = {"id": 193, "path": W}                                 # no created_at at all
 fake_request_json.pages = {1: one_bad, 2: full_recent[:5]}
 assert len(fetch_runs("o", "r", "w.yml")) == 35
 assert pages_requested == [1, 2], "an unparseable stamp must not stop pagination"
 pages_requested.clear()
-all_bad = [{"id": 300 - i, "created_at": "garbled"} for i in range(30)]
+all_bad = [{"id": 300 - i, "path": W, "created_at": "garbled"} for i in range(30)]
 fake_request_json.pages = {1: all_bad, 2: full_recent[:5]}
 fetch_runs("o", "r", "w.yml")
 assert pages_requested == [1, 2], "a page with no parseable stamps pages on"
-print("✓ run listing: pages to the look-back boundary (anchored to the harvest now), stops on a")
+print("✓ run listing: pages to the 72-hour boundary (anchored to the harvest now), stops on a")
 print("  short page, caps at MAX_RUN_PAGES; unparseable stamps never fake oldness")
+
+# One listing serves every workflow of a repo, split by the run's workflow file.
+pages_requested.clear()
+fake_request_json.pages = {1: [
+    {"id": 3, "path": W, "created_at": iso(1)},
+    {"id": 2, "path": ".github/workflows/other.yml@main", "created_at": iso(1)},
+    {"id": 1, "path": "dynamic/pages/pages-build-deployment", "created_at": iso(1)}]}
+fetch_once, _ = log_harvester.github_log_fetchers(ANCHOR)
+assert [r["id"] for r in fetch_once("o", "r", "w.yml")] == [3]
+assert [r["id"] for r in fetch_once("o", "r", "other.yml")] == [2]
+assert fetch_once("o", "r", "never-ran.yml") == []
+assert pages_requested == [1], f"one request per repo, not per workflow: {pages_requested}"
+fetch_once("o", "r2", "w.yml")
+assert pages_requested == [1, 1], "another repo is its own listing"
+print("✓ run listing: one request per repo serves all its workflows")
 
 # Exercise both real request paths: a retried archive consumes two attempts.
 from http_util import request_json, request_with_retry
@@ -937,13 +1133,32 @@ with patch.object(log_harvester, "request_with_retry",
     assert fetch_runs("o", "r", "w.yml") == []
     assert fetch_archive("o", "r", 42) == b"archive"
     try:
-        fetch_runs("o", "r", "w.yml")
+        fetch_runs("o", "r2", "w.yml")
     except RuntimeError as error:
         assert "GitHub request budget exhausted" in str(error), error
     else:
         raise AssertionError("The next request must be deferred")
     assert urlopen.call_count == 3
 print("✓ GitHub logs budget: listings, archives, and retries share one cap")
+
+# A pair listed before its repos exist: GitHub answers 404. One request per repo,
+# a note, no error, no watermark. A repo that shipped before is still an error.
+pair = [{"org": "o", "state": "nd", "repo": "nd-70", "expected_workflows": ["a.yml", "b.yml"]}]
+def missing(*args, **kwargs):
+    raise HTTPError("https://api.github.com", 404, "Not Found", {}, None)
+for known, expected_requests in (({}, 1), ({"o/nd-70/b.yml": 7}, 2)):
+    notes = []
+    with patch("urllib.request.urlopen", side_effect=missing) as urlopen:
+        batches, marks, errors = log_harvester.harvest_logs(
+            pair, known, *log_harvester.github_log_fetchers(ANCHOR, request_budget=9), ANCHOR,
+            note=notes.append)
+    assert batches == [] and marks == known, (batches, marks)
+    assert urlopen.call_count == expected_requests, urlopen.call_count
+    if known:
+        assert len(errors) == 2 and "HTTP 404" in errors[0] and not notes, (errors, notes)
+    else:
+        assert errors == [] and notes == ["o/nd-70: not created yet (404), skipped"], (errors, notes)
+print("✓ run listing: a repo that isn't created yet is a note, a repo that went missing an error")
 EOF
 
 # Loki push wire format + missing-env guard, offline (fake urlopen).
@@ -1434,7 +1649,7 @@ HEADROOM = 0.8
 
 records = read_fleet("../pipeline-manager")
 metrics_requests = estimate_request_count(records)
-logs_requests = sum(len(r["expected_workflows"]) for r in records)
+logs_requests = len(records)  # one run listing per repo
 workflow = Path("../../.github/workflows/fleet-logs.yml").read_text()
 log_budget = int(re.search(r"--github-request-budget (\d+)", workflow)[1])
 assert logs_requests < log_budget, (
