@@ -4,7 +4,7 @@
 #   save.sh --state <st> --view <the files view's git dir> [--message <text>]
 #
 # Run in the data repo's checkout. Used by extract's 30-minute checkpoints (utils/two_branch.py) and by the
-# action's last step. Repos in the old layout (files/ on main) keep the action's own bash until they're moved.
+# action's last step. A repo in the old layout (files/ on main) is refused by the action's layout step.
 #
 # - `files` is pushed before main, every time, and main isn't pushed when `files` wasn't: main never points at
 #   an original the server doesn't have (utils/files_branch.py re-applies our files on a moved `files` tip, or
