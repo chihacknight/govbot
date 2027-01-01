@@ -11,13 +11,18 @@ expect() {  # <description> <actual> <expected>
   if [ "$2" = "$3" ]; then echo "  ✓ $1"; else echo "  ✗ $1: got [$2], want [$3]"; fails=$((fails + 1)); fi
 }
 
-# The step's script, exactly as action.yml has it.
-awk -v name="    - name: Update nightly release (rolling)" '
-  $0 == name { on = 1; next }
-  on && /^    - name:/ { exit }
-  on && body { sub(/^        /, ""); print }
-  on && /^      run: \|/ { body = 1 }' "$HERE/action.yml" > "$TMP/step.sh"
-[ -s "$TMP/step.sh" ] || { echo "✗ step not found in action.yml"; exit 1; }
+# The steps' scripts, exactly as action.yml has them.
+step() {  # <name> -> its script
+  awk -v name="    - name: $1" '
+    $0 == name { on = 1; next }
+    on && /^    - name:/ { exit }
+    on && body { sub(/^        /, ""); print }
+    on && /^      run: \|/ { body = 1 }' "$HERE/action.yml"
+}
+step "Update nightly release (rolling)" > "$TMP/step.sh"
+step "Fail the job if the nightly release wasn't updated" > "$TMP/final.sh"
+[ -s "$TMP/step.sh" ] && [ -s "$TMP/final.sh" ] || { echo "✗ a step is missing from action.yml"; exit 1; }
+FINAL_IF="$(grep -A1 -F -- "- name: Fail the job if the nightly release wasn't updated" "$HERE/action.yml" | sed -n 's/^ *if: //p')"
 
 # The fake gh. State in $FAKE: `exists` when the release exists; assets/<id>.name and <id>.data.
 # FAIL_READ=1: reading the release answers HTTP 502. FAIL_UPLOAD=1: the upload fails.
@@ -71,24 +76,27 @@ run_case() {  # <case> [existing asset names, or "-"...] -> exit code in $CODE, 
   done
   : > "$FAKE/calls"
   echo "new scrape" > "$d/ws/scrape-snapshot-nightly.tgz"
-  LOG="$d/log"
+  LOG="$d/log"; ENVF="$d/github_env"; : > "$ENVF"
   (PATH="$TMP/bin:$PATH" GH_REPO=org/xx-1-scraper TGZ="$d/ws/scrape-snapshot-nightly.tgz" RUNNER_TEMP="$d/runner" \
-    bash "$TMP/step.sh") > "$LOG" 2>&1
+    GITHUB_ENV="$ENVF" bash -eo pipefail "$TMP/step.sh") > "$LOG" 2>&1
   CODE=$?
 }
 names() { cat "$FAKE"/assets/*.name 2>/dev/null | sort | tr '\n' ' ' | sed 's/ $//'; }
 data_of() { for f in "$FAKE"/assets/*.name; do [ "$(cat "$f")" = "$1" ] && cat "${f%.name}.data"; done; }
+marked() { grep -c '^NIGHTLY_RELEASE_FAILED=1$' "$ENVF"; }
 deleted_release() { grep -c "^gh release delete" "$FAKE/calls"; }
 
 echo "No nightly release yet (a new pair's first run)"
 run_case first
 expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
 expect "release holds the new tarball" "$(names)" "scrape-snapshot-nightly.tgz"
 expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
 
 echo "Nightly release with yesterday's tarball"
 run_case daily scrape-snapshot-nightly.tgz
 expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
 expect "one asset, no incoming- left" "$(names)" "scrape-snapshot-nightly.tgz"
 expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
 expect "the release itself is never deleted" "$(deleted_release)" 0
@@ -96,37 +104,54 @@ expect "the release itself is never deleted" "$(deleted_release)" 0
 echo "A run that stopped mid-swap left incoming-scrape-snapshot-nightly.tgz"
 run_case leftover scrape-snapshot-nightly.tgz incoming-scrape-snapshot-nightly.tgz
 expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
 expect "one asset, the leftover gone" "$(names)" "scrape-snapshot-nightly.tgz"
 expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
 
 echo "The release exists but has no asset"
 run_case empty -
 expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
 expect "release holds the new tarball" "$(names)" "scrape-snapshot-nightly.tgz"
 
 echo "Reading the release fails (not a 404)"
 FAIL_READ=1 run_case readfail scrape-snapshot-nightly.tgz
-expect "step fails" "$CODE" 1
+expect "the step exits 0, so the commit still runs" "$CODE" 0
+expect "the failure mark is set" "$(marked)" 1
 expect "the error is shown" "$(grep -c "::error::Couldn't read the nightly release: gh: Bad Gateway (HTTP 502)" "$LOG")" 1
 expect "no create after it" "$(grep -c '^gh release create' "$FAKE/calls")" 0
 expect "yesterday's tarball stays" "$(data_of scrape-snapshot-nightly.tgz)" "old scrape-snapshot-nightly.tgz"
 
 echo "The upload fails"
 FAIL_UPLOAD=1 run_case uploadfail scrape-snapshot-nightly.tgz
-expect "step fails" "$CODE" 1
+expect "the step exits 0, so the commit still runs" "$CODE" 0
+expect "the failure mark is set" "$(marked)" 1
 expect "the error is shown" "$(grep -c 'upload failed: HTTP 500' "$LOG")" 1
 expect "yesterday's tarball stays" "$(data_of scrape-snapshot-nightly.tgz)" "old scrape-snapshot-nightly.tgz"
 
 echo "A run that stopped after deleting the old asset: only incoming- is left, and this upload fails"
 FAIL_UPLOAD=1 run_case lone_leftover_fail incoming-scrape-snapshot-nightly.tgz
-expect "step fails" "$CODE" 1
+expect "the step exits 0, so the commit still runs" "$CODE" 0
+expect "the failure mark is set" "$(marked)" 1
 expect "the leftover is renamed into place, not deleted" "$(names)" "scrape-snapshot-nightly.tgz"
 expect "with the leftover's data" "$(data_of scrape-snapshot-nightly.tgz)" "old incoming-scrape-snapshot-nightly.tgz"
 
 echo "Only incoming- is left, and this upload works"
 run_case lone_leftover incoming-scrape-snapshot-nightly.tgz
 expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
 expect "one asset" "$(names)" "scrape-snapshot-nightly.tgz"
 expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
+
+echo "The last step, after a failed release update"
+expect "it runs only when the mark is set (and every step before it passed)" "$FINAL_IF" "env.NIGHTLY_RELEASE_FAILED == '1'"
+for commit in true false; do
+  sed "s/\${{ inputs.commit-and-push }}/$commit/" "$TMP/final.sh" > "$TMP/final-$commit.sh"
+  out="$(bash -eo pipefail "$TMP/final-$commit.sh" 2>&1)"; code=$?
+  expect "commit-and-push $commit: it fails the job" "$code" 1
+done
+expect "its error says the data was committed" "$(bash "$TMP/final-true.sh" 2>&1 | grep -c '^::error::The scraped data was committed, but the nightly release')" 1
+expect "and no such claim without a commit" "$(bash "$TMP/final-false.sh" 2>&1 | grep -c 'committed')" 0
+expect "the release step shows the error" "$(grep -c "^::error::The nightly release wasn't updated (exit 1" "$TMP/uploadfail/log")" 1
 
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "$fails failed"; exit 1; fi

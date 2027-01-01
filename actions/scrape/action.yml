@@ -191,43 +191,55 @@ runs:
       # serving until the new one is there: the new file goes up as `incoming-<name>`, then the old
       # asset is deleted and the new one renamed (as release-nightly.yml does for the CLI's
       # nightly). The tag isn't moved; readers find the asset by the tag's name.
-      # Tested offline by test_nightly_release.sh.
+      # If it fails, the run goes on and its last step fails the job. Tested offline by
+      # test_nightly_release.sh.
       run: |
-        set -euo pipefail
-        name="$(basename "$TGZ")"
-        if ! out="$(gh api "repos/$GH_REPO/releases/tags/nightly" 2>&1)"; then
-          case "$out" in
-            *"HTTP 404"*)
-              gh release create nightly --repo "$GH_REPO" --title "Nightly OpenStates scrape" "$TGZ"
-              exit 0 ;;
-            *) echo "::error::Couldn't read the nightly release: $out"; exit 1 ;;
-          esac
-        fi
-        asset_id() {  # <asset name> -> its id, or nothing
-          gh api "repos/$GH_REPO/releases/tags/nightly" --jq ".assets[] | select(.name==\"$1\") | .id"
-        }
-        # A leftover from a run that stopped mid-swap. If the old asset was already deleted, the
-        # leftover is the only copy: rename it into place first. Delete it only when `$name` is
-        # there too.
-        left="$(asset_id "incoming-$name")"
-        if [ -n "$left" ]; then
-          if [ -z "$(asset_id "$name")" ]; then
-            gh api -X PATCH "repos/$GH_REPO/releases/assets/$left" -f name="$name" >/dev/null
-          else
-            gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
+        # A failure here doesn't stop the run: the data is still committed, and the last step
+        # ("Fail the job if the nightly release wasn't updated") marks the run red (Tamara, 01-01).
+        set +e
+        (
+          set -euo pipefail
+          name="$(basename "$TGZ")"
+          if ! out="$(gh api "repos/$GH_REPO/releases/tags/nightly" 2>&1)"; then
+            case "$out" in
+              *"HTTP 404"*)
+                gh release create nightly --repo "$GH_REPO" --title "Nightly OpenStates scrape" "$TGZ"
+                exit 0 ;;
+              *) echo "::error::Couldn't read the nightly release: $out"; exit 1 ;;
+            esac
           fi
+          asset_id() {  # <asset name> -> its id, or nothing
+            gh api "repos/$GH_REPO/releases/tags/nightly" --jq ".assets[] | select(.name==\"$1\") | .id"
+          }
+          # A leftover from a run that stopped mid-swap. If the old asset was already deleted, the
+          # leftover is the only copy: rename it into place first. Delete it only when `$name` is
+          # there too.
+          left="$(asset_id "incoming-$name")"
+          if [ -n "$left" ]; then
+            if [ -z "$(asset_id "$name")" ]; then
+              gh api -X PATCH "repos/$GH_REPO/releases/assets/$left" -f name="$name" >/dev/null
+            else
+              gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
+            fi
+          fi
+          mkdir -p "$RUNNER_TEMP/nightly-incoming"
+          cp "$TGZ" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
+          gh release upload nightly --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
+          new="$(asset_id "incoming-$name")"
+          case "$new" in
+            ''|*[!0-9]*) echo "::error::incoming-$name isn't on the nightly release after its upload; the old $name stays"; exit 1 ;;
+          esac
+          old="$(asset_id "$name")"
+          [ -z "$old" ] || gh api -X DELETE "repos/$GH_REPO/releases/assets/$old"
+          gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$name" >/dev/null
+          echo "nightly release updated: $name (asset $new)"
+        )
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+          echo "NIGHTLY_RELEASE_FAILED=1" >> "$GITHUB_ENV"
+          echo "::error::The nightly release wasn't updated (exit $rc; the error is above). The scraped data is still committed, and the run ends red."
         fi
-        mkdir -p "$RUNNER_TEMP/nightly-incoming"
-        cp "$TGZ" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
-        gh release upload nightly --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
-        new="$(asset_id "incoming-$name")"
-        case "$new" in
-          ''|*[!0-9]*) echo "::error::incoming-$name isn't on the nightly release after its upload; the old $name stays"; exit 1 ;;
-        esac
-        old="$(asset_id "$name")"
-        [ -z "$old" ] || gh api -X DELETE "repos/$GH_REPO/releases/assets/$old"
-        gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$name" >/dev/null
-        echo "nightly release updated: $name (asset $new)"
+        exit 0
 
     - name: Build archive manifest (immutable)
       if: env.SCRAPE_TARBALL == 'present'
@@ -758,6 +770,20 @@ runs:
             exit 1
           fi
         fi
+
+    # The nightly release couldn't be updated ("Update nightly release (rolling)" set the mark):
+    # the data went on to be committed, so the run is marked red only here, at the end. Runs
+    # only when every step before it passed, so the data really was committed.
+    - name: Fail the job if the nightly release wasn't updated
+      if: env.NIGHTLY_RELEASE_FAILED == '1'
+      shell: bash
+      run: |
+        if [ "${{ inputs.commit-and-push }}" = "true" ]; then
+          echo "::error::The scraped data was committed, but the nightly release (the fallback copy) wasn't updated: see \"Update nightly release (rolling)\" above."
+        else
+          echo "::error::The nightly release (the fallback copy) wasn't updated: see \"Update nightly release (rolling)\" above."
+        fi
+        exit 1
 
     # The scraper's Docker image couldn't be pulled and wasn't on the runner: no scrape ran,
     # and none will until that is fixed, so older data must not hide it. After the commit, so
