@@ -153,8 +153,9 @@ this auditor can detect", never "verified".
   relabel tool's report (#702) says which: don't keep such a key, it would record the vote twice. One item per
   repo, `vote_key_returns:`, while any key is open: "NJ 222: 3 old vote keys came back after the relabel, for a
   person to decide (2 the same vote, 1 different)" (`no_line` reads "nothing under the new key to compare"), with
-  up to 5 keys in code spans in its check, each with its full night stamp. It never asks for a relabel OK. It's posted with the oldest open night
-  as its start and, as every item, keeps its first start while it's open; it clears when every return is settled.
+  up to 5 keys in code spans in its check, each with its full night stamp. It never asks for a relabel OK. It's
+  posted with the oldest open night as its start and, as every item, keeps its first start while it's open; it
+  clears when every return is settled.
   No file is nothing; a line without path, old_key, new_key, night or vote, a vote outside those three, or a night
   not in `YYYY-MM-DDTHH:MM:SSZ` is named in "Couldn't read" and keeps the item as it was, as a failed read or the
   file gone while the item is open does (it's never removed). The manifests are read once per repo: the renames
