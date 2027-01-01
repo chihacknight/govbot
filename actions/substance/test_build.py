@@ -376,8 +376,8 @@ def builder():
     return sys.modules["build"]
 
 
-OR_SUMMARY = ("measure summary (the longer one; the plain-language Digest is a separate line when collected, and older scrapes "
-              "mostly left it out. The text keeps Oregon's HTML tags: words inside [<i>...</i>] are deleted, words inside <b>...</b> are new)")
+OR_SUMMARY = ("measure summary (not the plain-language Digest, which is a separate line when collected; the text keeps "
+              "Oregon's HTML tags: words inside [<i>...</i>] are deleted, words inside <b>...</b> are new)")
 
 
 class NewRepoSettings(unittest.TestCase):
