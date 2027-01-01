@@ -394,14 +394,24 @@ states:
       # Ran on Ida with this image 2026-12-30 (run 52724370532): 12,084 bills, none new since the
       # run before. Daily again from 2027-01-01 (Tamara, 01-01), was manual: nightly on Ida on MA's
       # scrape_cron. Daily until the session is archived (12-06 rule).
-      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:8d2feb8277cb9f9f201c0702bcb9fa833a473f3796044e97363d5af7bb923ce2
+      # Image moved 2027-01-01 (Tamara's OK) to the same fix rebased on upstream 372608d7b plus the
+      # 195th in scrapers/ma/__init__.py (9c3c7579a): without it, OpenStates' session check stops
+      # every MA scrape once malegislature.gov lists the 195th. Tested on Ida 01-01 on one bill
+      # (H4000); the first nightly on Ida is the full check. Rollback: the old digest
+      # sha256:8d2feb82…, which still resolves.
+      # Image ghcr.io/…:ma-api-195th-9c3c7579a, pushed from Ida 2027-01-01 (Tamara's OK).
+      # our_issue and our_pr below cover only the API fix. Adding the 195th to the session list
+      # has no issue or PR of ours yet: we open our own issue after 3 clean days (rules).
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:536bbb73ad6c267494d5b40c469582517e2e2715f0e511c842c0ea24a2da6e08
       patch:
         stage: watching
         fixes: reads each bill's details and history from malegislature.gov's JSON API instead of
-          its bill pages, so a full session scrape finishes within a day
-        fork_branch: tamara-builds/openstates-scrapers:ma-api-scraper
-        fix_commit: 'effc29091075af4197de895117a4e79479286292'
-        base_upstream: 'ca6b4f69b2f50e09b0b68bc394cfdcded9859fc2'
+          its bill pages, so a full session scrape finishes within a day; adds the 195th General
+          Court to the session list, so the scrape still passes OpenStates' session check once the
+          site lists it
+        fork_branch: tamara-builds/openstates-scrapers:ma-api-195th
+        fix_commit: '9c3c7579a3fa619e69802a390b6ddf969bfc3ae4'
+        base_upstream: '372608d7b02bdf13cf650fd69353f4773ae62afd'
         our_issue: openstates/issues#1469
         our_pr: openstates/openstates-scrapers#6138
         since: '2026-12-12'
