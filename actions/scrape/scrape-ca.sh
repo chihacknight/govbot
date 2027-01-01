@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Resolved before the `cd` below: finds mask_ip.sed wherever the caller runs this from.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # California-specific scraper using MySQL dumps
 # Usage: scrape-ca.sh <working_dir> <output_dir> <docker_image_tag> [session]
 #   working_dir: Working directory for MySQL data
@@ -41,6 +44,11 @@ mkdir -p _working/_data _working/_cache mysql_data
 SCRAPE_LOG="${OUTPUT_DIR}/scrape-output.log"
 > "$SCRAPE_LOG"
 
+# Hides the runner's IP address if the scraper prints it ("external IP" lines: the image's
+# usual entrypoint does; the --entrypoint /bin/bash runs below skip it today). Under pipefail
+# a failing docker still fails the pipe. See mask_ip.sed.
+MASK_IP="${SCRIPT_DIR}/mask_ip.sed"
+
 echo "🕷️ Scraping California (MySQL-based)..." | tee -a "$SCRAPE_LOG"
 
 # Start MariaDB container (matches OpenStates docker-compose config)
@@ -75,7 +83,7 @@ if docker run --rm \
   -e MYSQL_DATABASE=capublic \
   --entrypoint /bin/bash \
   openstates/scrapers:${DOCKER_IMAGE_TAG} \
-  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/python -m scrapers.ca.download${YEAR_ARG}" 2>&1 | tee -a "$SCRAPE_LOG"
+  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/python -m scrapers.ca.download${YEAR_ARG}" 2>&1 | sed -u -E -f "$MASK_IP" | tee -a "$SCRAPE_LOG"
 then
   echo "✅ CA data downloaded and loaded into MySQL" | tee -a "$SCRAPE_LOG"
 else
@@ -95,7 +103,7 @@ if docker run --rm \
   -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
   --entrypoint /bin/bash \
   openstates/scrapers:${DOCKER_IMAGE_TAG} \
-  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/os-update ca bills${SESSION_ARG} --scrape --fastmode" 2>&1 | tee -a "$SCRAPE_LOG"
+  -c "apt-get update -qq && apt-get install -y -qq pkg-config default-libmysqlclient-dev build-essential && uv pip install --quiet --python /opt/venv/bin/python 'sqlalchemy<2.0' pymysql mysqlclient && /opt/venv/bin/os-update ca bills${SESSION_ARG} --scrape --fastmode" 2>&1 | sed -u -E -f "$MASK_IP" | tee -a "$SCRAPE_LOG"
 then
   echo "✅ California scrape completed" | tee -a "$SCRAPE_LOG"
 else

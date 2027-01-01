@@ -15,6 +15,13 @@ We purposely don't run the snapshots as a test because we don't want live data h
 Both are recorded in `scrape-summary.json` and the release manifest. Offline test (fake docker):
 `bash test_scrape_args.sh`.
 
+## The runner's IP address
+
+The scraper image prints the runner's IP address on two "external IP" lines at the start of
+every run. `mask_ip.sed` replaces the address with `<hidden>` before the output reaches the
+step log (public) or `scrape-output.log`; every other line passes through unchanged. Offline
+test: `bash test_mask_ip.sh`.
+
 ## When something else pushed during the run
 
 The auto-save (every 30 minutes) and the final commit merge origin's branch with

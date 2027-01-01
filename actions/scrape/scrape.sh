@@ -75,6 +75,12 @@ SCRAPE_LOG="${OUTPUT_DIR}/scrape-output.log"
 # ::group::/::endgroup:: markers. See fold_scrape_log.awk for the folding rule.
 FOLD_LOG="${SCRIPT_DIR}/fold_scrape_log.awk"
 
+# Hides the runner's IP address: the scraper image prints it on two "external IP" lines
+# at the start of every run, and the step log is public. Runs first in the pipe, so neither
+# the step log nor $SCRAPE_LOG ever holds it. Under pipefail the pipe still fails when
+# docker does (sed itself exits 0). See mask_ip.sed.
+MASK_IP="${SCRIPT_DIR}/mask_ip.sed"
+
 # --- Incremental auto-commit, mirroring actions/extract's 30-minute auto-save ---
 #
 # The scraper writes into $WORKING_DIR/_working/_data/${STATE}, a Docker-mounted
@@ -253,7 +259,7 @@ for i in 1 2 3; do
       -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
       "${DOCKER_ENV_FLAGS[@]+"${DOCKER_ENV_FLAGS[@]}"}" \
       ${DOCKER_IMAGE} \
-      ${STATE} "${SCRAPER_ARGS[@]}" --scrape ${FASTMODE_FLAG} "${RATE_FLAGS[@]+"${RATE_FLAGS[@]}"}" 2>&1 | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
+      ${STATE} "${SCRAPER_ARGS[@]}" --scrape ${FASTMODE_FLAG} "${RATE_FLAGS[@]+"${RATE_FLAGS[@]}"}" 2>&1 | sed -u -E -f "$MASK_IP" | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
   then
     exit_code=0
     break
