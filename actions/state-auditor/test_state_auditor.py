@@ -2013,5 +2013,137 @@ class PatchFacts(unittest.TestCase):
                          {p["scraper_full"] for p in pairs if p["settings"].get("local_reason")})
 
 
+class VoteKeyRenames(unittest.TestCase):
+    """Format's likely vote-key renames (#684: a `renamed_key` with a `rule` in the data repo's
+    .windycivi/errors/vote_key_changes.json): one Needs-you line per repo, for the one-time relabel."""
+    NIGHT = "2026-12-16T05:40:00+00:00"  # as format stamps it: the scrape's commit time
+
+    @staticmethod
+    def finding(n, night=NIGHT, rule="added_day", **kw):
+        # The shape #684's BillGuards writes (checked against its writer at e46f153)
+        f = {"bill": f"S{n}", "id": f"ocd-vote/{n}", "kind": "renamed_key", "new_key": f"S{n}_SLA_2026-02-05",
+             "night": night, "old_key": f"S{n}_SLA", "rule": rule, "state": "nj", "vote": "identical"}
+        f.update(kw)
+        return f
+
+    def file(self, *entries):
+        import fetch
+        return fetch.read_vote_key_renames(json.dumps(list(entries)))
+
+    def nj(self, vk, runs_end="2026-12-10T05:00:00", i0=1, days=4, **kw):
+        return repo("NJ 222", daily(i0, days, lambda k: fresh(), end=runs_end), session="222", state="nj",
+                    vote_key_renames=vk, **kw)
+
+    def test_reads_only_likely_renames(self):
+        vk = self.file(*[self.finding(n) for n in range(3)],
+                       self.finding(9, rule="added_part", night="2026-12-17T04:10:00-06:00"),
+                       # main's own findings aren't this item's
+                       {"bill": "A1", "id": "x", "kind": "renamed_key", "new_key": "b", "night": self.NIGHT,
+                        "old_key": "a", "state": "nj"},
+                       {"bill": "A2", "id": "y", "kind": "key_names_another_vote", "night": self.NIGHT, "state": "nj"},
+                       {"kind": "key_names_another_vote", "more": 7, "night": self.NIGHT, "state": "nj"},
+                       self.finding(8, rule="something_else"))
+        self.assertEqual(vk, {"likely": {"2026-12-16T05:40:00Z": {"added_day": 3},
+                                         "2026-12-17T10:10:00Z": {"added_part": 1}}, "more": {}})
+
+    def test_new_findings_give_one_line_per_repo(self):
+        end = "2026-12-17T05:00:00"
+        pr = repo("PR 2025-2028", daily(50, 4, lambda k: fresh(), end=end), session="2025-2028", state="pr",
+                  vote_key_renames=self.file(*[self.finding(n, rule="added_part", night="2026-12-09T06:00:00+00:00")
+                                               for n in range(5)]))
+        nj = self.nj(self.file(*[self.finding(n) for n in range(10)],
+                               *[self.finding(n, night="2026-12-17T05:40:00+00:00") for n in range(10, 12)]), runs_end=end)
+        _, rep = audit([nj, pr, repo("OH 136", daily(90, 4, lambda k: fresh(), end=end), session="136", state="oh")],
+                       now=at("2026-12-17T20:00:00"))
+        self.assertEqual([(it["name"], it["kind"], it["count"], it["since"]) for it in rep["new_items"]],
+                         [("NJ 222", "vote_key_renames", 12, "2026-12-16T05:40:00Z"),
+                          ("PR 2025-2028", "vote_key_renames", 5, "2026-12-09T06:00:00Z")])
+        text = render.needs_you(rep)
+        self.assertIn("- **NJ 222: 12 likely vote-key renames (the same vote logged again under a new key, so readers "
+                      "read it twice); a relabel OK is waiting** (since 2026-12-16)", text)
+        self.assertIn("Evidence: https://github.com/data/nj-222/blob/HEAD/.windycivi/errors/vote_key_changes.json", text)
+        self.assertIn("(added_day): old_key → new_key, one roll call; the one-time relabel of data/nj-222 fixes them, "
+                      "on Tamara's OK.", text)
+        self.assertIn("(added_part)", text)
+
+    def test_over_the_files_cap_is_at_least(self):
+        # 3,885 in one night: the file lists 50 and one renamed_key "more" (no rule) for the rest
+        vk = self.file(*[self.finding(n) for n in range(50)],
+                       {"kind": "renamed_key", "more": 3835, "night": self.NIGHT, "state": "nj"})
+        _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
+        self.assertEqual(len(rep["new_items"]), 1)
+        self.assertTrue(rep["new_items"][0]["what"].startswith("NJ 222: at least 50 likely vote-key renames"))
+
+    def test_the_same_findings_next_night_raise_nothing_new_and_gone_clears(self):
+        vk = self.file(*[self.finding(n) for n in range(12)])
+        s1, rep1 = audit([self.nj(vk, runs_end="2026-12-16T05:00:00")], now=at("2026-12-16T20:00:00"))
+        self.assertEqual(len(rep1["new_items"]), 1)
+        s2, rep2 = audit([self.nj(vk, runs_end="2026-12-17T05:00:00", days=5)], now=at("2026-12-17T20:00:00"), state=s1)
+        self.assertEqual((rep2["new_items"], rep2["back_items"]), ([], []))
+        self.assertIsNone(render.needs_you(rep2))
+        self.assertEqual(list(s2["items"]), ["vote_keys:org/nj-222-scraper"])
+        # Relabelled (or past the file's 7 nights): format removed the file, so the item clears, in the daily log only
+        s3, rep3 = audit([self.nj(None, runs_end="2026-12-18T05:00:00", days=6)], now=at("2026-12-18T20:00:00"), state=s2)
+        self.assertEqual(s3["items"], {})
+        self.assertEqual([c["kind"] for c in rep3["cleared_today"]], ["vote_key_renames"])
+        self.assertIsNone(render.needs_you(rep3))
+        # New renames the next night: the same problem back within 2 runs, posted as "Back"
+        vk2 = self.file(*[self.finding(n, night="2026-12-19T05:40:00+00:00") for n in range(20, 23)])
+        s4, rep4 = audit([self.nj(vk2, runs_end="2026-12-19T05:00:00", days=7)], now=at("2026-12-19T20:00:00"), state=s3)
+        self.assertEqual(rep4["new_items"], [])
+        self.assertIn("- Back: **NJ 222: 3 likely vote-key renames", render.needs_you(rep4))
+
+    def test_missing_or_empty_file_gives_nothing(self):
+        for vk in (None, self.file()):
+            _, rep = audit([self.nj(vk)])
+            self.assertEqual((rep["new_items"], rep["unreadable"]), ([], []), vk)
+
+    def test_malformed_file_is_named_and_keeps_its_item(self):
+        import fetch
+        from github_api import ApiError
+
+        def fetched(text):
+            class Api:  # every other read is a 404 (an absence); only the vote key file answers
+                def get(self, path):
+                    raise ApiError(404, "Not Found")
+
+                def get_pages(self, path, key, max_pages=5):
+                    raise ApiError(404, "Not Found")
+
+                def raw(self, repo, path, ref=None):
+                    if repo == "data/nj-222" and path == fetch.VOTE_KEY_FILE and text is not None:
+                        return text
+                    raise ApiError(404, "Not Found")
+            r = fetch.fetch_repo(Api(), {"name": "NJ 222", "scraper": "org/nj-222-scraper", "data": "data/nj-222",
+                                         "kind": "pair", "state": "nj", "session": "222"}, NOW, "2026-12-01", set())
+            return r["vote_key_renames"], [e for e in r["errors"] if e.startswith("vote_key_changes.json")]
+
+        self.assertEqual(fetched(None), (None, []))  # no file: no renames, no error
+        self.assertEqual(fetched("[]"), ({"likely": {}, "more": {}}, []))
+        got, _ = fetched(json.dumps([self.finding(1)]))
+        self.assertEqual(got["likely"], {"2026-12-16T05:40:00Z": {"added_day": 1}})
+        for text, why in (("{not json", "Expecting property name"), ('{"a": 1}', "not a list of findings (a dict)"),
+                          ("[1]", "entry 0 is not an object"),
+                          (json.dumps([self.finding(1, night="yesterday")]), "entry 0 has no readable \"night\""),
+                          (json.dumps([{"kind": "renamed_key", "more": "many", "night": self.NIGHT}]),
+                           "entry 0's \"more\" is not a count")):
+            vk, errors = fetched(text)
+            self.assertIsNone(vk, text)
+            self.assertEqual(len(errors), 1, text)
+            self.assertIn(why, errors[0])
+        # In the audit: named in "Couldn't read", and an open item is kept as it was (never cleared by a bad read)
+        s1, _ = audit([self.nj(self.file(self.finding(1)), runs_end="2026-12-16T05:00:00")], now=at("2026-12-16T20:00:00"))
+        broken = self.nj(None, runs_end="2026-12-17T05:00:00", days=5,
+                         errors=["vote_key_changes.json: not a list of findings (a dict)"])
+        s2, rep = audit([broken], now=at("2026-12-17T20:00:00"), state=s1)
+        self.assertIn("NJ 222: vote_key_changes.json: not a list of findings (a dict)", rep["unreadable"])
+        self.assertIn("**Couldn't read:** NJ 222: vote_key_changes.json", render.daily_log(rep))
+        self.assertEqual(list(s2["items"]), ["vote_keys:org/nj-222-scraper"])
+        self.assertEqual(rep["cleared_today"], [])
+        # A bad file with no item open: still no item, only the named read
+        _, rep = audit([broken], now=at("2026-12-17T20:00:00"))
+        self.assertEqual(rep["new_items"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

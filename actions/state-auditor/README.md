@@ -25,6 +25,7 @@ this auditor can detect", never "verified".
 | Did it update the data | Each run's `audit-summary-…` artifact (kept 30 days) | See below |
 | Fallback | `.windycivi/warning_history.json` | Only without an artifact, and only when one run finished that UTC day (it keeps one entry per day) |
 | New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
+| Likely vote-key renames | The data repo's `.windycivi/errors/vote_key_changes.json` (format's, the last 7 nights): its `renamed_key` findings with a `rule` (`added_day`, `added_part`) and their `night` | One Needs-you item per repo, below. No file (format removes it when there's nothing) is none; a file that isn't format's list of findings is named in "Couldn't read" |
 | Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting |
 | What it knew yesterday | `state.json`, committed by the calling workflow | Each run judged once; open items and when they started |
 | Patched and local scrapers | `jurisdictions.yml`'s `patch:` and `local_reason:` (through `load_pairs`) | The weekly "Patched scrapers" section and its items, below |
@@ -92,6 +93,13 @@ this auditor can detect", never "verified".
   start date; when it closes because the newer failures have their own causes, the daily log says so. Every repo missing the same day (within 24 h; GitHub dropping a day)
   is one daily-log line, never needs you.
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
+- **Likely vote-key renames** (format, #684): the scraper renamed a roll call's key (NJ added the vote's day, PR a
+  `-000N`), so format logged the same vote again under the new key and readers read it twice, until a one-time
+  relabel of that repo on Tamara's OK. One item per repo while `vote_key_changes.json` lists any ("NJ 222: 12 likely
+  vote-key renames … a relabel OK is waiting", since the oldest night listed): the same findings the next night
+  are the same item. The file keeps 50 `renamed_key` findings a night and counts the rest in one `more` without a
+  rule, so a night over that reads "at least 50". It clears when they're gone from the file (relabelled, or past its
+  7 nights: the auditor can't tell which); back within 2 runs is "Back". A file not read keeps its item as it was.
 - **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
   releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's
   stage, days in it, whether it's checked, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from

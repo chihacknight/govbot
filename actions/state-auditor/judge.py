@@ -737,6 +737,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                   evidence=ida_waiting[0][2], check="whether Ida is on and her runners (ida-1…ida-4) are online")
 
     _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
+    _vote_key_renames(repos, items, unreadable, candidate)
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
@@ -1061,6 +1062,43 @@ def _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, 
                  what=f"{name}: {r['data']} has no PROVENANCE.md, which its README's notice links",
                  evidence=f"https://github.com/{r['data']}",
                  check="write it (sources, dates, known gaps), as govbot-data/ma-194th's")
+
+
+VOTE_KEY_READ = "vote_key_changes.json"  # fetch's name for the read, as it starts the repo's error line
+
+
+def _vote_key_renames(repos, items, unreadable, candidate):
+    """One item per data repo whose vote_key_changes.json lists likely vote-key renames (format, #684: a
+    `renamed_key` finding with a `rule`, added_day or added_part). The scraper renamed a roll call's key, so format
+    logged the same vote again under the new one and readers read it twice, until the one-time relabel of that
+    repo, which runs on Tamara's OK. Open while the file lists any, so the same findings the next night are the same
+    item, not a new one; it clears when they're gone from the file (relabelled, or past its 7 nights), and one back
+    within same_item_within_runs runs is "Back" (the general rule). A file not read today keeps its item as it was;
+    no file, or none listed, is no item."""
+    for r in repos:
+        key, name = r["scraper"], r["name"]
+        if key in unreadable:  # its run history wasn't read: its items are kept (the general rule)
+            continue
+        k = f"vote_keys:{key}"
+        if any(e.startswith(VOTE_KEY_READ) for e in r.get("errors") or []):  # named in "Couldn't read"
+            if k in items:
+                candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
+            continue
+        vk = r.get("vote_key_renames") or {}
+        likely, more = vk.get("likely") or {}, vk.get("more") or {}
+        if not likely:
+            continue
+        nights = sorted(likely)
+        n = sum(sum(by_rule.values()) for by_rule in likely.values())
+        # The file keeps 50 renamed_key findings a night and counts the rest in one "more" with no rule.
+        at_least = "at least " if any(more.get(night) for night in nights) else ""
+        rules = sorted({rule for by_rule in likely.values() for rule in by_rule})
+        candidate(k, repo=key, name=name, kind="vote_key_renames", since=nights[0], count=n,
+                  what=f"{name}: {at_least}{n:,} likely vote-key renames (the same vote logged again under a new key, "
+                       f"so readers read it twice); a relabel OK is waiting",
+                  evidence=f"https://github.com/{r['data']}/blob/HEAD/.windycivi/errors/vote_key_changes.json",
+                  check=f"the file's `renamed_key` findings with a `rule` ({', '.join(rules)}): old_key → new_key, one "
+                        f"roll call; the one-time relabel of {r['data']} fixes them, on Tamara's OK")
 
 
 def _note(sources, name, cfg):

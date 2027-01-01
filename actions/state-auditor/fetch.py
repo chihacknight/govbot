@@ -8,6 +8,8 @@ replayed. Shape:
                 "runner", "seeded", "cron_live": [cron...] | null, "workflow_state": str | null,
                 "runs": [run...], "warning_history": {date: entry} | null,
                 "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion}] | null,
+                "vote_key_renames": {"likely": {night: {rule: n}}, "more": {night: n}} | null (see
+                                    read_vote_key_renames; null: the data repo has no vote_key_changes.json),
                 "errors": ["what couldn't be read: why", ...]}]}
 
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
@@ -164,6 +166,44 @@ def _failure(api, repo, rec):
     return out
 
 
+# Format's vote key findings in the data repo (actions/format/utils/bill_guards.py, VOTE_KEY_FILE): a list of
+# {"kind", ..., "state", "night"}, the last 7 nights. A "renamed_key" with a "rule" is a likely rename, for the
+# one-time relabel (#684): the same roll call logged again under a key the scraper renamed.
+VOTE_KEY_FILE = ".windycivi/errors/vote_key_changes.json"
+LIKELY_RENAME_RULES = ("added_day", "added_part")
+
+
+def read_vote_key_renames(text):
+    """The likely vote-key renames in vote_key_changes.json's text: {"likely": {night: {rule: n}}, "more": {night: n}}.
+    `night` is the scrape the finding is from (its commit time, as format stamps it), in UTC. Only "renamed_key"
+    findings whose "rule" is added_day or added_part count; main's other findings (no "rule",
+    key_names_another_vote) aren't this item's. "more" is a night's renamed_key findings over the file's 50 a
+    night, which has no "rule": the likely count of that night is then at least the listed ones. Raises ValueError
+    on a file that isn't that shape, so a broken file is named, never read as "no renames"."""
+    data = json.loads(text)
+    if not isinstance(data, list):
+        raise ValueError(f"not a list of findings (a {type(data).__name__})")
+    likely, more = {}, {}
+    for i, e in enumerate(data):
+        if not isinstance(e, dict):
+            raise ValueError(f"entry {i} is not an object")
+        if e.get("kind") != "renamed_key" or not ("more" in e or e.get("rule") in LIKELY_RENAME_RULES):
+            continue
+        try:
+            t = dt.datetime.fromisoformat(str(e["night"]).replace("Z", "+00:00"))
+            night = _iso((t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc))
+        except (KeyError, ValueError, TypeError):
+            raise ValueError(f"entry {i} has no readable \"night\" ({e.get('night')!r})") from None
+        if "more" in e:
+            if not isinstance(e["more"], int) or isinstance(e["more"], bool) or e["more"] < 0:
+                raise ValueError(f"entry {i}'s \"more\" is not a count ({e['more']!r})")
+            more[night] = more.get(night, 0) + e["more"]
+        else:
+            rules = likely.setdefault(night, {})
+            rules[e["rule"]] = rules.get(e["rule"], 0) + 1
+    return {"likely": likely, "more": more}
+
+
 def _maybe(fn, *args):
     """The file's text, or None when it doesn't exist (404)."""
     try:
@@ -217,7 +257,7 @@ def _data_bills_before(api, data, state, session, before, summary_before=None):
 def fetch_repo(api, repo, now, since, known_ids):
     """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
     r = dict(repo, cron_live=None, workflow_state=None, runs=[], warning_history=None,
-             new_bills_seen=None, format_runs=None, errors=[])
+             new_bills_seen=None, format_runs=None, vote_key_renames=None, errors=[])
     scr, data = repo["scraper"], repo["data"]
 
     def attempt(what, fn):
@@ -278,6 +318,11 @@ def fetch_repo(api, repo, now, since, known_ids):
     r["new_bills_file"] = lts is not None
     if lts:
         r["new_bills_seen"] = json.loads(lts).get("new_bills_seen") or {}
+    # A 404 (no findings tonight: format removes the file) is no renames; a file that isn't JSON or isn't the list
+    # format writes is named in errors, and its item is kept as it was.
+    vk = attempt("vote_key_changes.json", lambda: _maybe(api.raw, data, VOTE_KEY_FILE))
+    if vk is not None:
+        r["vote_key_renames"] = attempt("vote_key_changes.json", lambda: read_vote_key_renames(vk))
     fsince = _iso(now - dt.timedelta(days=3))[:10]
     fruns = attempt("format runs", lambda: api.get_pages(
         f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))
