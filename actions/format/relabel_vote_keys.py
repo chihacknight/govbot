@@ -3,8 +3,11 @@
 One-time relabel of renamed vote keys in a formatted data repo.
 
     python3 relabel_vote_keys.py <data repo> [--scrape <folder> | --seed-from <scraper clone> [--night <first_seen>]...]
-                                 [--show-extra] [--keep <pairs.jsonl>] [--report <file.json>]
-                                 [--apply [--auditor-reads-declined]]
+                                 [--show-extra] [--rules <opt-in rules>] [--keep <pairs.jsonl>]
+                                 [--report <file.json>] [--apply [--auditor-ready]]
+
+No --apply on any repo until #689 (the auditor's declined handling), #690 (the conflict guard), the
+returned-old-key follow-up to #684, and the auditor's returns reader have all merged.
 
 When a scraper renames its vote keys within one form (NJ added the vote's day, 2026-12; PR added "-000N",
 2026-12-29), the nightly writer logs each vote again under the new key, as main always has, and notes a likely
@@ -18,7 +21,8 @@ repo's log once, in one new commit:
 Readers then read one vote, and later nights' scrapes, which send N, match their own lines by the writer's normal
 rule. Appending can't do this: two different keys of one form are two votes to every reader, even under one id.
 The re-id moves N's lines from their own id to I, so a consumer keyed on N's id sees it change, once. If K comes
-back in a later scrape after the relabel, the nightly logs it as a new vote.
+back in a later scrape after the relabel, the nightly logs it as a new vote; no rule here flags that, so the
+returned-old-key follow-up to #684 does.
 
 The manifest, `.windycivi/relabels/<UTC date>-vote-keys-<first 7 of the commit before>.jsonl` (the state auditor
 reads only that name pattern, MANIFEST_NAME), has one line per pair: path, old_key, new_key and "action", with
@@ -28,11 +32,14 @@ reads only that name pattern, MANIFEST_NAME), has one line per pair: path, old_k
 - "kept": a person said it is not a rename (--keep), so the new key stays its own roll call; reason
   "person_separate" unless the person gives another code;
 - "declined": the tool couldn't decide, so a person does; reason is the code of REASONS.
-Only "relabelled" and "kept" settle a pair. A declined pair stays pending, so a later run can settle it; the same
-decline isn't written twice. Keeping all but one candidate of an ambiguous group decides it: the one left is
-checked like any pair and relabelled if it passes, with a note that a person chose it. Declined lines wait on the
-state auditor reading them as a person's to decide (#687's follow-up): until then --apply refuses to write one
-unless --auditor-reads-declined is given.
+Only "relabelled" and "kept" settle a pair. A declined pair stays pending, so a later run can settle it; a
+decline is written again only when its reason differs from the pair's latest one. An ambiguous candidate is
+decided when every other candidate of its group (the finding's new_keys) is kept, in this run or an earlier
+manifest: it is checked like any pair and relabelled if it passes, with a note that a person chose it. There is
+no way yet to say that a declined pair is the same vote; the --decide PR adds it. Declined lines wait on the
+state auditor reading them as a person's to decide (#689): --apply refuses to write one unless --auditor-ready is
+given, and so refuses the whole run (it is all or nothing). One manifest per repo per UTC day: their names then
+sort by time, for this tool and the auditor, which both read a pair's latest decline by name.
 
 Which pairs: the pending ones in `.windycivi/vote_key_renames.jsonl`, which the nightly writer fills with each
 likely rename it saw with the whole night's scrape in view (utils/bill_guards.py; rules "added_day" and
@@ -51,7 +58,8 @@ pairs in it. The seed replays that night from its own scrape instead:
   and the order decides which of two new votes gets the plain id: a bill that differs in name order is tried in
   its other orders (up to MAX_REORDER votes), and one that gives the logged bytes exactly is that night's;
 - its likely renames become renames-file lines marked "source": "seed" and "scrape_commit", appended in the
-  same single commit as the relabel and the manifest. A dry run writes nothing.
+  same single commit as the relabel and the manifest (or alone, when nothing is relabelled). The opt-in rules'
+  pairs are written too, so the state auditor shows them waiting on an OK. A dry run writes nothing.
 The nights to seed are the ones a replay of the log alone finds renames on (or --night). That log-only replay
 is also a cross-check: any pair it finds that neither the file nor the seed notes is listed. A blobless clone
 of the scraper repo is enough: the night's vote blobs are fetched in one request. With --seed-from and no
@@ -70,10 +78,11 @@ Each pair is re-checked against the whole log and the current raw scrape, and de
 - a line to change doesn't round-trip through the writer's serializer ("no_round_trip"). Every edit is checked
   before anything is written, in a dry run too, so a pair a dry run would relabel is one --apply can write.
 
---show-extra also lists two kinds the nightly rules don't catch, never applied by this version; they are for
-checking against the live sites first. With --seed-from they are found with the whole scrape in view, on the
-nights named with --night (NC's is 2026-11-28T16:32:02Z: the log-only replay that picks the nights finds only the
-applied rules' pairs); without it, by a log replay:
+Two opt-in rules catch kinds the nightly rules don't. Their pairs are declined ("extra_rule", never in a
+manifest) unless --rules names the rule, which is for an OK after checking them at the source. With --seed-from
+they are found with the whole scrape in view and written to the renames file, on the nights named with --night
+(NC's is 2026-11-28T16:32:02Z: the log-only replay that picks the nights finds only the applied rules' pairs).
+--show-extra also lists them from a log replay, without a seed (never with --apply):
 - "nc_roll_call_number": NC's `[S]-401` became `.../RollCallVoteTranscript/2025/S/401` in the scrape that also
   fixed its 12-hour clock (02:38 -> 14:38), so the writer's fallback (identifier, day, motion and time) missed;
 - "motion_classification_only": an "added_part" pair whose vote differs only in `motion_classification` (PR's
@@ -83,10 +92,14 @@ The default is a dry run: nothing is written to the data repo (with --seed-from,
 the scraper clone, nothing else). --apply writes the files (each through a temp file and a rename, keeping every
 other byte), the seeded lines and the manifest, and makes one commit, not pushed. It refuses unless:
 - the checkout is clean, on main, and equal to origin's main at that moment (read with ls-remote);
-- the current scrape is known (--scrape, a scraper checkout, or --seed-from) and trusted: every vote file of its
-  `_data/<state>/` reads; the clone is its origin's newest commit; and its newest commit of `_data/<state>/` is
-  the data repo's `.windycivi/last-processed-sha`. A dry run lists what fails;
-- every line of the renames file reads, and the seed didn't stop.
+- the current scrape is known (--scrape, a scraper checkout, or --seed-from) and trusted: it has vote files and
+  every one of its `_data/<state>/` reads; the clone is its origin's newest commit; and its newest commit of
+  `_data/<state>/` is the data repo's `.windycivi/last-processed-sha`. A scraper checkout is read from its
+  commit, as --seed-from is, so a clone without its files checked out works and local edits don't count. A
+  plain folder can't be matched to that file: refused on a repo that has it, a loud warning on one that
+  doesn't. A dry run lists what fails;
+- every line of the renames file reads, and the seed didn't stop;
+- no manifest was written today (UTC), and no declined line would be written without --auditor-ready.
 
 To publish: right before pushing, check that no format run of the repo is in progress or queued
 (`gh run list -R <repo> --workflow format.yml --status in_progress`, then `--status queued`). A nightly that started
@@ -120,7 +133,7 @@ EXTRA_RULES = ("nc_roll_call_number", "motion_classification_only")
 MANIFEST_DIR = Path(".windycivi") / "relabels"
 RENAMES = Path(".windycivi") / "vote_key_renames.jsonl"
 REASONS = {
-    "extra_rule": "extra rule: listed only, not applied in this version",
+    "extra_rule": "an opt-in rule: not relabelled unless --rules enables it",
     "ambiguous": "two or more new keys could be the old vote; a person decides",
     "twins": "twins: another pair has the same old or new key",
     "chain": "chain: the key was renamed again",
@@ -214,23 +227,39 @@ def manifest_name(head: str, now: Optional[datetime] = None) -> str:
     return f"{(now or datetime.now(timezone.utc)).astimezone(timezone.utc).date().isoformat()}-vote-keys-{head[:7]}.jsonl"
 
 
+ACTIONS = ("relabelled", "kept", "declined")
+
+
 def manifest_lines_of(repo: Path) -> list[dict[str, Any]]:
+    """Every line of the manifests the state auditor reads, by name (so by date), each with its file's name in
+    "_manifest". A line without path, old_key, new_key and a known action stops the run, as the auditor refuses
+    it: the two must never disagree about what is done."""
     out: list[dict[str, Any]] = []
     for manifest in sorted((repo / MANIFEST_DIR).glob("*.jsonl")):
         if MANIFEST_NAME.match(manifest.name):
-            out += L.read_lines(manifest)
+            for n, e in enumerate(L.read_lines(manifest), start=1):
+                if not (isinstance(e, dict) and e.get("action") in ACTIONS
+                        and all(isinstance(e.get(f), str) and e[f] for f in ("path", "old_key", "new_key"))):
+                    raise SystemExit(f"{MANIFEST_DIR / manifest.name}: line {n} can't be read: it needs path, old_key, "
+                                     f"new_key and an action of {', '.join(ACTIONS)}")
+                out.append({**e, "_manifest": manifest.name})
     return out
 
 
 def done_triples(repo: Path) -> set:
     """The pairs a manifest settles: relabelled, or kept by a person. A declined line leaves its pair pending,
     for a person to decide in a later run."""
-    return {_triple(e) for e in manifest_lines_of(repo) if e.get("action", "relabelled") in ("relabelled", "kept")}
+    return {_triple(e) for e in manifest_lines_of(repo) if e["action"] in ("relabelled", "kept")}
 
 
-def declined_before(repo: Path) -> set:
-    """(pair, reason) of every declined line already in a manifest: the same decline isn't written twice."""
-    return {(_triple(e), e.get("reason")) for e in manifest_lines_of(repo) if e.get("action") == "declined"}
+def kept_before(repo: Path) -> set:
+    return {_triple(e) for e in manifest_lines_of(repo) if e["action"] == "kept"}
+
+
+def declined_before(repo: Path) -> dict:
+    """Each declined pair's latest reason in the manifests (by name, so by date, as the auditor reads them). A
+    decline is written again only when its reason differs from that one."""
+    return {_triple(e): e.get("reason") for e in manifest_lines_of(repo) if e["action"] == "declined"}
 
 
 def read_keep(path: Path) -> list[dict[str, Any]]:
@@ -257,38 +286,49 @@ def read_keep(path: Path) -> list[dict[str, Any]]:
     return out
 
 
-def take_kept(todo: dict[str, list[dict[str, Any]]], wanted: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Take the pairs a person keeps out of `todo` (each must be pending). The one candidate left of an ambiguous
-    group whose others are all kept is marked decided: it is checked like any pair, without the ambiguous decline."""
+def take_kept(todo: dict[str, list[dict[str, Any]]], wanted: list[dict[str, Any]],
+              kept_earlier: Optional[set] = None) -> list[dict[str, Any]]:
+    """Take the pairs a person keeps out of `todo` (each must be pending). An ambiguous candidate is decided when
+    every other candidate of its group (the finding's new_keys) is kept, in this run or in an earlier manifest:
+    it is checked like any pair, without the ambiguous decline. So a choice made in one run still holds when the
+    chosen candidate could only be relabelled in a later one."""
     wanted_at = {_triple(e): e for e in wanted}
     there = {_triple(p) for ps in todo.values() for p in ps}
     missing = [t for t in wanted_at if t not in there]
     if missing:
         path, k, n = missing[0]
         raise SystemExit(f"--keep: {len(missing)} pair(s) aren't pending, e.g. {path}: {k} -> {n}")
+    kept_now = set(wanted_at) | set(kept_earlier or ())
     kept = []
     for bill, pairs in todo.items():
-        group = Counter(p["old_key"] for p in pairs if p.get("vote") == "ambiguous")
-        gone = Counter(p["old_key"] for p in pairs if p.get("vote") == "ambiguous" and _triple(p) in wanted_at)
+        pending_group: dict = {}
+        for p in pairs:
+            if p.get("vote") == "ambiguous":
+                pending_group.setdefault(p["old_key"], set()).add(p["new_key"])
         left = []
         for p in pairs:
             if _triple(p) in wanted_at:
                 kept.append({**p, **wanted_at[_triple(p)]})
-            elif p.get("vote") == "ambiguous" and gone[p["old_key"]] and group[p["old_key"]] - gone[p["old_key"]] == 1:
-                left.append({**p, "decided": f"a person chose it of {group[p['old_key']]} candidates; the others are kept"})
-            else:
-                left.append(p)
+                continue
+            if p.get("vote") == "ambiguous":
+                group = set(p.get("new_keys") or ()) | pending_group.get(p["old_key"], set())
+                others = group - {p["new_key"]}
+                if others and all((bill, p["old_key"], o) in kept_now for o in others):
+                    p = {**p, "decided": f"a person chose it of {len(group)} candidates; the others are kept"}
+            left.append(p)
         todo[bill] = left
     return kept
 
 
-def pending(repo: Path, extra_lines: Optional[list[dict[str, Any]]] = None) -> dict[str, list[dict[str, Any]]]:
-    """The renames file's pairs (plus `extra_lines`, the seed's) that no manifest lists yet, by bill path."""
+def pending(repo: Path, extra_lines: Optional[list[dict[str, Any]]] = None, rules: tuple = ()) -> dict[str, list[dict[str, Any]]]:
+    """The renames file's pairs (plus `extra_lines`, the seed's) that no manifest settles yet, by bill path. A pair
+    of an opt-in rule (EXTRA_RULES) is "extra", listed and never relabelled, unless `rules` enables that rule."""
     done = done_triples(repo)
     out: dict[str, list[dict[str, Any]]] = {}
     for e in renames_file(repo) + list(extra_lines or []):
         if _triple(e) not in done:
-            out.setdefault(e.get("path"), []).append({**e, "extra": bool(e.get("extra"))})
+            extra = e.get("rule") in EXTRA_RULES and e.get("rule") not in rules
+            out.setdefault(e.get("path"), []).append({**e, "extra": extra})
     return out
 
 
@@ -325,12 +365,10 @@ def renames_file(repo: Path) -> list[dict[str, Any]]:
 def relabelled_nights(repo: Path) -> dict:
     """Each night a manifest already relabelled pairs of (as an instant), with the first such manifest's name."""
     out: dict = {}
-    for manifest in sorted((repo / MANIFEST_DIR).glob("*.jsonl")):
-        if MANIFEST_NAME.match(manifest.name):
-            for e in L.read_lines(manifest):
-                when = _instant(e.get("night"))
-                if e.get("action", "relabelled") == "relabelled" and when is not None:
-                    out.setdefault(when, manifest.name)
+    for e in manifest_lines_of(repo):
+        when = _instant(e.get("night"))
+        if e["action"] == "relabelled" and when is not None:
+            out.setdefault(when, e["_manifest"])
     return out
 
 
@@ -452,8 +490,7 @@ def _raw_lines(path: Path) -> list[bytes]:
     return [r for r in path.read_bytes().split(b"\n") if r.strip()] if path.exists() else []
 
 
-def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[str, dict]], extra: bool = False
-               ) -> dict[str, Any]:
+def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[str, dict]]) -> dict[str, Any]:
     """Replay one night's scrape through the nightly's own select_new_votes, filed into bills as format's
     file_votes files them, and check it reproduces that night's logged lines byte for byte. Returns the
     report: "pairs" (renames-file lines, marked "source": "seed" and the scrape commit), "differences"
@@ -516,8 +553,9 @@ def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[s
         for f in found:
             f.setdefault("path", bill)
         findings += found
-        if extra:
-            findings += [{**e, "path": bill} for e in _seed_extra(existing, tonight)]
+        # The opt-in rules' pairs too: written to the renames file like the others, so the state auditor sees
+        # them waiting; relabelled only when --rules enables the rule.
+        findings += [{**e, "path": bill} for e in _seed_extra(existing, tonight)]
     for path in bill_logs(repo):
         bill = "/".join(path.parent.relative_to(repo).parts)
         if bill not in replayed:
@@ -534,8 +572,6 @@ def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[s
         e["session"] = p.split("/sessions/", 1)[1].split("/", 1)[0] if "/sessions/" in p else None
         e["night"] = G._utc(f.get("first_seen"), night)
         e.update(source="seed", scrape_commit=sha)
-        if f.get("extra"):
-            e["extra"] = True
         pairs.append(e)
     return {"night": G._utc(night), "scrape_commit": sha, "votes_in_scrape": len(votes), "votes_skipped": skipped,
             "bills_replayed": len(replayed), "lines_reproduced": reproduced, "bills_in_another_file_order": reordered,
@@ -545,7 +581,7 @@ def seed_night(repo: Path, state: str, night: str, sha: str, votes: list[tuple[s
 
 def _seed_extra(existing: list[dict[str, Any]], tonight: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The opt-in extra kinds (_EXTRA) with the whole scrape in view: for a vote that matches nothing logged and
-    isn't a likely rename. Listed, never applied."""
+    isn't a likely rename. new_id is left out: it is only a hint, and the seed doesn't log the line."""
     scraped = [line["vote_event"] for line in tonight]
     out = []
     for line in tonight:
@@ -565,14 +601,13 @@ def _seed_extra(existing: list[dict[str, Any]], tonight: list[dict[str, Any]]) -
                 same = L.vote_substance(old[-1]["vote_event"]) == L.vote_substance(vote)
                 out.append({"kind": "likely_rename", "id": old[-1].get("id"),
                             "old_ids": list(dict.fromkeys(l.get("id") for l in old)), "old_key": other_key,
-                            "new_key": key, "new_keys": [key], "rule": rule,
-                            "vote": "identical" if same else "differs", "first_seen": line.get("first_seen"),
-                            "extra": True})
+                            "new_key": key, "new_keys": [key], "rule": rule, "bill": line.get("bill_id"),
+                            "vote": "identical" if same else "differs", "first_seen": line.get("first_seen")})
                 break
     return out
 
 
-def seed(repo: Path, scraper: Path, state: str, nights: list[str], extra: bool = False) -> dict[str, Any]:
+def seed(repo: Path, scraper: Path, state: str, nights: list[str]) -> dict[str, Any]:
     """Seed the given nights, oldest first. Stops for the repo (no pairs) at the first night with no single
     scraper commit, or whose replay doesn't reproduce the log byte for byte."""
     report: dict[str, Any] = {"scraper": str(scraper), "nights": [], "stopped": None, "pairs": []}
@@ -582,7 +617,7 @@ def seed(repo: Path, scraper: Path, state: str, nights: list[str], extra: bool =
             report["stopped"] = why
             break
         votes, unreadable = scrape_votes(scraper, sha, state)
-        one = seed_night(repo, state, night, sha, votes, extra)
+        one = seed_night(repo, state, night, sha, votes)
         one["unreadable_files"] = len(unreadable)
         report["nights"].append({k: v for k, v in one.items() if k != "pairs"} | {"pairs": len(one["pairs"])})
         if one["differences"]:
@@ -629,7 +664,7 @@ def check(path: Path, lines: list[dict[str, Any]], pairs: list[dict[str, Any]],
         ids = {lines[i].get("id") for i in k_at}
         reason = None
         n_first = lines[n_at[0]].get("first_seen") if n_at else None
-        if pair["extra"]:
+        if pair.get("extra"):
             reason = "extra_rule"
         elif pair.get("vote") == "ambiguous" and not pair.get("decided"):
             reason = "ambiguous"
@@ -669,15 +704,16 @@ def check(path: Path, lines: list[dict[str, Any]], pairs: list[dict[str, Any]],
     return accepted, declined
 
 
-def scrape_keys_of(folder: Path, state: Optional[str] = None) -> tuple[set, list[str]]:
-    """(the current scrape's keys, the names of its vote files that don't read): the `vote_event_*.json` files
+def scrape_keys_of(folder: Path, state: Optional[str] = None) -> tuple[set, list[str], int]:
+    """(the current scrape's keys, the names of its vote files that don't read, how many vote files): the `vote_event_*.json` files
     of a scraper checkout's `_data/<state>/` (that folder, not below it, as the nightly reads), or of `folder`
     itself when it has no such folder."""
     inner = folder / "_data" / state if state else None
     if inner is not None and inner.is_dir():
         folder = inner
     keys, bad = set(), []
-    for f in sorted(folder.glob("vote_event_*.json")):
+    files = sorted(folder.glob("vote_event_*.json"))
+    for f in files:
         try:
             vote = json.loads(f.read_text(encoding="utf-8"))
         except (ValueError, OSError):
@@ -688,15 +724,17 @@ def scrape_keys_of(folder: Path, state: Optional[str] = None) -> tuple[set, list
         key = L._dedupe_key(vote)
         if key:
             keys.add(key)
-    return keys, bad
+    return keys, bad, len(files)
 
 
 def scrape_problems(repo: Path, clone: Optional[Path], state: Optional[str], unreadable: list[str],
-                    plain_folder: bool) -> list[str]:
+                    plain_folder: bool, files: int = 1) -> list[str]:
     """Why the current scrape can't be trusted as today's, for --apply (a dry run lists them): a vote file that
     doesn't read (its key can't be checked); a scraper clone behind its origin; or a scrape whose newest commit
     of `_data/<state>/` isn't the one the data repo last processed (.windycivi/last-processed-sha)."""
     out = []
+    if not files:
+        out.append(f"the current scrape has no vote files (in _data/{state}/ or the folder itself)")
     if unreadable:
         out.append(f"{len(unreadable)} vote file(s) of the current scrape don't read (e.g. {unreadable[0]}): their keys can't be checked")
     marker = repo / ".windycivi" / "last-processed-sha"
@@ -717,6 +755,11 @@ def scrape_problems(repo: Path, clone: Optional[Path], state: Optional[str], unr
     elif plain_folder and processed is not None:
         out.append("--scrape is a plain folder, so it can't be matched to the data repo's last-processed-sha: pass the scraper checkout")
     return out
+
+
+PLAIN_NO_MARKER = ("WARNING: --scrape is a plain folder and the data repo has no .windycivi/last-processed-sha, so "
+                   "nothing shows this folder is the scrape the repo holds. Every real data repo has that file: use "
+                   "--seed-from or a scraper checkout there.")
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -792,15 +835,21 @@ def _append_renames(repo: Path, entries: list[dict[str, Any]]) -> None:
 
 
 DECLINED_GATE = ("not applied: this run would write {n} declined line(s) to the manifest. Until the state auditor "
-                 "reads \"action\": \"declined\" as a person's to decide (#687's follow-up), it would count them "
-                 "as done and clear those pairs silently. Once that has merged, run again with --auditor-reads-declined.")
+                 "reads \"action\": \"declined\" as a person's to decide (#689), it would count them as done and "
+                 "clear those pairs silently. No --apply at all until #689, #690 (the conflict guard), the "
+                 "returned-old-key follow-up to #684 and the auditor's returns reader have merged; then run again "
+                 "with --auditor-ready.")
 
 
 def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = False,
         seed_from: Optional[Path] = None, nights: Optional[list[str]] = None,
-        auditor_reads_declined: bool = False, keep: Optional[Path] = None) -> dict[str, Any]:
+        auditor_ready: bool = False, keep: Optional[Path] = None, rules: tuple = (),
+        now: Optional[datetime] = None) -> dict[str, Any]:
     repo = repo.resolve()
     state = repo_state(repo)
+    unknown = [r for r in rules if r not in EXTRA_RULES]
+    if unknown:
+        raise SystemExit(f"--rules: {', '.join(unknown)} isn't an opt-in rule ({', '.join(EXTRA_RULES)})")
     if apply:
         if extra:
             raise SystemExit("--apply never applies the extra rules: run it without --show-extra")
@@ -820,7 +869,18 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     noted_lines, report["renames_unreadable"] = read_renames(repo)
     known = {_triple(e) for e in noted_lines} | done_triples(repo)
     seeded: list[dict[str, Any]] = []
-    keys, unreadable = scrape_keys_of(scrape, state) if scrape is not None else (None, [])
+    keys, unreadable, files = None, [], 1
+    if scrape is not None and (scrape / ".git").exists():
+        # A scraper checkout is read from its commit, as --seed-from is: a clone without its files checked out
+        # still has them, and local edits to the working tree don't count.
+        if state is None:
+            raise SystemExit("--scrape: the repo must hold exactly one state")
+        head = _git(scrape, "rev-parse", "HEAD")
+        votes, unreadable = scrape_votes(scrape.resolve(), head, state)
+        keys, files = {L._dedupe_key(v) for _, v in votes} - {""}, len(votes) + len(unreadable)
+        report["scrape"] = f"{scrape} at {head[:12]}"
+    elif scrape is not None:
+        keys, unreadable, files = scrape_keys_of(scrape, state)
     if seed_from is not None:
         seed_from = seed_from.resolve()
         if state is None:
@@ -831,7 +891,7 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         done_nights = relabelled_nights(repo)
         report["already_relabelled"] = [{"night": n, "manifest": done_nights[_instant(n)]} for n in asked
                                         if _instant(n) in done_nights]
-        report["seed"] = seed(repo, seed_from, state, [n for n in asked if _instant(n) not in done_nights], extra)
+        report["seed"] = seed(repo, seed_from, state, [n for n in asked if _instant(n) not in done_nights])
         seeded = [e for e in report["seed"]["pairs"] if _triple(e) not in known]
         report["seed"]["new_pairs"] = len(seeded)
         if report["seed"]["stopped"] and apply:
@@ -844,7 +904,9 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     clone = None
     if scrape is not None or seed_from is not None:
         clone = seed_from if scrape is None else (scrape.resolve() if (scrape / ".git").exists() else None)
-        report["scrape_problems"] = scrape_problems(repo, clone, state, unreadable, scrape is not None and clone is None)
+        report["scrape_problems"] = scrape_problems(repo, clone, state, unreadable, scrape is not None and clone is None, files)
+        if scrape is not None and clone is None and not (repo / ".windycivi" / "last-processed-sha").exists():
+            report["scrape_warnings"] = [PLAIN_NO_MARKER]
     else:
         report["scrape_problems"] = []
     # What each manifest line was checked against: the scrape's commit, and what the data repo last processed.
@@ -858,9 +920,9 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         raise SystemExit("not applied: " + "; ".join(bad))
     noted = known | {_triple(e) for e in seeded}
     report["log_only_not_noted"] = [p for p in from_log if _triple(p) not in noted]
-    todo = pending(repo, seeded)
+    todo = pending(repo, seeded, tuple(rules))
     report["pending"] = sum(len(v) for v in todo.values())
-    report["kept"] = take_kept(todo, wanted)
+    report["kept"] = take_kept(todo, wanted, kept_before(repo))
     report["declined"] += [{**p, "code": "no_such_bill", "reason": REASONS["no_such_bill"]}
                            for b, ps in todo.items() if b not in all_lines for p in ps]
     edits = []
@@ -900,38 +962,54 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
           **{k: p.get(k) for k in ("id", "rule", "vote", "night", "relabelled_lines", "reided_lines")}} for p in report["accepted"]]
         + [{**first(p, "kept"), "reason": p["reason"], **({"note": p["note"]} if p.get("note") else {}), **tail(p)}
            for p in report["kept"]]
-        + [{**first(p, "declined"), "reason": p["code"], "note": p["reason"], **tail(p)}
-           for p in report["declined"] if p["code"] != "extra_rule" and (_triple(p), p["code"]) not in written])
+        + [{**first(p, "declined"), "reason": p["code"],
+            "note": p["reason"] + (f" ({p['decided']}: a person kept the other candidate(s))" if p.get("decided") else ""), **tail(p)}
+           for p in report["declined"] if p["code"] != "extra_rule" and written.get(_triple(p)) != p["code"]])
     declined_lines = sum(1 for line in report["manifest_lines"] if line["action"] == "declined")
-    if apply and declined_lines and not auditor_reads_declined:
+    if apply and declined_lines and not auditor_ready:
         raise SystemExit(DECLINED_GATE.format(n=declined_lines))
     report["applied"] = apply
-    if apply and report["manifest_lines"]:
+    # One manifest per repo per UTC day, so the manifests' names (the date, then the commit before) sort by time,
+    # for this tool and for the state auditor, which both read a pair's latest decline by name.
+    today = manifest_name("0000000", now)[:10]
+    same_day = sorted(m.name for m in (repo / MANIFEST_DIR).glob(f"{today}-vote-keys-*.jsonl") if MANIFEST_NAME.match(m.name))
+    report["same_day_manifest"] = same_day[0] if same_day and report["manifest_lines"] else None
+    if apply and report["same_day_manifest"]:
+        raise SystemExit(f"not applied: {MANIFEST_DIR / same_day[0]} was written today (UTC). One manifest per day keeps "
+                         f"their names in time order for the state auditor: run again after 00:00 UTC.")
+    if apply and (report["manifest_lines"] or seeded):
         head = _git(repo, "rev-parse", "HEAD")
         for path, data in edits:
             _write(path, data)
-        to_add = [e for e in seeded if not e.get("extra")]
+        to_add = seeded  # the opt-in rules' pairs too: the auditor shows them waiting on an OK
         if to_add:
-            _append_renames(repo, [{k: v for k, v in e.items() if k != "extra"} for e in to_add])
-        manifest = repo / MANIFEST_DIR / manifest_name(head)
-        manifest.parent.mkdir(parents=True, exist_ok=True)
-        manifest.write_text("".join(L.dumps({**line, "commit_before": head, **report["checked_against"]}) + "\n" for line in report["manifest_lines"]),
-                            encoding="utf-8")
-        paths = [str(manifest.relative_to(repo)), *[str(p.relative_to(repo)) for p, _ in edits]]
-        if to_add:
-            paths.append(str(RENAMES))
+            _append_renames(repo, to_add)
+        paths = [str(p.relative_to(repo)) for p, _ in edits] + ([str(RENAMES)] if to_add else [])
+        manifest = None
+        if report["manifest_lines"]:
+            manifest = repo / MANIFEST_DIR / manifest_name(head, now)
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text("".join(L.dumps({**line, "commit_before": head, **report["checked_against"]}) + "\n"
+                                        for line in report["manifest_lines"]), encoding="utf-8")
+            paths.insert(0, str(manifest.relative_to(repo)))
         _git(repo, "add", "--", *paths)
         n, k = len(report["accepted"]), len(report["kept"])
         seeded_note = (f" {len(to_add)} pair(s) seeded from the rename night's own scrape were added to {RENAMES}"
                        f" (\"source\": \"seed\")." if to_add else "")
+        listed = (f" The old keys, the lines changed, the kept pairs and the declined ones with their reasons are in "
+                  f"{manifest.relative_to(repo)}." if manifest else "")
+        extras = ([f"{k:,} kept as their own roll calls by a person"] if k else []) + (
+            [f"{declined_lines:,} declined for a person"] if declined_lines else [])
+        subject = ((f"Relabel {n:,} renamed vote key(s), one time" if n else "Record vote-key decisions, one time (nothing relabelled)")
+                   + (f" ({'; '.join(extras)})" if extras else "") if manifest else
+                   f"Note {len(to_add):,} renamed vote key pair(s) from the seed; none relabelled")
         _git(repo, "commit", "-q", "-m",
-             f"Relabel {n} renamed vote key(s), one time ({k} kept as their own roll calls by a person, "
-             f"{declined_lines} declined for a person)\n\n"
-             f"Each renamed vote now reads once, under its old id and the scraper's current key. The old keys, "
-             f"the lines changed, the kept pairs and the declined ones with their reasons are in {manifest.relative_to(repo)}."
-             f"{seeded_note} Made by actions/format/relabel_vote_keys.py on {head[:12]}.")
+             f"{subject}\n\n"
+             + ("Each renamed vote now reads once, under its old id and the scraper's current key." if manifest else
+                "Their rules are opt-in: they wait on an OK.")
+             + f"{listed}{seeded_note} Made by actions/format/relabel_vote_keys.py on {head[:12]}.")
         report["commit"] = _git(repo, "rev-parse", "HEAD")
-        report["manifest"] = str(manifest.relative_to(repo))
+        report["manifest"] = str(manifest.relative_to(repo)) if manifest else None
     return report
 
 
@@ -961,14 +1039,18 @@ def summary(report: dict[str, Any]) -> str:
         out.append(f"  {RENAMES}: {report['renames_unreadable']:,} line(s) don't read (--apply refuses)")
     for why in report.get("scrape_problems") or []:
         out.append(f"  scrape: {why} (--apply refuses)")
+    for why in report.get("scrape_warnings") or []:
+        out.append(f"  {why}")
     lines = report.get("manifest_lines") or []
     out.append(f"  manifest: {sum(l['action'] == 'relabelled' for l in lines):,} relabelled, "
                f"{sum(l['action'] == 'kept' for l in lines):,} kept (a person's --keep), "
                f"{sum(l['action'] == 'declined' for l in lines):,} declined (for a person; opt-in extras and "
                f"declines already written left out)"
                + ("" if report.get("commit") else " (nothing to write)" if report.get("applied") else " (dry run: not written)"))
+    if report.get("same_day_manifest") and not report.get("commit"):
+        out.append(f"  {report['same_day_manifest']} was written today (UTC): --apply refuses until 00:00 UTC")
     if report.get("commit"):
-        out.append(f"  committed {report['commit'][:12]} (not pushed); manifest {report['manifest']}")
+        out.append(f"  committed {report['commit'][:12]} (not pushed); manifest {report['manifest'] or 'none (only seeded pairs)'}")
     return "\n".join(out)
 
 
@@ -983,13 +1065,15 @@ def main() -> None:
     ap.add_argument("--apply", action="store_true", help="relabel and commit (not push)")
     ap.add_argument("--seed-from", type=Path, help="a clone of the scraper repo (blobless is fine): seed rename nights from their own scrape")
     ap.add_argument("--night", action="append", help="a night to seed (first_seen); default: the nights the log-only replay finds")
-    ap.add_argument("--auditor-reads-declined", action="store_true",
-                    help="let --apply write declined lines: only once the state auditor reads them as a person's to decide (#687's follow-up)")
+    ap.add_argument("--auditor-ready", action="store_true",
+                    help="let --apply write declined lines: only once #689, #690, the returned-old-key follow-up to #684 and the auditor's returns reader have merged")
+    ap.add_argument("--rules", default="", help="opt-in rules to relabel too, comma-separated (nc_roll_call_number, "
+                    "motion_classification_only): only on an OK after checking them at the source")
     ap.add_argument("--keep", type=Path, help="a person's pairs that are not renames (JSONL of path, old_key, new_key; "
                     "optional reason and note): written as \"kept\"; keeping all but one candidate of an ambiguous group decides it")
     args = ap.parse_args()
-    report = run(args.repo, args.scrape, args.show_extra, args.apply, args.seed_from, args.night, args.auditor_reads_declined,
-                 args.keep)
+    report = run(args.repo, args.scrape, args.show_extra, args.apply, args.seed_from, args.night, args.auditor_ready,
+                 args.keep, tuple(r for r in args.rules.split(",") if r))
     print(summary(report))
     if args.report:
         args.report.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

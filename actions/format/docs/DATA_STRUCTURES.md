@@ -447,11 +447,15 @@ new key's lines the old id (so a consumer keyed on the new id sees it change onc
 person said it is not a rename, so the new key stays its own roll call; reason `person_separate` by default)
 or `declined` (the tool couldn't decide, so a person does: `ambiguous`, `old_key_two_ids`, `old_key_returned`,
 `n_has_earlier_lines`, `old_id_third_key`, `chain`, `twins`, and the others in the tool's `REASONS`). Only
-`relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it. When a
-person decides an ambiguous group, the chosen candidate is relabelled and each other one kept. For a rename from before the nightly kept the renames file
+`relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
+pair's latest decline is the one in the last manifest by name. A repo gets at most one manifest per UTC day, so
+names sort by time. When a person decides an ambiguous group, the chosen candidate is relabelled and each other
+one kept. For a rename from before the nightly kept the renames file
 (nj-222, PR), its seed replays the rename night from that night's own scrape commit through the nightly's
 writer, checks it reproduces the logged lines byte for byte, and appends the pairs to the renames file in the
-same commit, each line also marked `"source": "seed"` and `"scrape_commit"` (the scraper commit's sha).
+same commit, each line also marked `"source": "seed"` and `"scrape_commit"` (the scraper commit's sha). The seed
+also writes the pairs of two opt-in rules the nightly doesn't apply (`nc_roll_call_number`,
+`motion_classification_only`); they are relabelled only when the tool's `--rules` names the rule.
 Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
