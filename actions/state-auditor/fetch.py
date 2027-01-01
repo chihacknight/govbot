@@ -14,7 +14,8 @@ replayed. Shape:
                                     pending_renames; null: the data repo has no vote_key_renames.jsonl, or a
                                     file couldn't be read),
                 "vote_key_returns": {"open": {vote: keys}, "since": night | null, "examples": [{"bill", "old_key",
-                                     "new_key", "vote", "night", "nights"}] (at most 5), "keys": n, "returns": n,
+                                     "new_key", "vote", "night", "nights", ["after_settle"]}] (at most 5), "keys": n,
+                                     "returns": n,
                                      "settled": n} | null
                                     (see open_returns; null: no vote_key_returns.jsonl, or a file couldn't be read),
                 "errors": ["what couldn't be read: why", ...]}]}
@@ -329,7 +330,13 @@ def open_returns(returns_text, manifests):
     return written as K→M, and its settling line too), marked "settles_return": true (JSON true; a string or 1 isn't),
     relabelled or kept, whose night is the return's or later. The relabel's own lines carry no settles_return and
     never settle one: a return's night is a scrape's commit time, which needn't come after the relabel's. A manifest
-    line without a night that reads settles nothing (the return stays open, never cleared by mistake).
+    line without a night that reads settles nothing (the return stays open, never cleared by mistake). A return the
+    writer noted after it was already settled (an old scrape formatted again) carries "after_settle": the settling
+    manifest's name (RELABEL_MANIFEST; anything else is a ValueError naming the line). It's settled only by such a line
+    that also carries "settles_after" equal to it, exactly (no ordering of names); a return without after_settle only
+    by one without settles_after, and a settles_after that isn't a string settles nothing (agreed with format fixes,
+    2027-01-01, "settles_after: exact match"). A return is (path, old_key, new_key, night, after_settle), a missing
+    after_settle a value of its own.
     Open returns count per key, (path, old_key, new_key), however many nights it came back on: "open" counts the keys
     by the vote of their latest open night (identical, differs, or no_line: the new key has no line to compare);
     "since" is the oldest open night; "examples" the first MAX_EXAMPLES keys by their oldest open night, then path and
@@ -343,28 +350,36 @@ def open_returns(returns_text, manifests):
         night = _utc_night(e["night"]) if RETURN_NIGHT.fullmatch(e["night"]) else None
         if night is None:
             raise ValueError(f"{RETURNS_FILE} line {n}: unreadable night {_cap(e['night'])}")
+        after = e.get("after_settle")
+        if "after_settle" in e and not (isinstance(after, str) and RELABEL_MANIFEST.fullmatch(after)):
+            raise ValueError(f"{RETURNS_FILE} line {n}: after_settle isn't a manifest's name ({_cap(after)})")
         bill = e.get("bill") if isinstance(e.get("bill"), str) else path.rsplit("/", 1)[-1]
-        returns.setdefault((path, old, new, night), (e["vote"], bill))
-    settled_at = {}  # (path, old_key, new_key) -> the latest night of a line that settles its returns
+        returns.setdefault((path, old, new, night, after), (e["vote"], bill))
+    settled_at = {}  # ((path, old_key, new_key), its settles_after or None) -> the latest night of a settling line
     for ident, action, e in _manifest_lines(manifests):
         if e.get("settles_return") is not True or action not in ("relabelled", "kept"):
             continue
+        after = e.get("settles_after")
+        if "settles_after" in e and not isinstance(after, str):
+            continue  # settles nothing
         night = _utc_night(e.get("night"))
-        if night is not None and (ident not in settled_at or night > settled_at[ident]):
-            settled_at[ident] = night
-    keys = defaultdict(list)  # (path, old_key, new_key) -> its open returns, (night, vote, bill)
-    for (path, old, new, night), (vote, bill) in returns.items():
-        if (path, old, new) not in settled_at or settled_at[(path, old, new)] < night:
-            keys[(path, old, new)].append((night, vote, bill))
+        if night is not None and ((ident, after) not in settled_at or night > settled_at[(ident, after)]):
+            settled_at[(ident, after)] = night
+    keys = defaultdict(list)  # (path, old_key, new_key) -> its open returns, (night, after_settle, vote, bill)
+    for (path, old, new, night, after), (vote, bill) in returns.items():
+        at = settled_at.get(((path, old, new), after))
+        if at is None or at < night:
+            keys[(path, old, new)].append((night, after, vote, bill))
     still = []  # (its oldest open night, the key, its latest open return), oldest first
     for ident, nights in keys.items():
-        nights.sort()
+        nights.sort(key=lambda x: (x[0], x[1] or ""))
         still.append((nights[0][0], ident, nights[-1]))
-    still.sort()
-    return {"open": dict(Counter(latest[1] for _, _, latest in still)),
+    still.sort(key=lambda x: (x[0], x[1]))
+    return {"open": dict(Counter(latest[2] for _, _, latest in still)),
             "since": _iso(still[0][0]) if still else None,
-            "examples": [{"bill": latest[2], "old_key": old, "new_key": new, "vote": latest[1],
-                          "night": _iso(latest[0]), "nights": len(keys[(path, old, new)])}
+            "examples": [{"bill": latest[3], "old_key": old, "new_key": new, "vote": latest[2],
+                          "night": _iso(latest[0]), "nights": len(keys[(path, old, new)]),
+                          **({"after_settle": latest[1]} if latest[1] is not None else {})}
                          for _, (path, old, new), latest in still[:MAX_EXAMPLES]],
             "keys": len(still), "returns": len(returns),
             "settled": len(returns) - sum(len(v) for v in keys.values())}

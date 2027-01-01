@@ -1167,6 +1167,8 @@ def _vote_key_returns(repos, items, unreadable, candidate, report):
 
         def example(x):
             when = x["night"] if x.get("nights", 1) == 1 else f"last {x['night']}, {x['nights']} nights"
+            if x.get("after_settle"):
+                when += f", again after the settle in {_code(x['after_settle'], 80)}"
             return (f"{_code(x['bill'], 80)}: {_code(x['old_key'], 80)} → {_code(x['new_key'], 80)} "
                     f"({RETURN_WORDS[x['vote']]}, {when})")
         more = f" and {n - len(shown):,} more" if n > len(shown) else ""
@@ -1178,7 +1180,7 @@ def _vote_key_returns(repos, items, unreadable, candidate, report):
                         f"that no manifest in {RELABELS_DIR}/ settles, e.g. {'; '.join(map(example, shown))}{more}: "
                         f"decide whether it's the relabelled roll call logged again or a roll call of its own; a "
                         f"manifest line for the same keys with `settles_return`, relabelled or kept, and that night "
-                        f"or later settles it")
+                        f"or later settles it (one after a settle also needs `settles_after`: that manifest's name)")
 
 # #688's decline codes (its REASONS, at 70ab3d4) in plain words, each to follow "where". A code not here is shown as
 # written, in a code span.

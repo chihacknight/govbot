@@ -2780,6 +2780,47 @@ class VoteKeyReturns(unittest.TestCase):
         self.assertEqual((vr["open"], vr["since"], vr["returns"], vr["settled"]),
                          ({"identical": 1}, "2027-01-09T10:00:00Z", 2, 1))
 
+    def test_a_return_after_a_settle_is_settled_only_by_its_own_settles_after(self):
+        # The writer notes a return again, with after_settle, when an old scrape is formatted after its settle
+        # (agreed with format fixes, 2027-01-01: "settles_after: exact match")
+        a, b = "2027-01-05-vote-keys-e8d5347.jsonl", "2027-01-06-vote-keys-0a1b2c3.jsonl"
+        r = dict(self.REAL, after_settle=a)
+        cases = [([self.settle(r)], 1),  # a plain settling line: open
+                 ([self.settle(r, settles_after=a)], 0),  # the same line with settles_after == A: settled
+                 ([self.settle(r, settles_after=b)], 1),  # another manifest's name: open
+                 ([self.settle(r, settles_after=a, night="2027-01-05T10:00:00Z")], 1),  # earlier night: open
+                 ([self.settle(r, settles_after=a, settles_return=False)], 1),
+                 ([self.settle(r, settles_after=a, action="declined")], 1)]
+        for lines, still in cases:
+            vr, errors = self.read(self.vk.jsonl([r]), {self.M1: self.vk.jsonl(lines)})
+            self.assertEqual((sum(vr["open"].values()), vr["settled"], errors), (still, 1 - still, []), lines)
+        # A settles_after line doesn't settle a plain return; one that isn't a string settles nothing
+        for after in (a, None, 1, [a]):
+            vr, _ = self.read(self.vk.jsonl([self.REAL]), {self.M1: self.vk.jsonl([self.settle(self.REAL, settles_after=after)])})
+            self.assertEqual(vr["open"], {"identical": 1}, after)
+        # The same (path, old, new, night) with and without after_settle: two returns, one key
+        vr, _ = self.read(self.vk.jsonl([self.REAL, r, r]))
+        self.assertEqual((vr["returns"], vr["keys"], vr["open"], vr["examples"][0]["nights"]),
+                         (2, 1, {"identical": 1}, 2))
+        self.assertEqual(vr["examples"][0]["after_settle"], a)  # the later of the two, by after_settle
+        vr, _ = self.read(self.vk.jsonl([self.REAL, r]), {self.M1: self.vk.jsonl([self.settle(self.REAL)])})
+        self.assertEqual((vr["keys"], vr["settled"], vr["examples"][0]["after_settle"]), (1, 1, a))
+        _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+        self.assertIn("(the same vote, 2027-01-06T10:00:00Z, again after the settle in "
+                      "`'2027-01-05-vote-keys-e8d5347.jsonl'`)", rep["new_items"][0]["check"])
+        vr, _ = self.read(self.vk.jsonl([self.REAL, r]), {self.M1: self.vk.jsonl(
+            [self.settle(self.REAL), self.settle(r, settles_after=a)])})
+        self.assertEqual((vr["open"], vr["settled"]), ({}, 2))
+
+    def test_a_bad_after_settle_is_named_and_keeps_the_item(self):
+        for after, shown in (("relabel-nj.jsonl", "`'relabel-nj.jsonl'`"), ("", "`''`"), (None, "`None`"),
+                             (7, "`7`"), (["2027-01-05-vote-keys-e8d5347.jsonl"], "`['2027-01-05-vote-keys-e8d5347.jsonl']`"),
+                             ("@someone", "`'@someone'`")):
+            vr, errors = self.read(self.vk.jsonl([self.REAL, dict(self.REAL, after_settle=after)]))
+            self.assertIsNone(vr, after)
+            self.assertEqual(errors, [f"vote-key returns: .windycivi/vote_key_returns.jsonl line 2: after_settle isn't "
+                                      f"a manifest's name ({shown})"], after)
+
     def test_a_key_relabelled_twice_is_settled_only_by_its_own_triple(self):
         # K → N → M: the return names M, and only a (path, K, M) line with its night or later settles it
         k, n, m = "S5_SBA", "S5_SBA_2026-06-24", "S5_SBA_2026-06-24_2"

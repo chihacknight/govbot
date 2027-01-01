@@ -139,7 +139,13 @@ this auditor can detect", never "verified".
   string or 1 isn't), `relabelled` or `kept`, whose `night` is the return's or later (agreed with format fixes on
   2027-01-01; #699's DATA_STRUCTURES.md says the same). The relabel's own lines carry no `settles_return` and never
   settle a return: a return's night is a scrape's commit time, which needn't come after the relabel's. A manifest
-  line without a night that reads settles nothing. Open returns count per key (path, old_key, new_key), however
+  line without a night that reads settles nothing. A return the writer noted after it was already settled (an old
+  scrape formatted again) carries `"after_settle"`: the settling manifest's name (named like a manifest, or it's
+  refused). It's settled only by such a line that also carries `"settles_after"` equal to it, an exact match, with
+  no ordering of names; a return without `after_settle` only by a line without `settles_after`, and a
+  `settles_after` that isn't a string settles nothing (agreed with format fixes on 2027-01-01, "settles_after: exact
+  match"). A return is (path, old_key, new_key, night, after_settle), a missing one a value of its own; its example
+  adds "again after the settle in `<manifest>`". Open returns count per key (path, old_key, new_key), however
   many nights it came back on, under the vote of its latest open night. One item per repo, `vote_key_returns:`,
   while any key is open: "NJ 222: 3 old vote keys came back after the relabel, for a person to decide (2 the same
   vote, 1 different)" (`no_line` reads "nothing under the new key to compare"), with up to 5 keys in code spans in
