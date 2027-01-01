@@ -936,6 +936,10 @@ class BuiltRepoSettings(RepoCase):
         cites = [l for l in ls if l["source"] == "state_statutes"]
         self.assertEqual([(l["status"], l["items"]) for l in cites], [("have", ["53G-8-203"])])
         self.assertIn("leaves out the sections a bill enacts", cites[0]["state_note"])
+        self.assertEqual(cites[0]["label"], "code sections it amends or repeals")
+        # each version's XML exists, but extract saved its PDF: the state_text line says where the XML is, not "none"
+        xml = [l for l in ls if l["source"] == "state_text"]
+        self.assertEqual([(l["status"], l["where_to_get_it"].split(":")[0]) for l in xml], [("not_collected", "OpenStates versions (text/xml)")])
 
     def test_ut_xml_text_says_deleted_words_run_together(self):
         # Utah's XML marks deletions with ea="erase", which the builder's check doesn't see: the settings say it as a code

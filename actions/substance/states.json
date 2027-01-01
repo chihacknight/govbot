@@ -889,7 +889,7 @@
    },
    "citations": {
     "source": "state_statutes",
-    "label": "code sections it affects",
+    "label": "code sections it amends or repeals",
     "types": [
      "proposed"
     ],
