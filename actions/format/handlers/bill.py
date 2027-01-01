@@ -32,6 +32,26 @@ CONTENT_FIELDS = ("title", "other_titles", "subject", "abstracts", "citations", 
 # Compared without regard to order: Congress's scraper returns a bill's other titles in a different order every
 # night (about 1,850 usa-119 bills), with the same titles. Versions and documents keep their order.
 UNORDERED_FIELDS = ("other_titles",)
+# Jurisdictions whose other_titles format sorts, by (title, note), so metadata.json stops being rewritten in a
+# new order every night. The key is the jurisdiction, so every session is covered (usa-119 and usa-120,
+# ca-20252026 and ca-20272028). Add one only when its order means nothing: usa's and ca's scrapers build the list
+# from a set(), so the order is random and every note is empty (survey 2027-01-01: usa-119 reordered about
+# 1,800 bills a night, ca-20252026 about 280 a scrape). Never add "oh": its other_titles are one long title per
+# version, in version order, and the position is the only link to the version. Substance's line ids
+# (state_title:other_titles:<i>) follow this order, so sorted lists also keep those ids steady.
+SORTED_OTHER_TITLES = frozenset({"usa", "ca"})
+
+
+def sort_other_titles(state_abbr: str, data: dict[str, Any]) -> None:
+    """Sort data's other_titles in place when state_abbr is in SORTED_OTHER_TITLES."""
+    titles = data.get("other_titles")
+    if state_abbr.lower() not in SORTED_OTHER_TITLES or not isinstance(titles, list):
+        return
+    data["other_titles"] = sorted(
+        titles,
+        key=lambda t: (str(t.get("title") or ""), str(t.get("note") or ""), json.dumps(t, sort_keys=True))
+        if isinstance(t, dict) else ("", "", json.dumps(t, sort_keys=True)),
+    )
 
 
 def content_digest(metadata: dict[str, Any]) -> dict[str, str]:
@@ -265,6 +285,9 @@ def handle_bill(
     # Save bill metadata with _processing fields. Every bill is rewritten every
     # night, so only write when something changed: an unchanged night leaves
     # the file untouched.
+    # Sorted here, just before writing, so a list the guard kept from metadata.json (tonight's scrape had
+    # none: usa HR1008) is sorted too. Nothing above reads the order (content_digest ignores it).
+    sort_other_titles(STATE_ABBR, data)
     metadata_file = save_path / "metadata.json"
     text = json.dumps(data, indent=2)
     if not metadata_file.exists() or metadata_file.read_text(encoding="utf-8") != text:
