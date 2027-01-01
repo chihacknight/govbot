@@ -210,7 +210,7 @@
     "source": "state_summary",
     "label": "CRS summary",
     "label_with_note": true,
-    "note": "Written by the Congressional Research Service (CRS) for the version of the bill named in the label. The text is HTML, kept as GovInfo gives it."
+    "note": "Written by the Congressional Research Service (CRS) for the bill version named in the label, if one is given. The text is HTML, kept as GovInfo gives it."
    }
   },
   "version_sources": [],
