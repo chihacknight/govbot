@@ -151,9 +151,9 @@ this auditor can detect", never "verified".
   else "nothing under the new key to compare" (`no_line`). While any key is "different", the check adds that a
   "different" can also be the same vote as an earlier version of the new key's roll call (corrected later), so
   before keeping one a person compares it with the new key's earlier lines in the bill's vote log (keeping the same
-  vote records it twice; #702's report doesn't tell the two apart yet). One item per repo, `vote_key_returns:`,
-  while any key is open: "NJ 222: 3 old vote keys came back after the relabel, for a person to decide (2 the same
-  vote, 1 different)" (`no_line` reads "nothing under the new key to compare"), with
+  vote records it twice; #702's report names such a key `new_key_changed_since`). One item per repo,
+  `vote_key_returns:`, while any key is open: "NJ 222: 3 old vote keys came back after the relabel, for a person to
+  decide (2 the same vote, 1 different)" (`no_line` reads "nothing under the new key to compare"), with
   up to 5 keys in code spans in its check, each with its full night stamp. It never asks for a relabel OK. It's
   posted with the oldest open night as its start and, as every item, keeps its first start while it's open; it
   clears when every return is settled.
