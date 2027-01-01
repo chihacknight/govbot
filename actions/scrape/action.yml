@@ -187,10 +187,10 @@ runs:
       # Updates the one `nightly` release in place. It used to delete the release and create it
       # again, with the delete's error hidden (`2>/dev/null || true`): when a delete failed
       # (wy-2027, 2026-12-31), the create stopped on "a release with the same tag name already
-      # exists", and the run committed nothing. Now every error shows, and the old asset keeps
-      # serving until the new one is there: the new file goes up as `incoming-<name>`, then the old
-      # asset is deleted and the new one renamed (as release-nightly.yml does for the CLI's
-      # nightly). The tag isn't moved; readers find the asset by the tag's name.
+      # exists", and the run committed nothing. Now every error shows, each GitHub call is tried
+      # up to 3 times, and the old asset keeps serving until the new one is there: the new file
+      # goes up as `incoming-<name>`, then the old asset is deleted and the new one renamed. The
+      # tag isn't moved; readers find the asset by the tag's name.
       # If it fails, the run goes on and its last step fails the job. Tested offline by
       # test_nightly_release.sh.
       run: |
@@ -200,38 +200,67 @@ runs:
         (
           set -euo pipefail
           name="$(basename "$TGZ")"
-          if ! out="$(gh api "repos/$GH_REPO/releases/tags/nightly" 2>&1)"; then
-            case "$out" in
-              *"HTTP 404"*)
-                gh release create nightly --repo "$GH_REPO" --title "Nightly OpenStates scrape" "$TGZ"
-                exit 0 ;;
-              *) echo "::error::Couldn't read the nightly release: $out"; exit 1 ;;
-            esac
-          fi
-          asset_id() {  # <asset name> -> its id, or nothing
-            gh api "repos/$GH_REPO/releases/tags/nightly" --jq ".assets[] | select(.name==\"$1\") | .id"
+          retry() {  # <command...>: up to 3 tries; each failure's message stays in the log
+            local i
+            for i in 1 2 3; do
+              if "$@"; then return 0; fi
+              if [ "$i" -lt 3 ]; then echo "  (try $i of 3 failed: $1 $2; retrying)" >&2; sleep "${RETRY_WAIT:-5}"; fi
+            done
+            return 1
           }
-          # A leftover from a run that stopped mid-swap. If the old asset was already deleted, the
-          # leftover is the only copy: rename it into place first. Delete it only when `$name` is
-          # there too.
+          release_json() {  # -> the release's JSON; returns 4 when there is no release (404)
+            local i out
+            for i in 1 2 3; do
+              if out="$(gh api "repos/$GH_REPO/releases/tags/nightly" 2>&1)"; then printf '%s' "$out"; return 0; fi
+              case "$out" in *"HTTP 404"*) return 4 ;; esac
+              out="${out//$'\n'/ }"  # one line, so ::error:: shows gh's status too
+              echo "  (try $i of 3: couldn't read the nightly release: $out)" >&2
+              if [ "$i" -lt 3 ]; then sleep "${RETRY_WAIT:-5}"; fi
+            done
+            echo "::error::Couldn't read the nightly release: $out" >&2
+            return 1
+          }
+          asset_id() {  # <asset name> [state] -> its id, or nothing; fails on a bad read
+            local json id
+            json="$(release_json)" || return 1
+            id="$(printf '%s' "$json" | jq -r --arg n "$1" --arg s "${2:-}" \
+              '.assets[] | select(.name == $n and ($s == "" or .state == $s)) | .id')" || {
+              echo "::error::The nightly release's answer isn't a list of assets: ${json:0:300}" >&2; return 1; }
+            case "$id" in
+              '') ;;
+              *[!0-9]*) echo "::error::Unexpected asset id for $1: ${id:0:100}" >&2; return 1 ;;
+            esac
+            printf '%s' "$id"
+          }
+          rc=0; release_json >/dev/null || rc=$?
+          if [ "$rc" -eq 4 ]; then
+            retry gh release create nightly --repo "$GH_REPO" --title "Nightly OpenStates scrape" "$TGZ"
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || exit 1
+          # A leftover from a run that stopped mid-swap. If the old asset was already deleted and
+          # the leftover finished uploading, it's the only copy: rename it into place. Otherwise
+          # (the old asset is there, or the leftover's upload never finished) delete it.
           left="$(asset_id "incoming-$name")"
           if [ -n "$left" ]; then
-            if [ -z "$(asset_id "$name")" ]; then
-              gh api -X PATCH "repos/$GH_REPO/releases/assets/$left" -f name="$name" >/dev/null
+            left_done="$(asset_id "incoming-$name" uploaded)"
+            have="$(asset_id "$name")"
+            if [ -z "$have" ] && [ -n "$left_done" ]; then
+              retry gh api -X PATCH "repos/$GH_REPO/releases/assets/$left_done" -f name="$name" >/dev/null
             else
-              gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
+              retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
             fi
           fi
           mkdir -p "$RUNNER_TEMP/nightly-incoming"
           cp "$TGZ" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
-          gh release upload nightly --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
-          new="$(asset_id "incoming-$name")"
-          case "$new" in
-            ''|*[!0-9]*) echo "::error::incoming-$name isn't on the nightly release after its upload; the old $name stays"; exit 1 ;;
-          esac
+          retry gh release upload nightly --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
+          new="$(asset_id "incoming-$name" uploaded)"
+          if [ -z "$new" ]; then
+            echo "::error::incoming-$name isn't on the nightly release after its upload; the old $name stays"; exit 1
+          fi
           old="$(asset_id "$name")"
-          [ -z "$old" ] || gh api -X DELETE "repos/$GH_REPO/releases/assets/$old"
-          gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$name" >/dev/null
+          if [ -n "$old" ]; then retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$old"; fi
+          retry gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$name" >/dev/null
           echo "nightly release updated: $name (asset $new)"
         )
         rc=$?
