@@ -30,12 +30,13 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │           │   ├── vote_event_logs.jsonl    # Every roll call, one per line, append-only
 │           │   └── files/                   # Bill text
 │           └── events/                      # Committee hearings
-│               └── {timestamp}_{event}.json
+│               └── {timestamp}_{event}_{hash}.json
 ├── .windycivi/                              # Pipeline metadata (committed & reused)
 │   ├── errors/                              # Processing errors & quality monitoring
 │   │   ├── missing_session/                 # Bills without session info
 │   │   ├── text_extraction_errors/          # Text extraction failures
 │   │   ├── event_archive/                   # Events pending bill linkage
+│   │   ├── event_failed/                    # Tonight's events that found their bill but weren't saved
 │   │   └── orphaned_placeholders_tracking.json
 │   ├── bill_session_mapping.json            # Bill-to-session mappings
 │   ├── sessions.json                        # Session metadata
@@ -478,10 +479,18 @@ Legislative events (committee hearings, etc.) are saved in the session's `events
 ### Filename Format
 
 ```
-{ISO8601_timestamp}_{slugified_name}.json
+{ISO8601_timestamp}_{slugified_name}_{name_hash}.json
 ```
 
-Example: `20250420T100000Z_committee_hearing.json`
+Example: `20251202T050000Z_committee_on_energy_and_natural_resource_3f9a1c2e.json`
+
+The slugified name is cut at 40 characters, so it isn't unique on its own (on usa, every
+hearing of one committee on one day shares it). `name_hash` is the first 8 hex characters of
+the SHA-1 of the event's full `name`, so each event keeps its own file, under the same name
+every night. An event is saved to the session of the first bill in its agenda that this repo
+holds; one whose bill isn't here yet waits in `.windycivi/errors/event_archive/`. One that
+found its bill but couldn't be saved is listed in `.windycivi/errors/event_failed/` (tonight's
+failures only), counted in the run's summary, and flagged with an error annotation.
 
 ### Schema
 

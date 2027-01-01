@@ -1,4 +1,5 @@
 from pathlib import Path
+import hashlib
 import json
 import re
 from typing import Any
@@ -56,8 +57,10 @@ def handle_event(
             return False
 
     timestamp = format_timestamp(start_date)
-    if timestamp == "unknown":
+    # format_timestamp gives None (not "unknown") for a date it can't read.
+    if not timestamp or timestamp == "unknown":
         print(f"⚠️ Event {event_id} has unrecognized timestamp format: {start_date}")
+        timestamp = "unknown"
     else:
         current_dt = to_dt_obj(timestamp)
         latest_timestamps["events"] = update_latest_timestamp(
@@ -84,7 +87,12 @@ def handle_event(
 
     events_folder.mkdir(parents=True, exist_ok=True)
 
-    output_file = events_folder / f"{timestamp}_{short_name}.json"
+    # The short name is cut at 40 characters, so on its own it isn't unique: on usa-119
+    # ("Committee on Energy and Natural Resources Hearings Held - S 1234 ...") 766 events
+    # gave only 425 names, and which event won each name depended on the file order.
+    # A hash of the full name keeps every event, and the same name every night.
+    name_hash = hashlib.sha1(str(event_name).encode("utf-8")).hexdigest()[:8]
+    output_file = events_folder / f"{timestamp}_{short_name}_{name_hash}.json"
     with open(output_file, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
 
