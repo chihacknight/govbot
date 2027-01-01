@@ -150,7 +150,9 @@ fi
 # 1. Commit main (never an original).
 git add country:us/
 [ -d .windycivi ] && git add .windycivi/
-[ -f .extraction_unavailable.json ] && git add .extraction_unavailable.json
+if [ -f .extraction_unavailable.json ] || git ls-files --error-unmatch .extraction_unavailable.json >/dev/null 2>&1; then
+  git add -A -- .extraction_unavailable.json  # also stages its removal, when no bill is marked
+fi
 staged=$(git diff --cached --name-only -- "$ORIGINALS")
 [ -z "$staged" ] || refuse_originals "were staged for" "$staged"
 if ! git diff --cached --quiet; then

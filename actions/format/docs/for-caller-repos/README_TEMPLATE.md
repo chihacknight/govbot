@@ -205,6 +205,7 @@ Failed items are logged separately:
 - `.windycivi/errors/text_extraction_errors/parsing_errors/` – Documents that couldn't be parsed
 - `.windycivi/errors/text_extraction_errors/missing_files/` – Bills missing source files
 - `.windycivi/errors/missing_session/` – Bills without session information
+- `.extraction_unavailable.json` – every bill still marked unavailable (no text to be had: a dead link, no text layer, a placeholder page), rebuilt each run from the marks in metadata.json (`_processing.text_extraction_unavailable`), which are the source; removed when none is marked
 
 ### Data Quality Monitoring (`orphaned_placeholders_tracking.json`)
 

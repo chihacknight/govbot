@@ -462,11 +462,14 @@ runs:
 
         # Add changes (bill text files in country:us/)
         git add country:us/ .windycivi/
-        # Conditional: only exists if extraction reached its final summary
-        # step (main.py can exit early via an unhandled exception before
-        # ever writing it) -- a plain `git add` on a missing path would fail
-        # the whole command and abort this step.
-        [ -f .extraction_unavailable.json ] && git add .extraction_unavailable.json
+        # Conditional: it exists only while a bill is marked unavailable (main.py
+        # removes it when none is, and an early exit never writes it) -- a plain
+        # `git add` on a path that is neither there nor tracked would fail the
+        # whole command and abort this step. A tracked file main.py removed is
+        # staged as removed.
+        if [ -f .extraction_unavailable.json ] || git ls-files --error-unmatch .extraction_unavailable.json >/dev/null 2>&1; then
+          git add -A -- .extraction_unavailable.json  # also stages its removal, when no bill is marked
+        fi
 
         # Commit if there are changes
         if git diff --staged --quiet; then
