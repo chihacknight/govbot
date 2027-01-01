@@ -38,7 +38,8 @@ UNORDERED_FIELDS = ("other_titles",)
 # from a set(), so the order is random and every note is empty (survey 2027-01-01: usa-119 reordered about
 # 1,800 bills a night, ca-20252026 about 280 a scrape). Never add "oh": its other_titles are one long title per
 # version, in version order, and the position is the only link to the version. Substance's line ids
-# (state_title:other_titles:<i>) follow this order, so sorted lists also keep those ids steady.
+# (state_title:other_titles:<i>) follow this order from the bill's next substance rebuild on, so sorted lists
+# also keep those ids steady; until then a bill's other_titles:<i> can name a different title than metadata.json's.
 SORTED_OTHER_TITLES = frozenset({"usa", "ca"})
 
 

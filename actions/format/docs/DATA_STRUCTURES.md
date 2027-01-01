@@ -212,7 +212,8 @@ The primary data structure for all bills. Includes all bill information plus pro
 **`other_titles` order:** for usa and ca the list is sorted by (title, note) before `metadata.json` is written,
 since their scrapers list the same titles in a new order every night (`SORTED_OTHER_TITLES` in
 `handlers/bill.py`); every other jurisdiction keeps the scraped order. The substance ids `other_titles:<i>` follow
-that order.
+that order from the bill's next substance rebuild on: until then, `other_titles:0` in `substance.jsonl` can be a
+different title from the first one in `metadata.json`.
 
 ### Example
 
