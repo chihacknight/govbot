@@ -1106,14 +1106,14 @@ class Returns(Repo):
         self.back([vote(NJ_D, counts=C)], "2026-12-22T10:00:00+00:00")  # the new key's vote is a new version now
         self.publish()
         done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
-        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["return_differs"], []))
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["new_key_changed_since"], []))
 
     def test_a_return_that_differed_on_its_night_is_left_open_even_if_it_matches_now(self):
         self.relabelled_then_back(counts=FIX)
         self.back([vote(NJ_D, counts=FIX)], "2026-12-22T10:00:00+00:00")
         self.publish()
         done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
-        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["return_differs"], []))
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["new_key_changed_since"], []))
 
     def test_a_keep_without_the_flag_leaves_the_other_returns_open(self):
         # Two returned keys in one bill, both real edits with the flag: keeping one needs no flag, the other waits.
@@ -1160,7 +1160,37 @@ class Returns(Repo):
         self.publish()
         self.assertEqual([r["vote"] for r in self.returns()], ["differs", "identical"])
         done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
-        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["return_differs"], []))
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["new_key_changed_since"], []))
+
+    def test_a_return_of_the_same_vote_after_the_new_key_was_corrected_is_left_open_and_not_for_keep(self):
+        # N1: K back identical, then N gets a newer version: the same vote, but relabelling now is left to the follow-up.
+        self.relabelled_then_back()
+        C = [{"option": "yes", "value": 22}, {"option": "no", "value": 9}]
+        self.back([vote(NJ_D, counts=C)], "2026-12-22T10:00:00+00:00")
+        self.publish()
+        before = self.log()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"], self.log()),
+                         (["new_key_changed_since"], [], before))
+        [line] = [l for l in R.summary(done).splitlines() if "return left open" in l]
+        self.assertIn("don't --keep it", line)
+        self.assertNotIn("roll call of its own", line)
+
+    def test_a_rebuild_after_the_new_key_was_corrected_leaves_the_same_vote_open_as_new_key_changed_since(self):
+        # Settled; then N corrected; then a rebuild re-formats the older scrape: K is logged again, "differs" against
+        # the corrected N, though every K line is a version of N's vote.
+        self.relabelled_then_back()
+        first = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        self.assertEqual(len(first["settled_returns"]), 1)
+        git(self.repo, "push", "-q", "origin", "main")
+        C = [{"option": "yes", "value": 22}, {"option": "no", "value": 9}]
+        self.back([vote(NJ_D, counts=C)], "2026-12-22T10:00:00+00:00")
+        self.back([vote(NJ)], "2026-12-20T10:00:00+00:00")  # the rebuild: an older scrape, from before the key changed
+        self.publish()
+        [r] = R.unsettled_returns(self.repo, self.returns())
+        self.assertEqual((r["vote"], r["after_settle"]), ("differs", Path(first["manifest"]).name))
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([x["code"] for x in done["returns_declined"]], done["manifest_lines"]), (["new_key_changed_since"], []))
 
     def test_a_line_under_the_old_key_that_is_no_version_of_the_new_keys_vote_isnt_merged(self):
         # Even with every return noted identical (a returns file from before a vote was corrected), a K line no N line
@@ -1184,7 +1214,11 @@ class Returns(Repo):
         keep = Path(self._tmp.name) / "keep.jsonl"
         keep.write_text(json.dumps({"path": self.PATH, "old_key": NJ, "new_key": NJ_D}) + "\n")
         before = self.log()
+        dry = R.run(self.repo, self.scrape, now=day(2), keep=keep)
+        self.assertIn("1 renamed key(s) and 0 return(s) wait for --relabel-again: an --apply now commits today's manifest "
+                      "without them, and a run with the flag then waits until 00:00 UTC", R.summary(dry))
         done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), keep=keep)
+        self.assertNotIn("wait for --relabel-again: an --apply now", R.summary(done))  # committed: too late to say
         self.assertEqual([(l["action"], l["old_key"]) for l in L.read_lines(self.repo / done["manifest"])], [("kept", NJ)])
         self.assertEqual([(p["old_key"], p["code"]) for p in done["waiting"]], [(B, "waiting_relabel_again")])
         self.assertIn(f"renamed key waiting: S1270 {B} -> {BD}", R.summary(done))

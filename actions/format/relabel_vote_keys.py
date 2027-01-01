@@ -52,7 +52,10 @@ reads the open ones as pending pairs (rule "returned") and settles each old key 
 - relabelled again: every line under K gets K's key now (the new key, or the end of its chain, as the nightly
   reads the manifests) and that key's id, so each becomes a later version of it; only dedupe_key and id change.
   Only when it's the same vote: every return of K since its last settle was "identical" on its night, every line
-  under K is a version of the key's vote, and K's latest line is identical to the key's newest now; a "differs" or "no_line" return stays open: a person can --keep it (a roll call of its own) or leave it open.
+  under K is a version of the key's vote, and K's latest line is identical to the key's newest now. A K line that
+  is no version of it stays open ("return_differs"): a person can --keep it (a roll call of its own) or leave it
+  open. Every line a version but the key changed since, or a return logged against another version, is the same
+  vote ("new_key_changed_since"): it stays open too, and --keep is wrong for it.
   Known limit: nothing yet lets a person name such a return as the same vote (a corrected count), or relabel K into
   another key whose vote it holds; that is a follow-up. Until then it stays open and readers count it twice.
   Checked first: K's lines all come after the key's first line, the key's lines are under one id, and with the
@@ -210,6 +213,9 @@ REASONS = {
     "return_differs": "the returned old key's vote isn't identical to the new key's newest: it may be another roll "
                       "call (a person decides: --keep it if it's a roll call of its own, else it stays open; naming it as the "
                       "same vote isn't in this tool yet)",
+    "new_key_changed_since": "the same vote as the new key, an earlier version of it (the new key was corrected "
+                             "since, or the return was logged against another version): don't --keep it, which "
+                             "would count it twice for good; it stays open until a person can name it (a follow-up)",
     "new_key_relabelled_now": "this run relabels the new key itself: settle the return in a later run",
     "waiting_relabel_again": "would edit the logs again after the relabel commit: only with --relabel-again, on "
                              "Tamara's own typed OK for this repo",
@@ -1398,13 +1404,14 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
             every = [x for r in open_ for x in every_open.get((*_triple(r), r.get("after_settle")), [r])]
             why = None
             # Every return since its last settle was identical to the new key's newest on its own night, every line
-            # under K is a version of the key's vote, and K's latest line is its newest now: anything else may be
-            # another roll call, never merged without a person.
-            if (any(x.get("vote") != "identical" for x in every)
-                    or any(L.vote_substance(lines[i].get("vote_event") or {}) not in versions
-                           for i, x in enumerate(key_of) if x == k)
-                    or L.vote_substance(last_k.get("vote_event") or {}) != L.vote_substance(newest.get("vote_event") or {})):
+            # under K is a version of the key's vote, and K's latest line is its newest now. A K line that is no version
+            # of it may be another roll call, never merged without a person; every line a version, but the key changed
+            # since (or a return was logged against another version), is the same vote, left open as well for now.
+            if any(L.vote_substance(lines[i].get("vote_event") or {}) not in versions for i, x in enumerate(key_of) if x == k):
                 why = "return_differs"
+            elif (any(x.get("vote") != "identical" for x in every)
+                    or L.vote_substance(last_k.get("vote_event") or {}) != L.vote_substance(newest.get("vote_event") or {})):
+                why = "new_key_changed_since"
             elif any(target in (p["old_key"], p["new_key"]) or k in (p["old_key"], p["new_key"]) for p in accepted):
                 why = "new_key_relabelled_now"
             elif not relabel_again:
@@ -1674,6 +1681,10 @@ def summary(report: dict[str, Any]) -> str:
     for d in report.get("already_decided") or []:
         out.append(f"  decided already: {d['path'].rsplit('/', 1)[-1]} {d['old_key']} ({d['manifest']}); nothing to do")
     lines = report.get("manifest_lines") or []
+    waits = len(report.get("waiting") or []), sum(r.get("code") == "waiting_relabel_again" for r in report.get("returns_declined") or [])
+    if any(waits) and lines and not report.get("commit"):
+        out.append(f"  {waits[0]:,} renamed key(s) and {waits[1]:,} return(s) wait for --relabel-again: an --apply now "
+                   f"commits today's manifest without them, and a run with the flag then waits until 00:00 UTC")
     out.append(f"  manifest: {sum(l['action'] == 'relabelled' for l in lines):,} relabelled, "
                f"{_kept_text(lines)}, "
                f"{sum(l['action'] == 'declined' for l in lines):,} declined (for a person; opt-in extras and "
