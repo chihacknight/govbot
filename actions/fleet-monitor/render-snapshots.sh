@@ -856,6 +856,51 @@ print("✓ harvester: unpack/parse/noise/volume policy; incremental watermark; l
 print("✓ harvester: a shipper-rejectable label errors at harvest time and holds the watermark")
 EOF
 
+# A spent request budget: archives go oldest run first across the fleet, whatever
+# the config order, so the newest runs wait. Waiting is a note while the next sweep
+# can still reach them, an error once the oldest may age out of the window.
+pipenv run python3 - <<'EOF'
+import io, zipfile
+from datetime import datetime, timedelta, timezone
+
+from log_harvester import BudgetExhausted, harvest_logs
+
+NOW = datetime(2026, 7, 21, 12, 0, 0, tzinfo=timezone.utc)
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as archive:
+    archive.writestr("1.txt", "2026-07-21T11:00:00.0000000Z x\n")
+
+# Two repos, two runs each; "a" comes first in the config but holds the newest run.
+HOURS = {("a", 1): 20, ("b", 2): 15, ("b", 3): 9, ("a", 4): 3}
+fleet = [{"org": "o", "state": s, "repo": s, "expected_workflows": ["w.yml"]} for s in "ab"]
+def runs(org, repo, workflow):
+    return [{"id": i, "status": "completed", "conclusion": "success",
+             "created_at": (NOW - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for (r, i), h in HOURS.items() if r == repo]
+
+def sweep(watermarks, budget):
+    asked, notes = [], []
+    def fetch(org, repo, run_id):
+        if len(asked) == budget:
+            raise BudgetExhausted("spent")
+        asked.append(run_id)
+        return buf.getvalue()
+    batches, marks, errors = harvest_logs(fleet, watermarks, runs, fetch, NOW, note=notes.append)
+    return asked, marks, errors, notes
+
+asked, marks, errors, notes = sweep({}, 2)
+assert asked == [1, 2] and marks == {"o/a/w.yml": 1, "o/b/w.yml": 2}, (asked, marks)
+assert errors == [] and notes == ["2 run(s) wait for the next sweep: GitHub request budget "
+                                  "exhausted, oldest created 2026-07-21T03:00:00Z"], (errors, notes)
+asked, marks, errors, notes = sweep(marks, 2)
+assert asked == [3, 4] and marks == {"o/a/w.yml": 4, "o/b/w.yml": 3}, "the next sweep catches up"
+assert errors == [] and notes == [], (errors, notes)
+asked, marks, errors, notes = sweep({}, 1)
+assert asked == [1] and marks == {"o/a/w.yml": 1} and notes == [], (asked, marks, notes)
+assert len(errors) == 1 and "3 run(s)" in errors[0] and "may be lost" in errors[0], errors
+print("✓ harvester: a spent budget ships the oldest runs first; waiting runs are a note, or an error once at risk")
+EOF
+
 # The live run listing pages until the harvest window is covered: stops on a
 # short page, stops once a page dips past the look-back boundary, and never
 # exceeds MAX_RUN_PAGES — so a burst of more than one page of new runs can't

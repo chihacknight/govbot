@@ -10,7 +10,7 @@ applies a volume policy — full logs for a failed/cancelled run (bounded to the
 Loki's rate limit), the last ~100 lines for a success — then groups the result into
 batches labeled ``org``/``state``/``workflow``/``outcome`` for logs_shipper.
 
-Three rules keep the watermark honest against partial progress:
+Four rules keep the watermark honest against partial progress:
 
 - Runs are shipped in ascending id order and the watermark advances only across
   *contiguous* shipped runs. The first run that can't be shipped this sweep — one
@@ -20,6 +20,11 @@ Three rules keep the watermark honest against partial progress:
 - The watermark is keyed per (repo, *workflow*), not per repo: each workflow's run
   stream is independent, so an in-progress run in one workflow never blocks
   shipping another workflow's completed runs.
+- Archives are downloaded oldest run first across the whole fleet, so when the
+  GitHub request budget runs out, what waits for the next sweep is the newest runs:
+  the ones with the most time left in the look-back window. That is normal on a busy
+  sweep and only noted. It becomes an error once a waiting run is old enough
+  (DEFERRED_HOURS_LIMIT) that the next sweep might come too late for it.
 - The look-back window bounds *every* sweep, not just a cold start: only runs
   created within the last LOOKBACK_HOURS are candidates, and the live run listing
   pages just far enough to cover that window (MAX_RUN_PAGES cap). Selection and
@@ -59,6 +64,9 @@ GITHUB_API = "https://api.github.com"
 # repo. Hourly cadence means page 1 almost always suffices;
 # the cap only matters recovering from a long collector outage.
 LOOKBACK_HOURS = 24
+# A run left for the next sweep must still be inside the window when it comes. GitHub
+# starts the hourly job late: gaps of 11 hours have been seen, so 12 leaves room.
+DEFERRED_HOURS_LIMIT = 12
 RUNS_PER_PAGE = 30
 MAX_RUN_PAGES = 4
 
@@ -80,6 +88,10 @@ MAX_FAILURE_BYTES = 256 * 1024
 # prefixes on every Actions log line (fractional part is up to 9 digits — more
 # than datetime.fromisoformat accepts, so it is parsed by hand).
 _TIMESTAMP = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z$")
+
+
+class BudgetExhausted(RuntimeError):
+    """This sweep may make no more GitHub requests; what is left waits for the next."""
 
 
 def _to_ns(token: str):
@@ -254,6 +266,7 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now,
     # live fetchers' pagination boundary share one constant and cannot diverge.
     cutoff_ns = int((now - timedelta(hours=LOOKBACK_HOURS)).timestamp()) * 1_000_000_000
     grouped = {}
+    pending = []
     new_watermarks = dict(watermarks)
     errors = []
     for jurisdiction in jurisdictions:
@@ -276,10 +289,9 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now,
                     break  # its other workflows would only ask again
                 errors.append(f"{org}/{repo} {workflow}: {error}")
                 continue
-            candidate = last_id
             for run in _select_new(runs, last_id, cutoff_ns):
                 if run.get("status") != "completed" or run.get("conclusion") is None:
-                    # An active run: stop advancing so it is retried once complete,
+                    # An active run: stop here so it is retried once complete,
                     # rather than skipped when the watermark passes its id.
                     break
                 if _bad_label(run["conclusion"]):
@@ -287,18 +299,37 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now,
                     # reject must hold the watermark, not silently lose the run.
                     errors.append(f"{org}/{repo} run {run['id']}: control character in outcome")
                     break
-                try:
-                    entries = harvest_run(run, fetch_archive(org, repo, run["id"]), now)
-                except Exception as error:
-                    # Couldn't ship this run's logs — hold the watermark below it so
-                    # the next sweep retries it instead of stepping over it.
-                    errors.append(f"{org}/{repo} run {run['id']}: {error}")
-                    break
-                if entries:
-                    grouped.setdefault((org, state, workflow, run["conclusion"], key), []).extend(entries)
-                candidate = run["id"]
-            if candidate > 0:
-                new_watermarks[key] = candidate
+                pending.append((run["id"], key, org, state, repo, workflow, run))
+    # Oldest first across the fleet (run ids are in creation order), so a spent
+    # budget leaves the newest runs waiting and no repo is last every time.
+    held = set()
+    deferred = []
+    for run_id, key, org, state, repo, workflow, run in sorted(pending, key=lambda p: p[0]):
+        if key in held:
+            continue
+        try:
+            entries = harvest_run(run, fetch_archive(org, repo, run_id), now)
+        except BudgetExhausted:
+            deferred.append(run)
+            continue
+        except Exception as error:
+            # Couldn't ship this run's logs — hold the watermark below it so
+            # the next sweep retries it instead of stepping over it.
+            errors.append(f"{org}/{repo} run {run_id}: {error}")
+            held.add(key)
+            continue
+        if entries:
+            grouped.setdefault((org, state, workflow, run["conclusion"], key), []).extend(entries)
+        new_watermarks[key] = run_id
+    if deferred:
+        oldest = deferred[0]["created_at"]
+        message = (f"{len(deferred)} run(s) wait for the next sweep: GitHub request budget "
+                   f"exhausted, oldest created {oldest}")
+        limit_ns = int((now - timedelta(hours=DEFERRED_HOURS_LIMIT)).timestamp()) * 1_000_000_000
+        if _to_ns(oldest) < limit_ns:
+            errors.append(f"{message}, over {DEFERRED_HOURS_LIMIT} hours ago: may be lost")
+        else:
+            note(message)
     # Re-stamp every entry at collection time (see the module "Timestamps" note):
     # this sweep's `now`, plus a per-stream nanosecond offset assigned in
     # event-time order. Grafana Cloud silently discards samples older than its
@@ -364,7 +395,7 @@ def github_log_fetchers(now=None, *, request_budget=None):
     def count_attempt():
         nonlocal request_budget
         if request_budget == 0:
-            raise RuntimeError("GitHub request budget exhausted; deferred to the next sweep")
+            raise BudgetExhausted("GitHub request budget exhausted; deferred to the next sweep")
         request_budget -= 1
 
     budget_options = {} if request_budget is None else {"before_attempt": count_attempt}

@@ -136,6 +136,11 @@ the offsets are assigned in event-time order within each stream.
   logs job only 3 to 5 times a day, so a busy sweep covers 6 hours or more and downloads up
   to ~200 archives.
 
+  A sweep that spends its 300 requests leaves the rest for the next one. Archives go oldest
+  run first across the fleet, so what waits is the newest runs. That is a note in the job
+  summary, and the job stays green. It turns into an error, and a red job, once a waiting run
+  is over 12 hours old, because the next sweep can be 11 hours away and the window is 24.
+
   A session pair can be in `jurisdictions.yml` before its repos exist. A 404 on a repo that
   never shipped logs is printed as "not created yet" and is not an error. A repo that shipped
   logs before and now answers 404 is one.
