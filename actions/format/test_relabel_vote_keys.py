@@ -515,6 +515,167 @@ class Keep(Repo):
         self.assertIn("a code", str(e.exception))
 
 
+class Decide(Repo):
+    """A person's --decide: an old key K that named two real roll calls, one line of it the two glued together."""
+    K = "S1270_upper_Reported_out_of_Senate_committee_with_amendments_SBA"
+    D, D2 = K + "_2026-06-24", K + "_2026-06-28"
+    PATH = "country:us/state:nj/sessions/222/bills/S1270"
+
+    def glued(self, d2_id="B"):
+        """S1270's shape: K's 06-24 vote (line 1), K's glued 26-0 line under a second id (line 2), then the rename
+        night's D2 (06-28) and D (06-24). The renames file notes (K, D) only, as the nightly did."""
+        one = [{"option": "yes", "value": 13}, {"option": "no", "value": 0}]
+        two = [{"option": "yes", "value": 26}, {"option": "no", "value": 0}]
+        def line(i, key, counts, start, seen):
+            return {"id": i, "first_seen": seen, "chamber": "upper",
+                    "vote_event": {**vote(key, counts=counts, start=start), "bill_identifier": "S1270"}, "bill_id": "S1270"}
+        night = "2026-12-16T00:43:28Z"
+        lines = [line("A", self.K, one, "2026-06-24T04:00:00+00:00", "2026-06-30T10:57:52+00:00"),
+                 line("A~17d6afa1", self.K, two, "2026-06-24T04:00:00+00:00", "2026-08-09T05:09:17+00:00"),
+                 line(d2_id, self.D2, one, "2026-06-28T04:00:00+00:00", night),
+                 line("A~eb4c5f29", self.D, one, "2026-06-24T04:00:00+00:00", night)]
+        (self.bill("S1270") / L.VOTE_EVENT_LOG_FILE).write_text("".join(L.dumps(l) + "\n" for l in lines), encoding="utf-8")
+        (self.repo / R.RENAMES).parent.mkdir(parents=True, exist_ok=True)
+        with open(self.repo / R.RENAMES, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"path": self.PATH, "old_key": self.K, "new_key": self.D, "new_keys": [self.D], "rule": "added_day",
+                                "vote": "identical", "night": night, "old_ids": ["A", "A~17d6afa1"]}) + "\n")
+        self.publish()
+        self.scraped(self.D, self.D2)
+
+    def decision(self, **change):
+        d = {"path": self.PATH, "old_key": self.K, "relabel_to": self.D, "keep": [self.D2], "superseded": [2],
+             "reason": "glued_two_roll_calls", "note": "two real roll calls; line 2 glued them", "checked": "live-2027-01-01"}
+        d.update(change)
+        path = Path(self._tmp.name) / "decisions.jsonl"
+        path.write_text(json.dumps(d) + "\n", encoding="utf-8")
+        return path
+
+    def test_the_old_key_becomes_the_chosen_key_under_one_id_and_the_other_stays_its_own(self):
+        self.glued()
+        before = L.read_lines(self.bill("S1270") / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual([p["code"] for p in R.run(self.repo, self.scrape)["declined"]], ["old_key_two_ids"])
+        with self.assertRaises(SystemExit):  # a bare --keep can't keep (K, D2): it isn't pending
+            R.run(self.repo, self.scrape, keep=self._keep_d2())
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision())
+        after = self.log("S1270")
+        key = lambda l: L._dedupe_key(l["vote_event"])
+        self.assertEqual([(key(l), l["id"]) for l in after],
+                         [(self.D, "A"), (self.D, "A"), (self.D2, "B"), (self.D, "A")])
+        for x, y in zip(before, after):  # only dedupe_key and id change
+            self.assertEqual({**x, "id": None, "vote_event": {**x["vote_event"], "dedupe_key": None}},
+                             {**y, "id": None, "vote_event": {**y["vote_event"], "dedupe_key": None}})
+        votes = self.votes("S1270")
+        self.assertEqual(sorted((L._dedupe_key(v), v["counts"][0]["value"]) for v in votes), [(self.D, 13), (self.D2, 13)])
+        rel, kept = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual({k: rel[k] for k in ("old_key", "new_key", "action", "decided_by", "superseded_lines", "superseded_reason", "checked", "id")},
+                         {"old_key": self.K, "new_key": self.D, "action": "relabelled", "decided_by": "person", "superseded_lines": [2],
+                          "superseded_reason": "glued_two_roll_calls", "checked": "live-2027-01-01", "id": "A"})
+        self.assertEqual((rel["relabelled_lines"], rel["reided_lines"]), ([1, 2], [{"line": 2, "old_id": "A~17d6afa1"}, {"line": 4, "old_id": "A~eb4c5f29"}]))
+        self.assertEqual({k: kept[k] for k in ("new_key", "action", "reason", "decided_by", "id", "reided_lines")},
+                         {"new_key": self.D2, "action": "kept", "reason": "person_separate", "decided_by": "person", "id": "B", "reided_lines": []})
+        self.assertEqual(list(rel)[:4], ["path", "old_key", "new_key", "action"])
+        self.assertEqual((rel["rule"], "rule" in kept, kept["night"]), ("added_day", False, "2026-12-16T00:43:28Z"))
+        self.assertEqual(R.pending(self.repo), {})
+        self.assertIn("Relabel 1 old key(s) a person decided, one time (1 kept", git(self.repo, "log", "-1", "--format=%s"))
+        git(self.repo, "push", "-q", "origin", "main")
+        again = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(), now=day(5))
+        self.assertEqual((len(again["already_decided"]), again["manifest_lines"], again.get("commit")), (1, [], None))
+
+    def _keep_d2(self):
+        path = Path(self._tmp.name) / "keep.jsonl"
+        path.write_text(json.dumps({"path": self.PATH, "old_key": self.K, "new_key": self.D2}) + "\n")
+        return path
+
+    def test_a_kept_key_that_would_share_an_id_gets_a_fresh_one(self):
+        self.glued(d2_id="A")  # D2 under K's oldest id, which D takes
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision())
+        after = self.log("S1270")
+        d2 = [l["id"] for l in after if L._dedupe_key(l["vote_event"]) == self.D2]
+        self.assertEqual(len(d2), 1)
+        self.assertRegex(d2[0], r"^20260628T040000Z\.vote_event\.pass\.upper(~[0-9a-f]{8})?$")
+        self.assertNotIn(d2[0], {l["id"] for l in after if L._dedupe_key(l["vote_event"]) != self.D2})
+        self.assertEqual(R.shared_ids(after, [self.D, self.D2]), [])
+        kept = L.read_lines(self.repo / done["manifest"])[1]
+        self.assertEqual((kept["id"], kept["reided_lines"]), (d2[0], [{"line": 3, "old_id": "A"}]))
+        self.assertEqual(len(self.votes("S1270")), 2)
+
+    def test_the_fresh_id_differs_from_one_the_writers_hash_would_repeat(self):
+        line = {"id": "x", "vote_event": vote(self.D2, start="2026-06-28T04:00:00+00:00")}
+        plain = L.legacy_vote_id(line["vote_event"])
+        twin = {"id": plain}
+        L._unique_id(twin, {plain}, L.vote_keys(line["vote_event"]))  # what the writer gives an identical vote
+        fresh = R._fresh_id(line, {plain, twin["id"]})
+        self.assertNotIn(fresh, {plain, twin["id"]})
+        self.assertTrue(fresh.startswith(plain + "~"))
+
+    def test_each_check_refuses_the_whole_run(self):
+        self.glued()
+        cases = [({"superseded": [3]}, "superseded line 3 isn't under the old key"),
+                 ({"keep": [self.D]}, "must be distinct keys"),
+                 ({"relabel_to": self.K + "_2026-01-01"}, "has no lines under this bill"),
+                 ({"keep": [self.K + "_x"]}, "has no lines under this bill"),
+                 ({"path": "country:us/state:nj/sessions/222/bills/S9999"}, "no such bill"),
+                 ({"reason": "Glued"}, "reason must be a code"),
+                 ({"superseded": ["2"]}, "superseded must be a list of line numbers")]
+        for change, why in cases:
+            with self.subTest(change=change):
+                with self.assertRaises(SystemExit) as e:
+                    R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(**change))
+                self.assertIn(why, str(e.exception))
+        self.assertEqual((git(self.repo, "status", "--porcelain"), git(self.repo, "rev-list", "--count", "origin/main..HEAD")), ("", "0"))
+
+    def test_a_decision_for_a_key_already_relabelled_or_in_another_pair_is_refused(self):
+        self.glued()
+        (self.repo / R.MANIFEST_DIR).mkdir(parents=True)
+        (self.repo / R.MANIFEST_DIR / "2026-12-31-vote-keys-abcdef0.jsonl").write_text(json.dumps(
+            {"path": self.PATH, "old_key": "S1270_other", "new_key": self.D, "action": "relabelled"}) + "\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "an earlier relabel")
+        git(self.repo, "push", "-q", "origin", "main")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, decide=self.decision())
+        self.assertIn("is already relabelled", str(e.exception))
+        with self.assertRaises(SystemExit) as e:  # a kept line for K is another pair's decision
+            (self.repo / R.MANIFEST_DIR / "2026-12-31-vote-keys-abcdef0.jsonl").write_text(json.dumps(
+                {"path": self.PATH, "old_key": self.K, "new_key": self.K + "_other", "action": "kept", "reason": "person_separate"}) + "\n")
+            R.run(self.repo, self.scrape, decide=self.decision())
+        self.assertIn("conflicts with kept", str(e.exception))
+
+    def test_an_old_key_line_after_the_chosen_keys_first_line_is_refused(self):
+        self.glued()
+        path = self.bill("S1270") / L.VOTE_EVENT_LOG_FILE
+        lines = L.read_lines(path)
+        lines.append({**lines[0], "first_seen": "2026-12-20T00:00:00Z"})  # K came back after the rename
+        path.write_text("".join(L.dumps(l) + "\n" for l in lines), encoding="utf-8")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, decide=self.decision())
+        self.assertIn("the old key has lines after relabel_to's first line", str(e.exception))
+
+    def test_a_line_that_doesnt_round_trip_refuses_the_whole_run(self):
+        self.glued()
+        path = self.bill("S1270") / L.VOTE_EVENT_LOG_FILE
+        raw = path.read_text().splitlines()
+        raw[0] = json.dumps(json.loads(raw[0]), separators=(",", ":"))
+        path.write_text("\n".join(raw) + "\n")
+        git(self.repo, "commit", "-qam", "respaced")
+        git(self.repo, "push", "-q", "origin", "main")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, decide=self.decision())
+        self.assertIn("doesn't round-trip", str(e.exception))
+
+    def test_a_decision_and_a_plain_rename_in_one_bill_apply_together(self):
+        self.glued()
+        self.nights([dict(vote(NJ), bill_identifier="S1270")], [dict(vote(NJ_D), bill_identifier="S1270")], name="S1270")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "another rename in S1270")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.scraped(self.D, self.D2, NJ_D)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision())
+        self.assertEqual(sorted((l["new_key"], l["action"]) for l in L.read_lines(self.repo / done["manifest"])),
+                         sorted([(NJ_D, "relabelled"), (self.D, "relabelled"), (self.D2, "kept")]))
+        self.assertEqual(len(self.votes("S1270")), 3)
+
+
 class Files(Repo):
     """Every edit is checked before anything is written, and a log's other bytes stay as they are."""
 
