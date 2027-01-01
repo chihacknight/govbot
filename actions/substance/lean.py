@@ -48,17 +48,17 @@ def files_readme(title, github, rel_base, has_documents, moved_from_main=False):
              else "at the paths of their bills' folders on `main`")
     docs = ("- `files/documents/`: documents (analyses, fiscal notes, committee reports) Govbot fetched after the\n"
             "  session from the links the jurisdiction published; their lines in `substance.jsonl` say when.\n") if has_documents else ""
-    linked = (" yet, except the ones Govbot fetched later, under `files/documents/` (below)" if has_documents
-              else " yet")
+    linked = ", except the ones Govbot fetched later, under `files/documents/` (below)" if has_documents else ""
     return textwrap.dedent(f"""\
         # {title}: originals
 
         **Originals only, bytes as received. For the data, use `main`.**
 
-        This is `refs/govbot/files`: the bill texts (versions) of this session's bills, as the jurisdiction
-        sent them, byte for byte (PDFs, XML and web pages), {where}:
+        This is `refs/govbot/files`: the files the jurisdiction's site lists as versions of this session's
+        bills (mostly bill texts; some lists also hold amendments, committee reports, vote records or letters),
+        as the jurisdiction sent them (PDFs, XML and web pages), {where}:
         `{folder}`.
-        Documents a bill only links to (committee reports, vote PDFs and the like) aren't saved{linked}.
+        Other documents a bill only links to aren't saved yet{linked}.
 
         - Each bill's `substance.jsonl` on `main` says, line by line, which file here its words were read from
           (`original.path`, with the file's `sha256` and size), so anyone can check a line against its source.
@@ -189,8 +189,8 @@ def main():
     fetched = (", the documents Govbot fetched later under files/documents/" if any("/files/documents/" in p for p in moved)
                else "")
     files_msg = (f"files: the originals of {whose}, moved off main\n\n"
-                 f"The {len(moved)} files under the {n_bills} bill folders' files/ (the bill texts as the jurisdiction "
-                 f"sent them{fetched}, and their *_extracted.txt), at the same paths, as they were on main at {head[:12]}. "
+                 f"The {len(moved)} files under the {n_bills} bill folders' files/ (the files listed as the bills' "
+                 f"versions, as the jurisdiction sent them{fetched}, and their *_extracted.txt), at the same paths, as they were on main at {head[:12]}. "
                  f"main no longer holds them; each bill's substance.jsonl says which file on this branch "
                  f"each line was read from.\n")
     main_msg = (f"Lean layout: the originals move to the files branch\n\n"

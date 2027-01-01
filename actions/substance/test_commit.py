@@ -207,20 +207,22 @@ class Commit(unittest.TestCase):
 
     # The originals' README (lean.py --readme-onto).
     def test_readme_is_tx_892s(self):
-        """lean.py writes, for tx-892, exactly this README (blob 189f0e84): the reviewed pilot commit ac1c266f's (blob
+        """lean.py writes, for tx-892, exactly this README (blob 1e967450): the reviewed pilot commit ac1c266f's (blob
         923388e5) with its paragraph and fetch lines changed for refs/govbot/files (blob 9454fbc4), then its words
-        on what is kept made true (bill texts; linked documents not saved yet, except under files/documents/)."""
+        on what is kept made true (the files listed as versions; other linked documents not saved yet, except under
+        files/documents/; no "byte for byte", which old saves don't all meet)."""
         sys.path.insert(0, HERE)
         import lean
         body = lean.files_readme("Texas legislature: 89th Legislature, 2nd Called Session (2025) (892)",
                                  "govbot-archive/tx-892", "country:us/state:tx/sessions/892/bills", True,
                                  moved_from_main=True)
-        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "189f0e84d3d6e9da92ec46c69a195fb339685c20")
+        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "1e9674506432875864e18ee37c2f6b7789dcba6c")
 
     def test_readme_on_the_files_side(self):
         self.assertEqual(self.run_lean().returncode, 0)
         msg = git(self.repo, "log", "-1", "--format=%B", "lean-files")
-        self.assertIn("(the bill texts as the jurisdiction sent them, and their *_extracted.txt)", msg)  # no documents here
+        self.assertIn("(the files listed as the bills' versions, as the jurisdiction sent them, and their *_extracted.txt)",
+                      msg)  # no documents here
         self.refused(self.run_readme("lean-files", "r0"), "give --github")  # no origin remote here
         r = self.run_readme("lean-files", "r1", "--github", "example-org/tx-892")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -239,8 +241,9 @@ class Commit(unittest.TestCase):
         fresh = lean_py.files_readme("T", "o/r", BILLS, False).decode()
         self.assertNotIn("before they moved here", fresh)  # a fresh repo's never were
         self.assertIn("at the paths of their bills' folders on `main`", fresh)
-        self.assertIn("the bill texts (versions) of this session's bills, as the jurisdiction", fresh)
-        self.assertIn("(committee reports, vote PDFs and the like) aren't saved yet.\n", fresh)  # none fetched: no exception
+        self.assertIn("the files the jurisdiction's site lists as versions of this session's\nbills (mostly bill texts;", fresh)
+        self.assertIn("Other documents a bill only links to aren't saved yet.\n", fresh)  # none fetched: no exception
+        self.assertNotIn("byte for byte", fresh)
         self.assertNotIn("state", fresh.replace("state:", ""))  # jurisdiction, not state (paths aside)
         self.refused(self.run_readme("r1", "r2", "--github", "example-org/tx-892"), "already has a README")
         self.refused(self.run_readme("lean-main", "r3", "--github", "example-org/tx-892"), "not a files side")
@@ -254,6 +257,19 @@ class Commit(unittest.TestCase):
         self.assertIn("- `files/documents/`: documents", git(self.repo, "show", "r4:README.md"))
         self.assertIn("aren't saved yet, except the ones Govbot fetched later, under `files/documents/`",
                       git(self.repo, "show", "r4:README.md"))
+
+    def test_move_message_names_fetched_documents(self):
+        """The move message names the documents Govbot fetched later only when it moves some (none: test above)."""
+        os.makedirs(f"{self.repo}/{BILLS}/HB1/files/documents")
+        open(f"{self.repo}/{BILLS}/HB1/files/documents/a.htm", "wb").write(b"<html>a</html>")
+        git(self.repo, "add", "-A")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "a document")
+        r = self.run_lean()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{BILLS}/HB1/files/documents/a.htm", self.tree("lean-files"))
+        self.assertIn("(the files listed as the bills' versions, as the jurisdiction sent them, the documents Govbot "
+                      "fetched later under files/documents/, and their *_extracted.txt)",
+                      git(self.repo, "log", "-1", "--format=%B", "lean-files"))
 
     def test_uncommitted_change_in_session(self):
         open(f"{self.repo}/{BILLS}/HB1/metadata.json", "a").write(" ")

@@ -168,7 +168,7 @@ def main():
                       + ("" if on_files else f", and the {len(documents)} documents they point to")
                       + ". Nothing else changes.\n"),
         "documents": (f"files: the {len(documents)} documents the bills' substance.jsonl point to\n\n"
-                      f"Fetched by govbot after the session from the links the state published; each one's "
+                      f"Fetched by govbot after the session from the links the jurisdiction published; each one's "
                       f"lines say when, and what it was checked for. Nothing else changes.\n"),
     }
     if arg("--message"):
