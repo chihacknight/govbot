@@ -72,9 +72,9 @@ runs:
         python --version
         pipenv install --deploy --python "$(which python)"
 
-    # Fresh repos (two-branch mode) keep their originals in `refs/govbot/files` (not a branch), never on main; repos not moved
-    # yet keep them in files/ on main and are extracted exactly as before (old_layout). See
-    # utils/files_branch.py and utils/two_branch.py.
+    # Fresh repos (two-branch mode) keep their originals in `refs/govbot/files` (not a branch), never on main. A repo
+    # with no marker (old_layout: files/ on main) is refused: that layout is retired. See utils/files_branch.py and
+    # utils/two_branch.py.
     - name: Repo layout
       id: layout
       shell: bash
@@ -90,9 +90,14 @@ runs:
         # substance.jsonl points at a refs/govbot/files the server doesn't have: originals never go back on main.
         LAYOUT=$(python3 "$ACTION_PATH/utils/files_branch.py" layout --workspace .)
         echo "📐 Layout: $LAYOUT"
+        # The old layout is retired (2027-01-01: every live data repo has the marker). Its own save code, a
+        # 30-minute auto-commit loop and a last commit step, could commit conflict markers (`git add -A` after
+        # resolving only metadata.json, files/ and .windycivi/) and dropped extract's stamps on a conflict (it
+        # read `.metadata._processing`). Nothing is extracted or committed: no layout output is written, so
+        # the save step, which needs layout == two_branch, doesn't run.
         if [ "$LAYOUT" != "two_branch" ]; then
-          echo "layout=$LAYOUT" >> "$GITHUB_OUTPUT"
-          exit 0
+          echo "::error::No .windycivi/layout marker: this repo isn't in the two-branch layout. Extract's old layout is retired (it could commit conflict markers and drop extract's stamps). Make the repo fresh with the fresh-repo tool, or write the marker if it already is two-branch."
+          exit 1
         fi
 
         # The substance builder's checks need jsonschema (two-branch mode only; Pipfile.lock unchanged).
@@ -136,6 +141,12 @@ runs:
         MADE_BY: ${{ steps.layout.outputs.made-by }}
         FORCE_UPDATE: ${{ inputs.force-update }}
       run: |
+        # Two-branch mode only: the layout step refuses any other layout, and this step never runs without it
+        if [ "$LAYOUT" != "two_branch" ]; then
+          echo "::error::Layout is '$LAYOUT', not two_branch; the layout step should have stopped this run. Nothing was extracted."
+          exit 1
+        fi
+
         echo "📄 Extracting text from PDFs and XMLs for ${{ inputs.state }}"
 
         # Check if the data directory exists in the calling repo (v2.0 structure)
@@ -166,147 +177,6 @@ runs:
           echo "⚠️ Pull failed, continuing with current checkout"
         }
 
-        # Create a flag file to control the auto-commit loop (old layout only: in two-branch mode extract
-        # saves itself every 30 minutes, files first, through scripts/save.sh, and the loop below ends at once)
-        if [ "$LAYOUT" = "old_layout" ]; then
-          touch /tmp/text_extraction_running
-        fi
-
-        # Start background process for periodic commits (every 30 minutes)
-        (
-          while [ -f /tmp/text_extraction_running ]; do
-            sleep 1800  # 30 minutes
-
-            if [ -f /tmp/text_extraction_running ]; then
-              cd "${{ github.workspace }}"
-
-              # Check if there are changes in country:us/ or .windycivi/
-              if ! git diff --quiet country:us/ .windycivi/ 2>/dev/null || ! git diff --staged --quiet country:us/ .windycivi/ 2>/dev/null; then
-                echo "⏰ [$(date)] Auto-committing progress to prevent data loss..."
-
-                # Try to add files - if this fails, kill the main process
-                if ! git add country:us/ .windycivi/ 2>&1; then
-                  echo "::error::❌ CRITICAL: Failed to git add files during auto-commit!"
-                  echo "::error::This means progress cannot be saved. Terminating job."
-                  # Kill the main text extraction process
-                  pkill -P $$ python || true
-                  exit 1
-                fi
-
-                if ! git diff --staged --quiet; then
-                  # Commit first (before pulling) to avoid "uncommitted changes" errors
-                  git commit -m "🔄 Auto-save text extraction progress for ${{ inputs.state }} - $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-
-                  # Now pull and handle conflicts with merge strategy (not rebase)
-                  # Rebase doesn't work well with concurrent auto-commits from multiple jobs
-                  if ! git pull --no-rebase origin main 2>&1; then
-                    echo "⚠️ Merge conflict detected, resolving intelligently..."
-
-                    # Find all conflicted metadata.json files
-                    CONFLICTED_FILES=$(git diff --name-only --diff-filter=U | grep metadata.json || true)
-
-                    # KNOWN BUG, old layout only (this resolver and the retry below it): it reads and writes
-                    # `.metadata._processing`, but `_processing` is top-level in metadata.json, so on a conflict it
-                    # takes theirs and extract's stamps and unavailable marks are lost (the bill is extracted again
-                    # next run). No repo ran this layout on 2027-01-01: seed and the fresh-repo tool write the
-                    # two-branch marker (.windycivi/layout), so only a repo with no marker falls back to it. Fix
-                    # this before any repo uses the old layout again (two-branch: scripts/save.sh resolve).
-                    # Also: .extraction_unavailable.json isn't rebuilt after the merge here, so a conflict on it
-                    # would be committed with its conflict markers by the `git add -A` below.
-                    # For each conflicted metadata.json: preserve our _processing object
-                    for file in $CONFLICTED_FILES; do
-                      echo "  Resolving conflict in: $file"
-
-                      # Extract our entire _processing object
-                      OUR_PROCESSING=$(git show :2:"$file" | jq -c '.metadata._processing // empty' 2>/dev/null || echo "")
-
-                      # Take scraper's version (has all the bill data updates)
-                      git checkout --theirs "$file" || {
-                        echo "::error::❌ Failed to checkout scraper's version of $file"
-                        pkill -P $$ python || true
-                        exit 1
-                      }
-
-                      # Re-inject our _processing object if it exists
-                      if [ -n "$OUR_PROCESSING" ] && [ "$OUR_PROCESSING" != "null" ] && [ "$OUR_PROCESSING" != "empty" ]; then
-                        # Merge in only our text_extraction_latest_update key, on top of
-                        # theirs' _processing object -- NOT a wholesale overwrite. Theirs
-                        # may have a freshly-bumped logs_latest_update (scraper added a new
-                        # bill version concurrently); overwriting the whole object with our
-                        # stale copy would silently defeat the skip-check that's supposed to
-                        # catch "bill changed, needs re-extraction."
-                        jq --argjson proc "$OUR_PROCESSING" '
-                          .metadata._processing = ((.metadata._processing // {}) +
-                            (if ($proc.text_extraction_latest_update // null) != null
-                             then {text_extraction_latest_update: $proc.text_extraction_latest_update}
-                             else {} end))
-                        ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-                        echo "  ✓ Preserved extraction metadata in $file"
-                      fi
-                    done
-
-                    # Keep our files/ directories (extracted text content - always ours)
-                    git checkout --ours "**/files/" 2>/dev/null || true
-
-                    # Keep our .windycivi/ metadata
-                    git checkout --ours .windycivi/ 2>/dev/null || true
-
-                    git add -A
-                    git commit --no-edit -m "🔄 Auto-merge: kept scraper data + extraction metadata + files"
-                    echo "✅ Conflicts resolved intelligently"
-                  fi
-
-                  # Push with retries - if all fail, kill the job
-                  PUSH_SUCCESS=false
-                  for i in 1 2 3; do
-                    if git push origin main 2>&1; then
-                      echo "✅ Progress saved (attempt $i)"
-                      PUSH_SUCCESS=true
-                      break
-                    else
-                      echo "⚠️ Push failed (attempt $i), pulling and retrying..."
-                      # Use merge strategy for concurrent updates
-                      if ! git pull --no-rebase origin main 2>&1; then
-                        # Resolve any conflicts intelligently
-                        CONFLICTED_FILES=$(git diff --name-only --diff-filter=U | grep metadata.json || true)
-                        for file in $CONFLICTED_FILES; do
-                          OUR_PROCESSING=$(git show :2:"$file" | jq -c '.metadata._processing // empty' 2>/dev/null || echo "")
-                          git checkout --theirs "$file" 2>/dev/null || true
-                          if [ -n "$OUR_PROCESSING" ] && [ "$OUR_PROCESSING" != "null" ] && [ "$OUR_PROCESSING" != "empty" ]; then
-                            # See the comment on the equivalent block above: merge in only
-                            # our text_extraction_latest_update key, don't overwrite the
-                            # whole _processing object and clobber theirs' logs_latest_update.
-                            jq --argjson proc "$OUR_PROCESSING" '
-                              .metadata._processing = ((.metadata._processing // {}) +
-                                (if ($proc.text_extraction_latest_update // null) != null
-                                 then {text_extraction_latest_update: $proc.text_extraction_latest_update}
-                                 else {} end))
-                            ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-                          fi
-                        done
-                        git checkout --ours "**/files/" .windycivi/ 2>/dev/null || true
-                        git add -A 2>/dev/null || true
-                        git commit --no-edit -m "🔄 Auto-merge: kept scraper data + extraction metadata + files" 2>/dev/null || true
-                      fi
-                      sleep 5
-                    fi
-                  done
-
-                  if [ "$PUSH_SUCCESS" = "false" ]; then
-                    echo "::error::❌ CRITICAL: Failed to push after 3 attempts during auto-commit!"
-                    echo "::error::Cannot save progress. Terminating job to prevent data loss."
-                    pkill -P $$ python || true
-                    exit 1
-                  fi
-                fi
-              fi
-            fi
-          done
-        ) &
-
-        AUTO_COMMIT_PID=$!
-        echo "🔄 Auto-commit process started (PID: $AUTO_COMMIT_PID)"
-
         # Change to action directory where main.py and Pipfile are colocated
         ACTION_DIR="${{ github.action_path }}"
         cd "$ACTION_DIR"
@@ -334,11 +204,8 @@ runs:
         # zero progress in the log until the entire thing finished (or hung),
         # making a slow-but-working run indistinguishable from a stuck one.
         export PYTHONUNBUFFERED=1
-        TWO_BRANCH_ARGS=()
-        if [ "$LAYOUT" = "two_branch" ]; then
-          TWO_BRANCH_ARGS=(--files-view "$RUNNER_TEMP/files-view" --scratch "$RUNNER_TEMP/files-scratch"
-                           --made-by "$MADE_BY" --save-script "$ACTION_DIR/scripts/save.sh")
-        fi
+        TWO_BRANCH_ARGS=(--files-view "$RUNNER_TEMP/files-view" --scratch "$RUNNER_TEMP/files-scratch"
+                         --made-by "$MADE_BY" --save-script "$ACTION_DIR/scripts/save.sh")
         EXTRACTION_LOG="$(mktemp)"
         set +e
         (cd "$ACTION_DIR" && pipenv run python main.py \
@@ -349,16 +216,6 @@ runs:
         set -e
         EXTRACTION_OUTPUT=$(cat "$EXTRACTION_LOG")
         rm -f "$EXTRACTION_LOG"
-
-        # Stop the auto-commit background process
-        echo "🛑 Stopping auto-commit background process..."
-        rm -f /tmp/text_extraction_running
-        # Kill the background process if it's still running (don't wait for it)
-        kill $AUTO_COMMIT_PID 2>/dev/null || true
-        # Give it a moment to exit gracefully, then force kill if needed
-        sleep 1
-        kill -9 $AUTO_COMMIT_PID 2>/dev/null || true
-        echo "✅ Auto-commit process stopped"
 
         # Extract summary statistics for GitHub Actions summary (take last match only)
         TOTAL_BILLS=$(echo "$EXTRACTION_OUTPUT" | grep -oP 'Total bills: \K\d+' | tail -1 || echo "0")
@@ -438,149 +295,6 @@ runs:
           echo "⚠️ **Status:** Ended with exit code $EXIT_CODE" >> $GITHUB_STEP_SUMMARY
           echo "⚠️ Text extraction ended with code $EXIT_CODE (progress has been auto-saved)"
           exit $EXIT_CODE
-        fi
-
-    - name: Commit Changes
-      # Old layout only (files/ on main); a fresh repo's last save is the next step.
-      # Without this, a nonzero exit from the extraction step above (which
-      # happens on every run that hits even one permanently-failing bill --
-      # e.g. a dead PDF link or an unparseable scanned document -- see
-      # tamara-notes/scraper-status/not-working.md) skips this step entirely,
-      # silently discarding any progress that didn't make it into a periodic
-      # 30-min auto-save. Confirmed happening live 2026-08-08 on ma-legislation:
-      # a 14-minute run's entire output was lost this way, only caught and
-      # recovered by hand because someone was actively watching.
-      if: always() && steps.layout.outputs.layout == 'old_layout'
-      shell: bash
-      run: |
-        echo "📝 Committing extracted text files"
-
-        # Configure git
-        git config --local user.email "action@github.com"
-        git config --local user.name "GitHub Action"
-
-        # Large incremental pushes (many new PDFs/extracted text files per commit)
-        # can hit "fatal: the remote end hung up unexpectedly" with git's default
-        # 1MiB http.postBuffer, especially over HTTP/2. Seen repeatedly in practice
-        # on ma-legislation: periodic auto-commit pushes failing 3/3 retries and
-        # killing the job, discarding that run's extraction work on the next
-        # checkout's hard reset. Same fix that resolved it manually 2026-08-07.
-        git config --local http.postBuffer 524288000
-        git config --local http.version HTTP/1.1
-
-        # The unavailable list, rebuilt from the marks here so it's right on every
-        # outcome (a failed or timed-out extraction included); a list that can't be
-        # rebuilt doesn't stop the save.
-        python3 "${{ github.action_path }}/utils/unavailable_list.py" . || echo "::warning::couldn't rebuild .extraction_unavailable.json"
-
-        # Add changes (bill text files in country:us/)
-        git add country:us/ .windycivi/
-        # Conditional: it exists only while a bill is marked unavailable (the
-        # rebuild above removes it when none is) -- a plain `git add` on a path
-        # that is neither there nor tracked would fail the whole command and
-        # abort this step. A tracked file the rebuild removed is staged as removed.
-        if [ -f .extraction_unavailable.json ] || git ls-files --error-unmatch .extraction_unavailable.json >/dev/null 2>&1; then
-          git add -A -- .extraction_unavailable.json  # also stages its removal, when no bill is marked
-        fi
-
-        # Commit if there are changes
-        if git diff --staged --quiet; then
-          echo "No changes to commit"
-        else
-          # Commit first (before pulling) to avoid "uncommitted changes" errors
-          git commit -m "Extract text from PDFs/XMLs for ${{ inputs.state }} - $(date)"
-
-          # Now pull and handle conflicts with merge strategy
-          echo "📥 Pulling latest changes..."
-          if ! git pull --no-rebase origin main 2>&1; then
-            echo "⚠️ Merge conflict detected, resolving intelligently..."
-
-            # Find all conflicted metadata.json files
-            CONFLICTED_FILES=$(git diff --name-only --diff-filter=U | grep metadata.json || true)
-
-            # KNOWN BUG, old layout only: see the note above the auto-commit resolver in "Extract Text from PDFs and XMLs".
-            # For each conflicted metadata.json: preserve our _processing object
-            for file in $CONFLICTED_FILES; do
-              echo "  Resolving conflict in: $file"
-
-              # Extract our entire _processing object
-              OUR_PROCESSING=$(git show :2:"$file" | jq -c '.metadata._processing // empty' 2>/dev/null || echo "")
-
-              # Take scraper's version (has all the bill data updates)
-              git checkout --theirs "$file"
-
-              # Re-inject our _processing object if it exists
-              if [ -n "$OUR_PROCESSING" ] && [ "$OUR_PROCESSING" != "null" ] && [ "$OUR_PROCESSING" != "empty" ]; then
-                # See the comment on the equivalent block in the periodic auto-commit
-                # loop above: merge in only our text_extraction_latest_update key, don't
-                # overwrite the whole _processing object and clobber theirs' logs_latest_update.
-                jq --argjson proc "$OUR_PROCESSING" '
-                  .metadata._processing = ((.metadata._processing // {}) +
-                    (if ($proc.text_extraction_latest_update // null) != null
-                     then {text_extraction_latest_update: $proc.text_extraction_latest_update}
-                     else {} end))
-                ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-                echo "  ✓ Preserved extraction metadata in $file"
-              fi
-            done
-
-            # Keep our files/ directories (extracted text content - always ours)
-            git checkout --ours "**/files/" 2>/dev/null || true
-
-            # Keep our .windycivi/ metadata
-            git checkout --ours .windycivi/ 2>/dev/null || true
-
-            git add -A
-            git commit --no-edit -m "🔄 Auto-merge: kept scraper data + extraction metadata + files"
-            echo "✅ Conflicts resolved intelligently"
-          fi
-
-          # Retry push up to 3 times in case of concurrent updates
-          for i in 1 2 3; do
-            if [ "${{ inputs.force-update }}" = "true" ]; then
-              if git push --force-with-lease origin main; then
-                echo "✅ Changes pushed successfully (attempt $i)"
-                break
-              fi
-            else
-              if git push origin main; then
-                echo "✅ Changes pushed successfully (attempt $i)"
-                break
-              fi
-            fi
-
-            if [ $i -lt 3 ]; then
-              echo "⚠️ Push failed (attempt $i), pulling and retrying..."
-              # Use merge strategy for concurrent updates
-              if ! git pull --no-rebase origin main 2>&1; then
-                # Resolve conflicts intelligently
-                CONFLICTED_FILES=$(git diff --name-only --diff-filter=U | grep metadata.json || true)
-                for file in $CONFLICTED_FILES; do
-                  OUR_PROCESSING=$(git show :2:"$file" | jq -c '.metadata._processing // empty' 2>/dev/null || echo "")
-                  git checkout --theirs "$file" 2>/dev/null || true
-                  if [ -n "$OUR_PROCESSING" ] && [ "$OUR_PROCESSING" != "null" ] && [ "$OUR_PROCESSING" != "empty" ]; then
-                    # See the comment on the equivalent block above: merge in only our
-                    # text_extraction_latest_update key, don't clobber theirs' logs_latest_update.
-                    jq --argjson proc "$OUR_PROCESSING" '
-                      .metadata._processing = ((.metadata._processing // {}) +
-                        (if ($proc.text_extraction_latest_update // null) != null
-                         then {text_extraction_latest_update: $proc.text_extraction_latest_update}
-                         else {} end))
-                    ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-                  fi
-                done
-                git checkout --ours "**/files/" .windycivi/ 2>/dev/null || true
-                git add -A 2>/dev/null || true
-                git commit --no-edit -m "🔄 Auto-merge: kept scraper data + extraction metadata + files" 2>/dev/null || true
-              fi
-              sleep 2
-            else
-              echo "❌ Failed to push after 3 attempts"
-              exit 1
-            fi
-          done
-
-          echo "✅ Changes committed and pushed"
         fi
 
     - name: Commit Changes (refs/govbot/files, then main)

@@ -310,14 +310,14 @@ def render_pair(pair, out_dir):
 
 
 # main's layout marker (actions/extract/utils/files_branch.py MARKER): every data repo is created fresh, so its
-# first commit has it, before any data; without it extract runs the repo in the old layout, originals on main.
+# first commit has it, before any data; without it extract refuses the repo (the old layout is retired).
 LAYOUT_MARKER = ".windycivi/layout"
 LAYOUT = "two_branch\n"
 
 
 def layout_warning(pair, gh=None):
-    """A warning when the pair's data repo, which exists, has no layout marker on main (extract then puts
-    originals on main and builds no substance.jsonl); None when it has it. Called only for a repo that exists."""
+    """A warning when the pair's data repo, which exists, has no layout marker on main (extract then refuses
+    to run: the old layout is retired); None when it has it. Called only for a repo that exists."""
     path = f"repos/{pair['data_full']}/contents/{LAYOUT_MARKER}"
     r = (gh or (lambda args: subprocess.run(["gh", "api", *args], capture_output=True, text=True)))(
         [path, "-H", "Accept: application/vnd.github.raw"])
@@ -326,8 +326,8 @@ def layout_warning(pair, gh=None):
             return None
         return f"  ⚠️  {pair['data_full']}'s {LAYOUT_MARKER} says {r.stdout.strip()[:40]!r}, not two_branch"
     if "HTTP 404" in (r.stderr or ""):  # as moved.py reads a 404
-        return (f"  ⚠️  {pair['data_full']} has no {LAYOUT_MARKER}: extract runs it in the old layout (originals "
-                f"on main, no substance.jsonl). Don't apply over it until it's made fresh.")
+        return (f"  ⚠️  {pair['data_full']} has no {LAYOUT_MARKER}: extract refuses it (the old layout is "
+                f"retired). Don't apply over it until it's made fresh.")
     return f"  ⚠️  couldn't check {pair['data_full']}'s {LAYOUT_MARKER} ({(r.stderr or '').strip()[-200:]})"
 
 
