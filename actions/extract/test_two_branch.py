@@ -316,6 +316,24 @@ class SaveScript(unittest.TestCase):
                                               "text_extraction_latest_update": "2027-02-02T00:00:00Z",
                                               "text_extraction_from_logs_update": ""})
 
+    def test_the_save_lists_every_current_mark_and_removes_the_list_when_none_is_left(self):
+        # extract's own early exits can't skip the list: the save rebuilds it from the marks it commits
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        data = json.loads(md.read_text())
+        data["_processing"] = {"text_extraction_unavailable": {"reason": "dead_link", "checked_at": "2027-01-05T00:00:00Z"}}
+        write(md, json.dumps(data, indent=2))
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("📝 .extraction_unavailable.json: 1 bills still marked unavailable", r.stdout)
+        self.assertEqual([e["metadata_file"] for e in json.loads(self.repo.show("main", ".extraction_unavailable.json"))],
+                         [f"{BILLS}/HB2/metadata.json"])
+        data["_processing"]["text_extraction_latest_update"] = "2027-01-06T00:00:00Z"  # text came later: stale
+        write(md, json.dumps(data, indent=2))
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0 bills still marked unavailable (file removed)", r.stdout)
+        self.assertNotIn(".extraction_unavailable.json", self.repo.tree("main"))
+
     def test_a_bill_deleted_on_main_stays_deleted(self):
         # a modify/delete conflict used to leave the merge open, and the next save brought
         # the bill back

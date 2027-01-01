@@ -706,6 +706,14 @@ All processed data includes `_processing` fields to track when updates occurred.
   the bill's metadata that `files` holds no copy of: the next normal extract takes the bill down the full path
   once, tries to download them and writes the real value back. If a download fails but the bill holds another
   version, the bill counts as extracted: the missing version waits for the bill to change or the next token
+- **text_extraction_unavailable** (written by extract): `{reason, checked_at, …}` when the bill's text can't be
+  had (a dead link, no text layer, a placeholder page). Extract stops retrying it every run, re-checks it when the
+  bill changes or the mark is 15 days old. A mark is current until a later run gets text for the bill: that run
+  stamps `text_extraction_latest_update`, and a mark whose `checked_at` is earlier is out of date (in a fresh repo
+  extract also removes it; in the old layout it stays). The current marks are the source: the repo's
+  `.extraction_unavailable.json` lists every bill with one (`bill_id`, `reason`, `checked_at`, and
+  `metadata_file` relative to the repo, sorted by path), rebuilt from all of them at each save, whichever run set
+  them. With none, the file is removed
 
 ### Action-Level Processing
 

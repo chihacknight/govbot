@@ -460,13 +460,20 @@ runs:
         git config --local http.postBuffer 524288000
         git config --local http.version HTTP/1.1
 
+        # The unavailable list, rebuilt from the marks here so it's right on every
+        # outcome (a failed or timed-out extraction included); a list that can't be
+        # rebuilt doesn't stop the save.
+        python3 "${{ github.action_path }}/utils/unavailable_list.py" . || echo "::warning::couldn't rebuild .extraction_unavailable.json"
+
         # Add changes (bill text files in country:us/)
         git add country:us/ .windycivi/
-        # Conditional: only exists if extraction reached its final summary
-        # step (main.py can exit early via an unhandled exception before
-        # ever writing it) -- a plain `git add` on a missing path would fail
-        # the whole command and abort this step.
-        [ -f .extraction_unavailable.json ] && git add .extraction_unavailable.json
+        # Conditional: it exists only while a bill is marked unavailable (the
+        # rebuild above removes it when none is) -- a plain `git add` on a path
+        # that is neither there nor tracked would fail the whole command and
+        # abort this step. A tracked file the rebuild removed is staged as removed.
+        if [ -f .extraction_unavailable.json ] || git ls-files --error-unmatch .extraction_unavailable.json >/dev/null 2>&1; then
+          git add -A -- .extraction_unavailable.json  # also stages its removal, when no bill is marked
+        fi
 
         # Commit if there are changes
         if git diff --staged --quiet; then
