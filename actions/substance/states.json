@@ -643,5 +643,36 @@
     "why": "a procedural resolution letting a chamber take up the bill before the budget, not what the bill says"
    }
   ]
+ },
+ "la": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "subject keyword and short title",
+    "note": "Louisiana's title starts with its subject keyword ('CIVIL SERVICE/FIRE & POL: Provides relative to ...'); the long title ('To amend and reenact R.S. ...') is only in the bill text."
+   }
+  },
+  "version_sources": [
+   {
+    "match": ", #\\d+, ",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Summary of (House|Senate) Amendments",
+    "source": "amendment_summary"
+   },
+   {
+    "match": "^Digest of CCR",
+    "source": "amendment_summary",
+    "label_note": "the digest of a conference committee report"
+   },
+   {
+    "match": "Digest|Redigest",
+    "source": "state_summary"
+   }
+  ]
  }
 }
