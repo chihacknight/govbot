@@ -508,7 +508,8 @@ states:
       # matched live field by field (368 bills; only _id and scraped_at differ).
       # Rollback: restore the whole old `patch:` block (fork_branch fix/mp-committee-reports,
       # fix_commit b05f6e178…, base_upstream 1945e4427…) along with the old digest
-      # sha256:d7cdc79b…, which still resolves. It works only while cnmileg.net doesn't list 25.
+      # sha256:d7cdc79b…, which still resolves, and set `since` to the rollback day. It works only
+      # while cnmileg.net doesn't list 25.
       # The session-list part has no issue or PR of ours yet: our own issue comes after 3 clean
       # days (rules).
       docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:223146210f46915c1c8c2bb2a295c08d05719a139488fee645aa402269f53381
