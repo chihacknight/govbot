@@ -356,5 +356,159 @@
     "label_note": "a House or Senate standing committee report (PDF)"
    }
   ]
+ },
+ "nd": {
+  "checked_on": "69",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "long title",
+    "note": "North Dakota's title is the long title ('AN ACT to ...'); the short 'Relating to ...' title is in OpenStates' abstracts."
+   },
+   "abstracts": {
+    "by_note": {
+     "summary": {
+      "source": "state_title",
+      "label": "short title ('Relating to ...'; OpenStates labels it 'summary', but it is not a summary)"
+     }
+    }
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Adopted by ",
+    "source": "amendment_text",
+    "label_note": "an amendment adopted by the committee or chamber named"
+   },
+   {
+    "match": "^Prepared by ",
+    "source": "amendment_text",
+    "label_note": "an amendment Legislative Council staff prepared for the committee or chamber named; it may not have been adopted"
+   },
+   {
+    "match": " with (House|Senate|Conference Committee) Amendments$",
+    "source": "pdf_text",
+    "label_note": "a version of the bill's text (the bill with the amendments named); OpenStates files it as a document, not a version"
+   }
+  ]
+ },
+ "vt": {
+  "checked_on": "2025-2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Act Summary",
+    "source": "state_summary"
+   },
+   {
+    "match": "Proposal of Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^(Witness List|Committee Meetings|Conference Committee Members)$",
+    "source": "committee_report",
+    "skip": true,
+    "label_note": "pages listing who testified, which committee meetings took the bill up, and who sat on the conference committee: not what the bill says, and the first two are linked on every bill, even when the page is empty. Left out; Vermont's committee reports are in the House and Senate journals, which govbot doesn't collect"
+   }
+  ],
+  "expected_repeats": [
+   {"pattern": "[Jj]oint resolution relating to weekend adjournment",
+    "why": "the Senate's weekly joint resolutions setting the weekend adjournment read the same apart from their dates"}
+  ]
+ },
+ "ga": {
+  "checked_on": "2025_26",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "caption",
+    "note": "Georgia's caption (a short title); the long title ('A BILL to be entitled an Act to amend ...') is in OpenStates' abstracts."
+   },
+   "abstracts": {
+    "by_note": {
+     "description": {
+      "source": "state_title",
+      "label": "long title ('A BILL to be entitled an Act ...'; OpenStates labels it 'description', but it is not a summary)"
+     }
+    }
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "Georgia Code titles",
+    "note": "the names of the Official Code of Georgia titles the bill touches ('LABOR AND INDUSTRIAL RELATIONS'), not topics"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "(?i)fiscal note",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "(?i)auditor.?s certification|actuarial investigation",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "(?i)^(\\w+ \\d+ )?local ads?$",
+    "source": "pdf_text",
+    "skip": true,
+    "why": "the published notice of intent to introduce a local act, not the bill's text"
+   },
+   {
+    "match": "(?i)floor amend|\\bAM \\d+ \\d+|\\bS?C?SFA\\b",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": []
+ },
+ "id": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "description",
+    "note": "Idaho's title is the bill page's one-sentence description ('HEALTH AND WELFARE – Amends ...'), not the long title ('RELATING TO ...; AMENDING SECTION ...'), which is only in the bill text."
+   },
+   "other_titles": {
+    "source": "state_title",
+    "label": "short title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects (topic index)"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Statement of Purpose",
+    "source": "sponsor_statement",
+    "label_note": "written by a proponent of the bill (Joint Rule 18), about the bill as introduced; the same PDF holds the fiscal note"
+   },
+   {
+    "match": "^Legislative Co-sponsors$",
+    "skip": true,
+    "why": "the list of legislators who co-sponsor the bill, not what the bill says"
+   }
+  ],
+  "also_inside": [
+   {
+    "document_match": "^Statement of Purpose",
+    "source": "fiscal_note",
+    "label": "Fiscal Note (a section of the Statement of Purpose PDF, also written by the bill's proponent)"
+   }
+  ]
  }
 }

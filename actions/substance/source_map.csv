@@ -111,14 +111,14 @@ fl,amendment_text,yes,legislature,pdf; html,amended bills,yes,"documents (""<n> 
 fl,amendment_summary,yes,committee,pdf,bills amended in committee,yes,"documents (""Bill Analysis -- ..."")",PDF only,no,"Inside staff analyses (committee substitute ""statement of changes"" / amendments section), not separate documents."
 ga,state_title,yes,legislature,xml; json,every bill,yes,"abstracts (note ""description"" = long title); title (Caption)",OpenStates abstracts,no,"GA `abstracts` is the long title (""A BILL to be entitled an Act to amend ...""), not a summary; `title` is the short Caption."
 ga,state_tags,yes,legislature,xml; json,some (39.6% of 2025-26 bills; 10.8% of 2026 special session),partly,subject,OpenStates subject; SOAP GetTitles,no,"GA subjects are Georgia Code title names, not topics."
-ga,state_statutes,yes,legislature,xml; json,some (Code title level only),partly,subject (Code title),OpenStates subject,no,"Title level only (""LABOR AND INDUSTRIAL RELATIONS""); sections only in the long title."
+ga,state_statutes,yes,legislature,xml; json; pdf,every bill (named in the long title),no,,"the long title (OpenStates abstracts, note ""description"") names the Code sections; OpenStates subject has Code title names only",no,"Sections only in the long title (""to amend Part 3 of Article 4 of Chapter 11 of Title 16""); OpenStates subject holds Code title names (""LABOR AND INDUSTRIAL RELATIONS""), filed as subjects; citations holds Acts of Georgia numbers (session laws), not Code sections."
 ga,state_summary,no,n/a,n/a,,no,,,no,
 ga,sponsor_statement,no,n/a,n/a,,no,,,no,
 ga,fiscal_note,unsure,fiscal_office,pdf,unsure,no,,,no,
 ga,committee_report,unsure,committee,unsure,unsure,no,,,no,
 ga,state_text,no,n/a,n/a,,no,,,no,
 ga,pdf_text,yes,legislature,pdf,"every bill, every version",yes,"versions (application/pdf; ""LC 112 4304/a"", ""HB 1015/AP"")",PDF only,no,
-ga,amendment_text,unsure,legislature,pdf,unsure,partly,versions (LC drafts and substitutes),,no,
+ga,amendment_text,unsure,legislature,pdf,unsure,partly,"versions (floor amendments: ""Floor Amend 1 AM 49 0318"", ""SFA to HB 1020""; substitutes are versions of the bill's text)",,no,
 ga,amendment_summary,unsure,unsure,unsure,unsure,no,,,no,
 gu,state_title,yes,legislature,html,every bill,yes,title,OpenStates title,no,
 gu,state_tags,no,n/a,n/a,,no,,,no,
@@ -566,7 +566,7 @@ vt,state_statutes,yes,legislature,json; html,enacted only,no,citations (0%),http
 vt,state_summary,yes,nonpartisan_staff,pdf,every introduced bill (Statement of purpose); enacted bills (Act Summary),partly,"versions (""Act Summary"" filed as a version); abstracts 0%",PDF only,yes,"the Act Summary is stored as a bill version, not a document"
 vt,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
 vt,fiscal_note,yes,fiscal_office,pdf,"some (bills with fiscal impact; H.454 has 7, H.1 none)",no,,PDF only (listed on https://legislature.vermont.gov/bill/print/{year}/{bill}/fiscal),no,
-vt,committee_report,yes,committee,pdf; html,bills out of committee,partly,"documents (""Witness List"", ""Committee Meetings"", ""Conference Committee Members"", HTML)",PDF only for reports (House/Senate journals and calendars; /assets/Committee-Of-Conference-Reports/*.pdf); witness and meeting lists HTML at /bill/print/{year}/{bill}/witnesses,no,
+vt,committee_report,yes,committee,pdf,bills out of committee,no,,PDF only (House/Senate journals and calendars; /assets/Committee-Of-Conference-Reports/*.pdf),no,"OpenStates links three HTML list pages as documents (""Witness List"", ""Committee Meetings"", ""Conference Committee Members""): who testified, which meetings took the bill up, who sat on the conference committee. They aren't reports, and govbot leaves them out (states.json)."
 vt,state_text,no,n/a,n/a,n/a,no,,,no,
 vt,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,version notes end in 'Opens in a new window'
 vt,amendment_text,yes,legislature,pdf,amended bills,yes,"versions (""Senate Proposal of Amendment"", ""House Proposal of Amendment"")",PDF only,no,

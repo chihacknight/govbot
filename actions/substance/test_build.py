@@ -122,9 +122,11 @@ class AnyRepo(unittest.TestCase):
 
     def test_an_empty_field_is_none_for_this_bill_only_where_the_map_says_we_collect_it(self):
         # quirks #4, #8, #148, #465: a field read (here the defaults: no settings) but not collected stayed
-        # "none for this bill", which said the state has none
+        # "none for this bill", which said the state has none. ID has settings since 2027-01 (they read `subject`
+        # too, so its case still shows the rule); the others have none.
         for st in ("pa", "ia", "id", "wa"):
-            self.assertEqual(sessions.settings(st), {})
+            if st != "id":
+                self.assertEqual(sessions.settings(st), {})
             make_bill(self.repo, st, "2025-2026", "HB1")
         d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/HB2"
         make_bill(self.repo, "ia", "2025-2026", "HB2")
