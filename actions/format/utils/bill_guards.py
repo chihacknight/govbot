@@ -167,6 +167,8 @@ def read_relabelled(folder: Path, settled: Optional[dict] = None) -> dict[str, d
                     olds[key] = new
                 olds[old] = new
                 olds.pop(new, None)
+            elif e.get("action") == "kept" and e.get("settles_return") is True:
+                out.get(e["path"], {}).pop(e["old_key"], None)  # a person kept the returned key: whatever it maps to now
             elif e.get("action") == "kept":
                 olds = out.get(e["path"], {})
                 if olds.get(e["old_key"]) == e["new_key"]:
