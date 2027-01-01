@@ -380,7 +380,7 @@ pub fn data_repos(locale: &str) -> &'static [(&'static str, &'static str)] {
         "tx" => &[("govbot-history/tx-legislation-data", "tx-legislation"), ("govbot-data/tx-90r", "tx-90r"), ("govbot-archive/tx-891", "tx-891"), ("govbot-archive/tx-892", "tx-892"), ("govbot-archive/tx-89r", "tx-89r")],
         "usa" => &[("govbot-history/usa-legislation-pre-fresh-2026-12-12", "usa-legislation"), ("govbot-data/usa-119", "usa-119")],
         "ut" => &[("govbot-history/ut-legislation-data", "ut-legislation"), ("govbot-data/ut-2027", "ut-2027"), ("govbot-archive/ut-2025", "ut-2025"), ("govbot-archive/ut-2025s1", "ut-2025s1"), ("govbot-archive/ut-2025s2", "ut-2025s2"), ("govbot-archive/ut-2026", "ut-2026")],
-        "va" => &[("govbot-history/va-legislation-data", "va-legislation"), ("govbot-data/va-2026s1", "va-2026s1"), ("govbot-data/va-2027", "va-2027"), ("govbot-archive/va-2025", "va-2025"), ("govbot-archive/va-2026", "va-2026")],
+        "va" => &[("govbot-history/va-legislation-data", "va-legislation"), ("govbot-data/va-2027", "va-2027"), ("govbot-archive/va-2025", "va-2025"), ("govbot-archive/va-2026", "va-2026"), ("govbot-archive/va-2026s1", "va-2026s1")],
         "vi" => &[("govbot-history/vi-legislation-pre-fresh-2026-12-12", "vi-legislation"), ("govbot-data/vi-36", "vi-36")],
         "vt" => &[("govbot-history/vt-legislation-data", "vt-legislation")],
         "wa" => &[("govbot-history/wa-legislation-data", "wa-legislation"), ("govbot-data/wa-2027-2028", "wa-2027-2028")],
