@@ -70,7 +70,17 @@ patch:
   our_issue: openstates/issues#1234                 # from stage upstream on
   our_pr: openstates/openstates-scrapers#5678       # from stage watching on
   since: '2027-01-02'           # date it entered this stage (quoted)
+  checked: '2027-01-04'         # judged checked, by hand (below); the three go together
+  checked_commit: '1a2b3c4d5'   # the fix_commit it was checked on
+  checked_notes: claude-chats/patched-scrapers/nj-checked.md   # the written expectation and the runs
 ```
+
+**Checked** (Tamara, 2027-01-01; it replaced 3 clean days): a fix is ready for our own issue, then the upstream
+PR, once it ran in the live pipeline and the case it fixes occurred in a run, the output was checked against a
+written expectation (what should change, what shouldn't), and a second scheduled run changed nothing new. That's
+judged by hand and recorded with the three `checked` fields. It follows the fix's code, not the image: after a re-pin
+or rebase that leaves the fix's code as it was, move `checked_commit` to the new `fix_commit`; after a change to the
+fix, check it again. The state auditor shows ready for upstream only while `checked_commit` is `fix_commit`.
 
 | Stage | Image (`docker_image`) | Published | README notice |
 |---|---|---|---|

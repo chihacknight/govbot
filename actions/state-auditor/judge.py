@@ -736,7 +736,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                   what=f"Ida offline? {names} waiting for a self-hosted runner since {ida_waiting[0][0][:16].replace('T', ' ')} UTC",
                   evidence=ida_waiting[0][2], check="whether Ida is on and her runners (ida-1…ida-4) are online")
 
-    _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
+    _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
@@ -946,25 +946,20 @@ PATCH_ITEM_FACTS = {"pr_closed": ("pr",), "back": ("pr", "latest"), "rebase": ("
                     "provenance": ("provenance",)}
 
 
-def _clean_days(seq, since):
-    """Scheduled runs on our fix after the day the stage began (a run earlier that day may predate the switch to our
-    image, or a rebuild), newest first: a run that updated (a fresh scrape with no failure
-    type, whether or not anything was new) counts; one that didn't (a fallback, any failure type such as the shrink
-    guard's P1_SHRINKING_OUTPUT, 0 bills) or failed ends the count; unknown and skipped neither count nor end it.
-    Returns the clean days (UTC dates, oldest first) and those runs."""
-    runs = []
-    for v in sorted((v for v in seq if v["scheduled"] and v["created_at"][:10] > since),
-                    key=lambda v: v["created_at"], reverse=True):
-        if v["result"] == "updated":
-            runs.append(v)
-        elif v["result"] in ("unknown", "skipped"):
-            continue
-        else:
-            break
-    return sorted({v["created_at"][:10] for v in runs}), runs
+def checked_state(p):
+    """Whether a patch entry records its fix as checked (rules.md, Tamara 2027-01-01, replacing 3 clean days): it ran in
+    the live pipeline and the case it fixes occurred, the output matched a written expectation, and a second scheduled
+    run changed nothing new. The auditor can't judge that, so it's judged by hand and recorded in the entry (`checked`,
+    `checked_commit`, `checked_notes`). "yes" while checked_commit is the entry's fix_commit (either may be
+    abbreviated); "stale" once fix_commit moved on (the fix changed, or a re-pin or rebase whose record wasn't moved);
+    "no" with none recorded."""
+    if not p.get("checked"):
+        return "no"
+    a, b = p["checked_commit"], p["fix_commit"]
+    return "yes" if a.startswith(b) or b.startswith(a) else "stale"
 
 
-def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report):
+def _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report):
     """The weekly "Patched scrapers" section, and Needs you only when a stage is ready to move or something needs a
     decision (briefs/patched-scrapers.md; Tamara 12-30: also a PR closed without merging, a missing PROVENANCE.md, and
     a session left at back). Checked daily, so an item opens on the day it's ready."""
@@ -978,11 +973,11 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
         cfg, src = cfgs[key], srcs[key]
         f = r.get("patch_facts")
         days = (dt.date.fromisoformat(audit_day) - dt.date.fromisoformat(p["since"])).days
+        # From the entry alone, so it's shown even when the run history wasn't read.
         row = {"name": name, "stage": p["stage"], "since": p["since"], "days": days, "patch": p, "facts": f,
-               "clean": None}
+               "checked": checked_state(p)}
         report["patched"].append(row)
         if key in unreadable:  # its run history wasn't read: its items stay as they are (the general rule)
-            row["clean"] = "not checked"
             continue
         base = f"patch:{key}"
 
@@ -1004,24 +999,15 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
             if k in items and unread & set(needs):
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
 
-        if stage == "running-patched":
-            if r["schedule"] == "manual":
-                row["clean"] = "manual"  # no scheduled runs to count: never "ready for upstream"
-            else:
-                clean, runs = _clean_days(verdicts.get(key, {}).values(), p["since"])
-                row["clean"] = len(clean)
-                need = cfg["patch_clean_days"]
-                if len(clean) >= need:
-                    reached = min(v["created_at"] for v in runs if v["created_at"][:10] == clean[need - 1])
-                    item("upstream", since=reached,
-                         what=f"{name}: ready for upstream: {len(clean)} days with a clean scheduled run on our fix, "
-                              f"after {p['since']} (the day running-patched began)",
-                         evidence=runs[0].get("html_url"),
-                         # Tamara, 12-30: nothing goes to OpenStates until a fix has run 3 clean days and been checked
-                         check="those days' data in the data repo (the new data is there, nothing else changed); then "
-                               "open our own issue (tamara-builds) with the test and running-patched results, then the "
-                               "PR; then `stage: upstream` (and `since`) in jurisdictions.yml",
-                         setting=_note(src, "patch_clean_days", cfg))
+        if stage == "running-patched" and row["checked"] == "yes":
+            item("upstream", since=f"{p['checked']}T00:00:00Z",
+                 what=f"{name}: ready for upstream: checked {p['checked']} on our fix {p['fix_commit'][:9]} "
+                      f"(notes: {p['checked_notes']})",
+                 evidence=(p["checked_notes"] if p["checked_notes"].startswith("https://") else
+                           f"https://github.com/{p['fork_branch'].split(':')[0]}/commit/{p['fix_commit']}"),
+                 # Tamara, 01-01: nothing goes to OpenStates until the fix is checked (rules.md, Data rules)
+                 check="open our own issue (tamara-builds) with the test and running-patched results from the notes, "
+                       "then the PR; then `stage: upstream` (and `since`) in jurisdictions.yml")
         if stage == "back" and days > cfg["patch_back_days"]:
             item("back_stage", since=f"{p['since']}T00:00:00Z",
                  what=f"{name}: at stage back for {days} days (on OpenStates' image again since {p['since']})",
@@ -1054,7 +1040,8 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
                       f"{p['base_upstream'][:9]} (newest {newest[1]['date'][:10]})",
                  evidence=newest[1].get("html_url"),
                  check="rebase `fork_branch` on upstream main, rebuild and pin the image, compare one run again, then "
-                       "update `fix_commit`, `base_upstream`, `docker_image` and `since` (the clean days start again)")
+                       "update `fix_commit`, `base_upstream`, `docker_image` and `since`; if the fix's code changed, check it "
+                       "again, otherwise move `checked_commit` to the new `fix_commit`")
         if f.get("provenance") is False:
             item("provenance", since=now_s,
                  what=f"{name}: {r['data']} has no PROVENANCE.md, which its README's notice links",

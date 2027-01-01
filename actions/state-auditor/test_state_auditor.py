@@ -1726,44 +1726,52 @@ class PatchedScrapers(unittest.TestCase):
     def kinds(self, rep, key="new_items"):
         return sorted(it["kind"] for it in rep[key] if it["kind"].startswith("patch_"))
 
-    def test_three_clean_days_are_ready_for_upstream(self):
-        _, rep = audit([self.ma(self.entry(since="2026-12-10"), self.facts())], now=self.SUN)
+    CHECKED = {"checked": "2026-12-13", "checked_notes": "claude-chats/patched-scrapers/ma-checked.md"}
+
+    def test_a_checked_entry_is_ready_for_upstream(self):
+        # Tamara, 01-01: "checked" replaced 3 clean days. It's judged by hand and recorded in the entry.
+        _, rep = audit([self.ma(self.entry(since="2026-12-12", checked_commit=self.FIX, **self.CHECKED), self.facts())],
+                       now=self.SUN)
         self.assertEqual(self.kinds(rep), ["patch_upstream"])
         it = rep["new_items"][0]
-        self.assertIn("MA 194th: ready for upstream: 3 days with a clean scheduled run on our fix, after 2026-12-10 "
-                      "(the day running-patched began)", it["what"])
-        self.assertTrue(it["since"].startswith("2026-12-13"))  # the day the third clean day came
-        self.assertTrue(it["check"].startswith("those days' data in the data repo"))  # checked before it goes upstream
-        _, rep = audit([self.ma(self.entry(since="2026-12-12"), self.facts())], now=self.SUN)
-        self.assertEqual(self.kinds(rep), [])  # 1 clean day after the stage began
-        self.assertIn("running-patched, day 1 (since 2026-12-12); 1 clean day;", render.weekly(rep))
+        self.assertEqual(it["what"], "MA 194th: ready for upstream: checked 2026-12-13 on our fix effc29091 "
+                                     "(notes: claude-chats/patched-scrapers/ma-checked.md)")
+        self.assertEqual(it["since"], "2026-12-13T00:00:00Z")
+        self.assertEqual(it["evidence"], f"https://github.com/tamara-builds/openstates-scrapers/commit/{self.FIX}")
+        self.assertTrue(it["check"].startswith("open our own issue (tamara-builds)"))
+        self.assertIn("running-patched, day 1 (since 2026-12-12); checked 2026-12-13 on effc29091 "
+                      "(claude-chats/patched-scrapers/ma-checked.md);", render.weekly(rep))
+        # An abbreviated checked_commit is the same commit; a URL for the notes is the evidence
+        notes = "https://github.com/x/y/blob/main/n.md"
+        _, rep = audit([self.ma(self.entry(checked_commit=self.FIX[:9], **{**self.CHECKED, "checked_notes": notes}),
+                                self.facts())], now=self.SUN)
+        self.assertEqual([i["evidence"] for i in rep["new_items"]], [notes])
 
-    def test_the_since_day_itself_doesnt_count(self):
-        # Review #629, 3: a run early on the day may predate the switch to our image (or a rebuild).
-        _, rep = audit([self.ma(self.entry(since="2026-12-11"), self.facts())], now=self.SUN)  # runs 12-11, 12, 13
+    def test_runs_alone_are_never_ready(self):
+        # Clean scheduled runs no longer count towards anything: only the record does.
+        _, rep = audit([self.ma(self.entry(since="2026-12-01"), self.facts(), days=10)], now=self.SUN)
         self.assertEqual(self.kinds(rep), [])
-        self.assertIn("2 clean days", render.weekly(rep))
+        self.assertIn("not checked yet (recorded by hand: `checked`, `checked_commit`, `checked_notes`)",
+                      render.weekly(rep))
 
-    def test_a_quiet_scrape_counts_a_shrink_guard_or_fallback_restarts(self):
-        quiet = daily(1, 3, lambda k: fresh(100, 100), end="2026-12-13T05:00:00")  # nothing new: still clean
-        _, rep = audit([self.ma(self.entry(since="2026-12-10"), self.facts(), runs=quiet)], now=self.SUN)
+    def test_a_check_on_other_fix_code_isnt_ready(self):
+        # The check follows the fix's code: fix_commit moved on (the fix changed, or a rebase whose record wasn't moved)
+        state, rep = audit([self.ma(self.entry(checked_commit=self.FIX, **self.CHECKED), self.facts())], now=self.SUN)
         self.assertEqual(self.kinds(rep), ["patch_upstream"])
-        for bad in (fresh(100, 90, failure_type="P1_SHRINKING_OUTPUT"), fallback("H4_SERVER_DOWN"),
-                    fresh(100, 0)):
-            runs = daily(1, 3, lambda k, bad=bad: bad if k == 1 else fresh(), end="2026-12-13T05:00:00")
-            _, rep = audit([self.ma(self.entry(since="2026-12-10"), self.facts(), runs=runs)], now=self.SUN)
-            self.assertEqual(self.kinds(rep), [], bad)
-            self.assertIn("1 clean day;", render.weekly(rep))
-        runs = daily(1, 3, lambda k: None if k == 1 else fresh(), end="2026-12-13T05:00:00")  # unknown: skipped
-        runs.append(run(9, "2026-12-13T06:00:00", event="workflow_dispatch", summary=fresh()))  # manual: not counted
-        _, rep = audit([self.ma(self.entry(since="2026-12-10"), self.facts(), runs=runs)], now=self.SUN)
-        self.assertIn("2 clean days", render.weekly(rep))
-
-    def test_a_manual_schedule_is_never_ready(self):
-        runs = [run(k, f"2026-12-1{k}T05:00:00", event="workflow_dispatch", summary=fresh()) for k in (1, 2, 3)]
-        _, rep = audit([self.ma(self.entry(), self.facts(), runs=runs, schedule="manual")], now=self.SUN)
+        _, rep = audit([self.ma(self.entry(fix_commit=self.HEAD, checked_commit=self.FIX, **self.CHECKED), self.facts())],
+                       now=self.SUN + dt.timedelta(days=1), state=state)
         self.assertEqual(self.kinds(rep), [])
-        self.assertIn("manual schedule: clean days aren't counted", render.weekly(rep))
+        self.assertEqual([c["kind"] for c in rep["cleared_today"]], ["patch_upstream"])
+        _, rep = audit([self.ma(self.entry(fix_commit=self.HEAD, checked_commit=self.FIX, **self.CHECKED), self.facts())],
+                       now=self.SUN)  # the weekly section is Sunday's
+        self.assertIn("⚠️ checked 2026-12-13 on effc29091, but the fix is now eb7fcdccb: check it again, or move "
+                      "`checked_commit` if the fix's code is the same", render.weekly(rep))
+
+    def test_the_check_is_shown_when_the_run_history_wasnt_read(self):
+        r = self.ma(self.entry(checked_commit=self.FIX, **self.CHECKED), self.facts())
+        r["errors"] = ["run history: 502"]
+        _, rep = audit([r], now=self.SUN)
+        self.assertIn("checked 2026-12-13 on effc29091", render.weekly(rep))
 
     def test_each_action_is_one_item(self):
         cases = [(self.facts(pr="closed"), ["patch_pr_closed"]),
@@ -1853,7 +1861,7 @@ class PatchedScrapers(unittest.TestCase):
         it = next(i for i in rep["new_items"] if i["kind"] == "patch_rebase")
         self.assertEqual((it["since"], it["evidence"]), ("2026-12-05T00:00:00Z", "new"))
         self.assertIn("upstream changed `a.py`, `b.py` since our base ca6b4f69b (newest 2026-12-12)", it["what"])
-        self.assertIn("and `since` (the clean days start again)", it["check"])
+        self.assertIn("and `since`; if the fix's code changed, check it again, otherwise move `checked_commit`", it["check"])
 
     def test_a_closed_pr_has_a_choice_that_clears_it(self):
         state, rep = audit([self.ma(self.entry("watching"), self.facts(pr="closed"))], now=self.SUN)
@@ -1866,14 +1874,13 @@ class PatchedScrapers(unittest.TestCase):
         self.assertEqual([c["kind"] for c in rep["cleared_today"]], ["patch_pr_closed"])
 
     def test_settings_are_known(self):
-        doc = {"states": {"ma": {"patch_clean_days": 5, "patch_back_days": 3, "why": "a slow site"}}}
+        doc = {"states": {"ma": {"patch_back_days": 3, "why": "a slow site"}}}
         self.assertEqual(settings_mod.check(doc), [])
         vals, _ = settings_mod.resolve(doc, "ma", "194th", "self-hosted")
-        self.assertEqual((vals["patch_clean_days"], vals["patch_back_days"]), (5, 3))
-        # Review #629, 4: 0 clean days would be "ready" before any run (and crashed the judge): refused, not applied
-        doc = {"states": {"ma": {"patch_clean_days": 0, "why": "x"}}}
-        self.assertIn("state ma: `patch_clean_days` has the wrong type (0)", settings_mod.check(doc))
-        self.assertEqual(settings_mod.resolve(doc, "ma", "194th", "self-hosted")[0]["patch_clean_days"], 3)
+        self.assertEqual(vals["patch_back_days"], 3)
+        # 3 clean days went with the checked rule (Tamara, 01-01): the old setting is refused, not ignored
+        self.assertNotIn("patch_clean_days", settings_mod.KNOWN_SETTINGS)
+        self.assertTrue(settings_mod.check({"states": {"ma": {"patch_clean_days": 3, "why": "x"}}}))
 
     def test_a_since_that_isnt_a_date_is_refused_by_jurisdictions(self):
         import fetch
@@ -1882,7 +1889,6 @@ class PatchedScrapers(unittest.TestCase):
             jur.check_patch("ma 194th", {**self.entry("test"), "since": "2026-12-32"}, "openstates/scrapers:latest",
                             "openstates/scrapers:latest")
         self.assertIn("isn't a real date", str(e.exception))
-        self.assertEqual(settings_mod.KNOWN_SETTINGS["patch_clean_days"][0], 3)
 
 
 class PatchFacts(unittest.TestCase):

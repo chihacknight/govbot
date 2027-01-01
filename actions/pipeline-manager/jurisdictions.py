@@ -55,7 +55,11 @@ OVERRIDABLE = {"scrapers", "runner", "scrape_timeout_minutes", "docker_image", "
 # scrapers"; the stages are in jurisdictions.schema.json). Session-level only.
 PATCH_STAGES = ("test", "running-patched", "upstream", "watching", "back")
 PATCH_ON_OUR_IMAGE = {"running-patched", "upstream", "watching"}  # published from our pinned image
-PATCH_FIELDS = {"stage", "fixes", "fork_branch", "fix_commit", "base_upstream", "our_issue", "our_pr", "since"}
+PATCH_FIELDS = {"stage", "fixes", "fork_branch", "fix_commit", "base_upstream", "our_issue", "our_pr", "since",
+                "checked", "checked_commit", "checked_notes"}
+# "Checked" (rules.md, Tamara 2027-01-01): judged by hand, recorded as these three together. Ready for upstream once
+# checked_commit is the entry's fix_commit (the state auditor reads it).
+PATCH_CHECKED = ("checked", "checked_commit", "checked_notes")
 PATCH_REQUIRED = {"stage", "fixes", "fork_branch", "fix_commit", "base_upstream", "since"}
 # All used with fullmatch: `$` alone would let a trailing line break through.
 FORK_BRANCH = re.compile(r"([A-Za-z0-9-]+/[A-Za-z0-9._-]+):([A-Za-z0-9._/-]+)")
@@ -177,17 +181,25 @@ def check_patch(where, patch, image, default_image):
         raise ConfigError(f"❌ {where}: patch stage {stage} needs our_issue (our own issue comes first)")
     if stage in ("watching", "back") and "our_pr" not in p:
         raise ConfigError(f"❌ {where}: patch stage {stage} needs our_pr")
+    given = [k for k in PATCH_CHECKED if k in p]
+    if given and len(given) < len(PATCH_CHECKED):
+        raise ConfigError(f"❌ {where}: patch {', '.join(given)} needs all of {', '.join(PATCH_CHECKED)}")
+    if given and stage == "test":
+        raise ConfigError(f"❌ {where}: patch stage test can't be checked (that needs runs in the live pipeline)")
     checks = (("fork_branch", FORK_BRANCH, "owner/repo:branch"), ("fix_commit", COMMIT, "a commit (7-40 hex)"),
               ("base_upstream", COMMIT, "a commit (7-40 hex)"),
               ("since", DATE, "YYYY-MM-DD"), ("our_issue", GITHUB_REF, "owner/repo#number"),
-              ("our_pr", GITHUB_REF, "owner/repo#number"))
+              ("our_pr", GITHUB_REF, "owner/repo#number"), ("checked", DATE, "YYYY-MM-DD"),
+              ("checked_commit", COMMIT, "a commit (7-40 hex)"))
     for key, pattern, form in checks:
         if key in p and not pattern.fullmatch(p[key]):
             raise ConfigError(f"❌ {where}: patch {key} must be {form}, not {p[key]!r}")
-    try:  # the pattern lets 2026-12-32 through; the auditor counts days from it
-        datetime.date.fromisoformat(p["since"])
-    except ValueError:
-        raise ConfigError(f"❌ {where}: patch since {p['since']!r} isn't a real date") from None
+    for key in ("since", "checked"):  # the pattern lets 2026-12-32 through; the auditor counts days from since
+        try:
+            if key in p:
+                datetime.date.fromisoformat(p[key])
+        except ValueError:
+            raise ConfigError(f"❌ {where}: patch {key} {p[key]!r} isn't a real date") from None
     # Published from our image only in the middle stages: in test nothing is published (the fix runs on Ida
     # by hand), and back means the default image again.
     if stage in PATCH_ON_OUR_IMAGE and not PINNED.fullmatch(str(image)):
