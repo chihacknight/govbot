@@ -215,6 +215,14 @@ class EveryBillEveryNight(Nights):
     def test_two_copies_in_the_other_order_too(self):
         self.two_copies(new_first=False)
 
+    def test_a_bill_with_a_null_session_is_filed_and_the_others_are_written(self):
+        # Sartaj's review of e1d1e7b9f: scrape_action_keys read every file before the session check, so one bill
+        # with "legislative_session": null raised TypeError before any bill was written
+        self.night(bill("HB70", legislative_session=None), bill())
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["Introduced"])
+        self.assertFalse(self.bill_dir("HB70").exists())
+        self.assertTrue(any((self.errors / "missing_session").iterdir()))
+
     def test_a_plain_rewording_is_logged_as_before(self):
         # A -> B (no flip back): one correction, as before this change, and nothing more on the next night.
         self.night(bill(actions=[action("(H) First Reading")]))
