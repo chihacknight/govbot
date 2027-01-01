@@ -813,6 +813,23 @@ class RelabelledKeyReturns(Nights):
         [r] = self.returns()
         self.assertNotIn("after_settle", r)
 
+    def test_a_return_isnt_also_reported_as_a_renamed_key(self):
+        # Keys of one form (NJ's dated ones): main's writer reports the returned line as renamed_key N -> K too.
+        K, N = "S1270_upper_SBA_2026-01-13", "S1270_upper_SBA_2026-01-14"
+        self.night(bill(), votes=[self.vote(N)])
+        self.manifest(self.relabelled(old=K, new=N))
+        out = self.night(bill(), votes=[self.vote(K)])
+        kinds = [f["kind"] for f in json.loads((self.errors / G.VOTE_KEY_FILE).read_text())]
+        self.assertEqual(kinds, [G.RETURNED])
+        self.assertNotIn("renamed_key", out)
+        other = Nights("setUp"); other.setUp()  # main's writer does report it
+        try:
+            other.night(bill(), votes=[self.vote(N)])
+            other.night(bill(), votes=[self.vote(K)])
+            self.assertIn("renamed_key", [f["kind"] for f in json.loads((other.errors / G.VOTE_KEY_FILE).read_text())])
+        finally:
+            other.tearDown()
+
     def test_only_manifest_named_files_are_read(self):
         self.manifest(self.relabelled(), name="hand-fix.jsonl")
         self.assertEqual(G.read_relabelled(self.folder()), {})

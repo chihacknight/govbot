@@ -849,7 +849,11 @@ def _append_votes_at(
         try:
             olds = relabelled.get(_bill_path(path))
             if olds:
-                findings += _returned(existing, to_add, olds)
+                back = _returned(existing, to_add, olds)
+                # Main's renamed_key for the same line names the same pair the other way round: the return says it.
+                reversed_pairs = {(f["new_key"], f["old_key"]) for f in back}
+                findings[before:] = [f for f in findings[before:] if not (
+                    f.get("kind") == "renamed_key" and (f.get("old_key"), f.get("new_key")) in reversed_pairs)] + back
         except Exception as e:  # a flag only: never stops the night's writes
             print(f"::warning::{path}: returned old keys couldn't be checked ({type(e).__name__})")
     if findings:
