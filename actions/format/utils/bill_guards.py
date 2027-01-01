@@ -156,12 +156,19 @@ def read_relabelled(folder: Path, settled: Optional[dict] = None) -> dict[str, d
                 if night is not None:
                     settled.setdefault((e["path"], e["old_key"], e["new_key"]), []).append(
                         (_utc(night), manifest.name))
-            if e.get("action") == "relabelled":
+            if e.get("action") == "relabelled" and e.get("settles_return") is True:
+                # A returned old key relabelled again, into its key now: the map already has it there, and a
+                # return whose new key was renamed on since (K -> N, then N -> M) mustn't make N live again.
+                olds = out.setdefault(e["path"], {})
+                olds[e["old_key"]] = olds.get(e["new_key"], e["new_key"])
+            elif e.get("action") == "relabelled":
                 olds, old, new = out.setdefault(e["path"], {}), e["old_key"], e["new_key"]
                 for key in [k for k, v in olds.items() if v == old]:
                     olds[key] = new
                 olds[old] = new
                 olds.pop(new, None)
+            elif e.get("action") == "kept" and e.get("settles_return") is True:
+                out.get(e["path"], {}).pop(e["old_key"], None)  # a person kept the returned key: whatever it maps to now
             elif e.get("action") == "kept":
                 olds = out.get(e["path"], {})
                 if olds.get(e["old_key"]) == e["new_key"]:

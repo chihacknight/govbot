@@ -888,6 +888,36 @@ class Decide(Repo):
         self.assertEqual(len(warned["decision_warnings"]), 1)
         self.assertIn("old-key line(s) [2], not superseded, are votes of another day", R.summary(warned))
 
+    def test_a_decide_run_after_the_relabel_needs_the_flag(self):
+        # #693's two-step path: the relabel commit, then --decide in a second commit that edits the logs again.
+        self.glued()
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "a plain rename")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.scraped(self.D, self.D2, NJ_D)
+        first = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(1))
+        self.assertEqual(len(first["accepted"]), 1)
+        git(self.repo, "push", "-q", "origin", "main")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(), now=day(2))
+        self.assertIn("--relabel-again", str(e.exception))
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(), now=day(2),
+                     relabel_again=True)
+        self.assertEqual(len(done["decided"]), 1)
+
+    def test_a_decision_rerun_after_its_old_key_was_settled_does_nothing(self):
+        self.glued()
+        R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(), now=day(1))
+        (self.repo / R.MANIFEST_DIR / "2027-01-04-vote-keys-abcdef0.jsonl").write_text(json.dumps(
+            {"path": self.PATH, "old_key": self.K, "new_key": self.D, "action": "relabelled", "settles_return": True,
+             "night": "2026-12-20T10:00:00Z"}) + "\n")
+        git(self.repo, "add", "-A"); git(self.repo, "commit", "-qm", "a settle"); git(self.repo, "push", "-q", "origin", "main")
+        again = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(), now=day(5))
+        self.assertEqual((len(again["already_decided"]), again["manifest_lines"]), (1, []))
+        self.assertNotIn(R._instant("2026-12-20T10:00:00Z"), R.relabelled_nights(self.repo))  # a settle's night isn't one
+
     def test_a_decision_and_a_plain_rename_in_one_bill_apply_together(self):
         self.glued()
         self.nights([dict(vote(NJ), bill_identifier="S1270")], [dict(vote(NJ_D), bill_identifier="S1270")], name="S1270")
@@ -899,6 +929,381 @@ class Decide(Repo):
         self.assertEqual(sorted((l["new_key"], l["action"]) for l in L.read_lines(self.repo / done["manifest"])),
                          sorted([(NJ_D, "relabelled"), (self.D, "relabelled"), (self.D2, "kept")]))
         self.assertEqual(len(self.votes("S1270")), 3)
+
+
+class Returns(Repo):
+    """An old key the scraper sent again after the relabel: the nightly logged it in vote_key_returns.jsonl (#699),
+    and this tool settles it, by relabelling it again (a second relabel commit: --relabel-again) or a --keep."""
+    PATH = "country:us/state:nj/sessions/222/bills/S1379"
+
+    def back(self, votes, seen):
+        """One later night through the nightly writer, with the relabelled map, as BillGuards runs it."""
+        guards = G.BillGuards(self.repo / ".windycivi" / "errors", "nj", seen)
+        found = []
+        L.append_votes(self.bill(), [L.vote_event_line(v, seen) for v in votes], "nj", findings=found,
+                       relabelled=guards.relabelled)
+        guards.vote_keys = found
+        with contextlib.redirect_stdout(io.StringIO()):
+            guards.finish()
+
+    def returns(self):
+        path = self.repo / R.RETURNS
+        return [json.loads(l) for l in path.read_text().split("\n") if l] if path.exists() else []
+
+    def relabelled_then_back(self, counts=None):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(1))
+        git(self.repo, "push", "-q", "origin", "main")
+        self.back([vote(NJ_D), vote(NJ, counts=counts)],  # default: the same vote as NJ_D
+                  "2026-12-20T10:00:00+00:00")
+        self.publish()
+        [r] = self.returns()
+        self.assertEqual((r["old_key"], r["new_key"], r["night"], r["vote"]),
+                         (NJ, NJ_D, "2026-12-20T10:00:00Z", "differs" if counts else "identical"))
+        self.assertEqual(len(self.votes()), 2)  # read twice until settled
+
+    def test_a_return_is_relabelled_again_only_with_the_flag(self):
+        self.relabelled_then_back()
+        head = git(self.repo, "rev-parse", "HEAD")
+        waiting = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2))  # no flag: left open
+        self.assertEqual(([r["code"] for r in waiting["returns_declined"]], waiting["manifest_lines"], waiting.get("commit")),
+                         (["waiting_relabel_again"], [], None))
+        self.assertIn("only with --relabel-again, on Tamara's own typed OK", R.summary(waiting))
+        self.assertEqual((git(self.repo, "status", "--porcelain"), git(self.repo, "rev-parse", "HEAD")), ("", head))
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual({k: line[k] for k in ("old_key", "new_key", "action", "settles_return", "rule", "night", "vote")},
+                         {"old_key": NJ, "new_key": NJ_D, "action": "relabelled", "settles_return": True, "rule": "returned",
+                          "night": "2026-12-20T10:00:00Z", "vote": "identical"})
+        log = self.log()
+        self.assertEqual({(L._dedupe_key(l["vote_event"]), l["id"]) for l in log}, {(NJ_D, log[0]["id"])})
+        self.assertEqual(line["relabelled_lines"], [3])
+        self.assertEqual(len(self.votes()), 1)
+        self.assertEqual(R.unsettled_returns(self.repo, self.returns()), [])
+        self.assertEqual(G.read_relabelled(self.repo / R.MANIFEST_DIR), {self.PATH: {NJ: NJ_D}})
+        self.assertIn("Relabel 1 returned old vote key(s) again", git(self.repo, "log", "-1", "--format=%s"))
+        git(self.repo, "push", "-q", "origin", "main")
+        again = R.run(self.repo, self.scrape, now=day(3))
+        self.assertEqual((again["returns"], again["manifest_lines"]), ([], []))
+
+    def test_a_kept_return_writes_only_a_manifest_line_and_needs_no_flag(self):
+        self.relabelled_then_back()
+        keep = Path(self._tmp.name) / "keep.jsonl"
+        keep.write_text(json.dumps({"path": self.PATH, "old_key": NJ, "new_key": NJ_D, "note": "a second roll call"}) + "\n")
+        before = self.log()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), keep=keep)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((line["action"], line["settles_return"], line["night"], line["reason"]),
+                         ("kept", True, "2026-12-20T10:00:00Z", "person_separate"))
+        self.assertEqual(self.log(), before)
+        self.assertEqual(sorted(git(self.repo, "diff", "--name-only", "HEAD~1", "HEAD").splitlines()), [done["manifest"]])
+        self.assertEqual(R.unsettled_returns(self.repo, self.returns()), [])
+        self.assertEqual(G.read_relabelled(self.repo / R.MANIFEST_DIR), {})  # the nightly stops flagging K
+
+    def test_the_relabels_own_line_never_settles_a_return(self):
+        self.relabelled_then_back()
+        self.assertEqual(len(R.unsettled_returns(self.repo, self.returns())), 1)  # its night (12-11) is earlier anyway
+        manifest = next((self.repo / R.MANIFEST_DIR).iterdir())
+        lines = L.read_lines(manifest)
+        lines[0]["night"] = "2026-12-31T00:00:00Z"  # even one with a later night: no settles_return
+        manifest.write_text("".join(L.dumps(l) + "\n" for l in lines))
+        self.assertEqual(len(R.unsettled_returns(self.repo, self.returns())), 1)
+
+    def test_a_return_whose_old_key_is_still_scraped_stays_open_with_no_manifest_line(self):
+        self.relabelled_then_back()
+        self.scraped(NJ_D, NJ)
+        dry = R.run(self.repo, self.scrape, now=day(2), relabel_again=True)
+        self.assertEqual(([r["code"] for r in dry["returns_declined"]], dry["manifest_lines"]), (["old_key_still_scraped"], []))
+        self.assertIn("return left open: S1379 " + NJ, R.summary(dry))
+        self.assertIn("1 unsettled; 0 relabelled again, 0 kept, 1 left open", R.summary(dry))
+
+    def test_two_open_returns_of_one_old_key_are_settled_by_one_relabel(self):
+        # K -> N relabelled; K back (K, N); then N renamed on to M and relabelled; K back again, now (K, M).
+        self.relabelled_then_back()
+        M = NJ_D + "_2"
+        path = self.bill() / L.VOTE_EVENT_LOG_FILE
+        lines = L.read_lines(path)
+        for l in lines:
+            if L._dedupe_key(l["vote_event"]) == NJ_D:
+                l["vote_event"]["dedupe_key"] = M
+        path.write_text("".join(L.dumps(l) + "\n" for l in lines))
+        (self.repo / R.MANIFEST_DIR / "2027-01-03-vote-keys-abcdef0.jsonl").write_text(json.dumps(
+            {"path": self.PATH, "old_key": NJ_D, "new_key": M, "action": "relabelled", "night": "2026-12-22T10:00:00Z"}) + "\n")
+        C = [{"option": "yes", "value": 22}, {"option": "no", "value": 9}]  # a later version, on both keys
+        self.back([vote(M, counts=C), vote(NJ, counts=C)], "2026-12-24T10:00:00+00:00")
+        self.publish()
+        self.assertEqual([(r["old_key"], r["new_key"]) for r in self.returns()], [(NJ, NJ_D), (NJ, M)])
+        self.scraped(M)
+        for f in self.scrape.glob("vote_event_*.json"):
+            if json.loads(f.read_text())["dedupe_key"] != M:
+                f.unlink()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        got = {(l["new_key"], l["night"]): l for l in L.read_lines(self.repo / done["manifest"])}
+        self.assertEqual(set(got), {(NJ_D, "2026-12-20T10:00:00Z"), (M, "2026-12-24T10:00:00Z")})
+        self.assertTrue(all(l["settles_return"] is True and l["action"] == "relabelled" for l in got.values()))
+        self.assertEqual(got[(NJ_D, "2026-12-20T10:00:00Z")]["relabelled_lines"], [])
+        self.assertIn(f"{NJ_D} is {M} now", got[(NJ_D, "2026-12-20T10:00:00Z")]["note"])
+        self.assertEqual(len(got[(M, "2026-12-24T10:00:00Z")]["relabelled_lines"]), 2)
+        self.assertEqual({L._dedupe_key(l["vote_event"]) for l in self.log()}, {M})
+        self.assertEqual(len(self.votes()), 1)
+        self.assertEqual(R.unsettled_returns(self.repo, self.returns()), [])
+        self.assertEqual(G.read_relabelled(self.repo / R.MANIFEST_DIR), {self.PATH: {NJ: M, NJ_D: M}})
+
+    def test_a_return_logged_again_after_its_settle_is_settled_again(self):
+        # A rebuild re-formats the old scrape after the settle: the return is logged again with after_settle, and
+        # a second settle closes it with settles_after, the exact manifest name.
+        self.relabelled_then_back()
+        first = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        git(self.repo, "push", "-q", "origin", "main")
+        self.back([vote(NJ_D), vote(NJ)], "2026-12-20T10:00:00+00:00")
+        self.publish()
+        name = Path(first["manifest"]).name
+        self.assertEqual([r.get("after_settle") for r in self.returns()], [None, name])
+        self.assertEqual(len(self.votes()), 2)
+        [open_] = R.unsettled_returns(self.repo, self.returns())
+        self.assertEqual(open_["after_settle"], name)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(3), relabel_again=True)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((line["settles_return"], line["settles_after"], line["night"]), (True, name, "2026-12-20T10:00:00Z"))
+        self.assertEqual((R.unsettled_returns(self.repo, self.returns()), len(self.votes())), ([], 1))
+        # A settling line without settles_after doesn't settle an after_settle return, nor the other way round.
+        lines = [{k: v for k, v in line.items() if k != "settles_after"}]
+        (self.repo / R.MANIFEST_DIR / Path(done["manifest"]).name).write_text("".join(L.dumps(l) + "\n" for l in lines))
+        self.assertEqual([r.get("after_settle") for r in R.unsettled_returns(self.repo, self.returns())], [name])
+
+    def test_a_kept_return_logged_again_is_kept_with_settles_after(self):
+        self.relabelled_then_back()
+        first = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        git(self.repo, "push", "-q", "origin", "main")
+        self.back([vote(NJ_D), vote(NJ)], "2026-12-20T10:00:00+00:00")
+        self.publish()
+        keep = Path(self._tmp.name) / "keep.jsonl"
+        keep.write_text(json.dumps({"path": self.PATH, "old_key": NJ, "new_key": NJ_D}) + "\n")
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(3), keep=keep)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((line["action"], line["settles_after"]), ("kept", Path(first["manifest"]).name))
+        self.assertEqual(R.unsettled_returns(self.repo, self.returns()), [])
+
+    def test_a_return_of_another_vote_is_never_merged_and_stays_for_a_person(self):
+        # Sartaj's S3612 case: the old key came back holding the roll call a person had kept apart.
+        self.relabelled_then_back(counts=FIX)
+        before = self.log()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["return_differs"], []))
+        self.assertEqual(self.log(), before)
+        self.assertIn("a person decides: --keep it if it's a roll call of its own", R.summary(done))
+        keep = Path(self._tmp.name) / "keep.jsonl"
+        keep.write_text(json.dumps({"path": self.PATH, "old_key": NJ, "new_key": NJ_D}) + "\n")
+        kept = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), keep=keep)
+        self.assertEqual([l["action"] for l in L.read_lines(self.repo / kept["manifest"])], ["kept"])
+        self.assertEqual(R.unsettled_returns(self.repo, self.returns()), [])
+
+    def test_a_return_is_left_open_when_the_new_key_changed_since(self):
+        self.relabelled_then_back()  # identical on its night
+        C = [{"option": "yes", "value": 22}, {"option": "no", "value": 9}]
+        self.back([vote(NJ_D, counts=C)], "2026-12-22T10:00:00+00:00")  # the new key's vote is a new version now
+        self.publish()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["new_key_changed_since"], []))
+
+    def test_a_return_that_differed_on_its_night_is_left_open_even_if_it_matches_now(self):
+        self.relabelled_then_back(counts=FIX)
+        self.back([vote(NJ_D, counts=FIX)], "2026-12-22T10:00:00+00:00")
+        self.publish()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["new_key_changed_since"], []))
+
+    def test_a_keep_without_the_flag_leaves_the_other_returns_open(self):
+        # Two returned keys in one bill, both real edits with the flag: keeping one needs no flag, the other waits.
+        A, AD = "S1379_upper_Second_reading", "S1379_upper_Second_reading_2026-02-18"
+        a = dict(start="2026-02-18T10:00:00+00:00", motion="Second")
+        self.nights([vote(NJ), vote(A, **a)], [vote(NJ_D), vote(AD, **a)])
+        self.publish()
+        self.scraped(NJ_D, AD)
+        R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(1))
+        git(self.repo, "push", "-q", "origin", "main")
+        self.back([vote(NJ_D), vote(NJ), vote(AD, **a), vote(A, **a)], "2026-12-20T10:00:00+00:00")
+        self.publish()
+        self.assertEqual(sorted(r["old_key"] for r in R.unsettled_returns(self.repo, self.returns())), sorted([NJ, A]))
+        dry = R.run(self.repo, self.scrape, now=day(2), relabel_again=True)
+        self.assertEqual(sorted(r["old_key"] for r in dry["settled_returns"]), sorted([NJ, A]))  # both would be edits
+        keep = Path(self._tmp.name) / "keep.jsonl"
+        keep.write_text(json.dumps({"path": self.PATH, "old_key": A, "new_key": AD}) + "\n")
+        before = self.log()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), keep=keep)
+        self.assertEqual([(l["action"], l["old_key"]) for l in L.read_lines(self.repo / done["manifest"])], [("kept", A)])
+        self.assertEqual([(r["old_key"], r["code"]) for r in done["returns_declined"]], [(NJ, "waiting_relabel_again")])
+        self.assertEqual(self.log(), before)
+        self.assertEqual([r["old_key"] for r in R.unsettled_returns(self.repo, self.returns())], [NJ])
+
+    def test_an_earlier_return_of_another_vote_isnt_hidden_by_a_later_identical_one(self):
+        # K back holding another vote (differs, 12-20), then corrected to N's vote (identical, 12-22): only the latest
+        # is the triple's open return, but the 12-20 line must never become an earlier version of N.
+        self.relabelled_then_back(counts=FIX)
+        self.back([vote(NJ_D), vote(NJ)], "2026-12-22T10:00:00+00:00")
+        self.publish()
+        self.assertEqual([r["vote"] for r in self.returns()], ["differs", "identical"])
+        before = self.log()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"], self.log()),
+                         (["return_differs"], [], before))
+
+    def test_an_earlier_differs_return_keeps_the_key_open_even_when_every_line_is_a_version_now(self):
+        # 12-20 K differs; 12-22 N takes that vote; 12-24 both a later one (identical). Every K line is a version of N
+        # by now, but the 12-20 return differed on its night: a person decides.
+        self.relabelled_then_back(counts=FIX)
+        C = [{"option": "yes", "value": 22}, {"option": "no", "value": 9}]
+        self.back([vote(NJ_D, counts=FIX)], "2026-12-22T10:00:00+00:00")
+        self.back([vote(NJ_D, counts=C), vote(NJ, counts=C)], "2026-12-24T10:00:00+00:00")
+        self.publish()
+        self.assertEqual([r["vote"] for r in self.returns()], ["differs", "identical"])
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["new_key_changed_since"], []))
+
+    def test_a_return_of_the_same_vote_after_the_new_key_was_corrected_is_left_open_and_not_for_keep(self):
+        # N1: K back identical, then N gets a newer version: the same vote, but relabelling now is left to the follow-up.
+        self.relabelled_then_back()
+        C = [{"option": "yes", "value": 22}, {"option": "no", "value": 9}]
+        self.back([vote(NJ_D, counts=C)], "2026-12-22T10:00:00+00:00")
+        self.publish()
+        before = self.log()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"], self.log()),
+                         (["new_key_changed_since"], [], before))
+        [line] = [l for l in R.summary(done).splitlines() if "return left open" in l]
+        self.assertIn("don't --keep it", line)
+        self.assertNotIn("roll call of its own", line)
+
+    def test_a_rebuild_after_the_new_key_was_corrected_leaves_the_same_vote_open_as_new_key_changed_since(self):
+        # Settled; then N corrected; then a rebuild re-formats the older scrape: K is logged again, "differs" against
+        # the corrected N, though every K line is a version of N's vote.
+        self.relabelled_then_back()
+        first = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        self.assertEqual(len(first["settled_returns"]), 1)
+        git(self.repo, "push", "-q", "origin", "main")
+        C = [{"option": "yes", "value": 22}, {"option": "no", "value": 9}]
+        self.back([vote(NJ_D, counts=C)], "2026-12-22T10:00:00+00:00")
+        self.back([vote(NJ)], "2026-12-20T10:00:00+00:00")  # the rebuild: an older scrape, from before the key changed
+        self.publish()
+        [r] = R.unsettled_returns(self.repo, self.returns())
+        self.assertEqual((r["vote"], r["after_settle"]), ("differs", Path(first["manifest"]).name))
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([x["code"] for x in done["returns_declined"]], done["manifest_lines"]), (["new_key_changed_since"], []))
+
+    def test_a_line_under_the_old_key_that_is_no_version_of_the_new_keys_vote_isnt_merged(self):
+        # Even with every return noted identical (a returns file from before a vote was corrected), a K line no N line
+        # holds is another roll call's.
+        self.relabelled_then_back(counts=FIX)
+        self.back([vote(NJ_D), vote(NJ)], "2026-12-22T10:00:00+00:00")
+        rets = [dict(r, vote="identical") for r in self.returns()]
+        (self.repo / R.RETURNS).write_text("".join(json.dumps(r) + "\n" for r in rets))
+        self.publish()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        self.assertEqual(([r["code"] for r in done["returns_declined"]], done["manifest_lines"]), (["return_differs"], []))
+
+    def test_a_keep_goes_on_while_a_renamed_key_waits_for_the_flag(self):
+        # After the relabel the nightly notes a new rename in another bill; a person's --keep of a return needs no flag.
+        self.relabelled_then_back()
+        B, BD = "S1270_upper_Third", "S1270_upper_Third_2026-03-01"
+        self.nights([dict(vote(B, start="2026-03-01T10:00:00+00:00"), bill_identifier="S1270")],
+                    [dict(vote(BD, start="2026-03-01T10:00:00+00:00"), bill_identifier="S1270")], name="S1270")
+        self.publish()
+        self.scraped(NJ_D, BD)
+        keep = Path(self._tmp.name) / "keep.jsonl"
+        keep.write_text(json.dumps({"path": self.PATH, "old_key": NJ, "new_key": NJ_D}) + "\n")
+        before = self.log()
+        dry = R.run(self.repo, self.scrape, now=day(2), keep=keep)
+        self.assertIn("1 renamed key(s) and 0 return(s) wait for --relabel-again: an --apply now commits today's manifest "
+                      "without them, and a run with the flag then waits until 00:00 UTC", R.summary(dry))
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), keep=keep)
+        self.assertNotIn("wait for --relabel-again: an --apply now", R.summary(done))  # committed: too late to say
+        self.assertEqual([(l["action"], l["old_key"]) for l in L.read_lines(self.repo / done["manifest"])], [("kept", NJ)])
+        self.assertEqual([(p["old_key"], p["code"]) for p in done["waiting"]], [(B, "waiting_relabel_again")])
+        self.assertIn(f"renamed key waiting: S1270 {B} -> {BD}", R.summary(done))
+        self.assertEqual(self.log(), before)
+        git(self.repo, "push", "-q", "origin", "main")
+        later = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(3), relabel_again=True)
+        self.assertEqual([(l["action"], l["old_key"]) for l in L.read_lines(self.repo / later["manifest"])], [("relabelled", B)])
+
+    def test_a_kept_return_drops_the_old_key_even_after_its_new_key_was_renamed_on(self):
+        self.relabelled_then_back()
+        M = NJ_D + "_2"
+        (self.repo / R.MANIFEST_DIR / "2027-01-03-vote-keys-abcdef0.jsonl").write_text(json.dumps(
+            {"path": self.PATH, "old_key": NJ_D, "new_key": M, "action": "relabelled", "night": "2026-12-22T10:00:00Z"}) + "\n")
+        self.publish()
+        keep = Path(self._tmp.name) / "keep.jsonl"
+        keep.write_text(json.dumps({"path": self.PATH, "old_key": NJ, "new_key": NJ_D}) + "\n")
+        R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), keep=keep)
+        self.assertEqual(G.read_relabelled(self.repo / R.MANIFEST_DIR), {self.PATH: {NJ_D: M}})  # K is its own now
+
+    def test_a_return_only_from_before_the_new_key_was_renamed_on_lists_its_edits(self):
+        self.relabelled_then_back()
+        M = NJ_D + "_2"
+        path = self.bill() / L.VOTE_EVENT_LOG_FILE
+        lines = L.read_lines(path)
+        for l in lines:
+            if L._dedupe_key(l["vote_event"]) == NJ_D:
+                l["vote_event"]["dedupe_key"] = M
+        path.write_text("".join(L.dumps(l) + "\n" for l in lines))
+        (self.repo / R.MANIFEST_DIR / "2027-01-03-vote-keys-abcdef0.jsonl").write_text(json.dumps(
+            {"path": self.PATH, "old_key": NJ_D, "new_key": M, "action": "relabelled", "night": "2026-12-22T10:00:00Z"}) + "\n")
+        self.publish()
+        for f in self.scrape.glob("vote_event_*.json"):
+            f.unlink()
+        self.scraped(M)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(4), relabel_again=True)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((line["new_key"], line["relabelled_lines"]), (NJ_D, [3]))
+        self.assertIn(f"{NJ_D} is {M} now", line["note"])
+
+    def test_a_dry_run_whose_return_key_is_renamed_tonight_leaves_the_return_open(self):
+        self.relabelled_then_back()
+        X = NJ_D + "_x"
+        self.back([vote(X)], "2026-12-22T10:00:00+00:00")
+        # The writer notes NJ -> X (NJ is back); here only N -> X is pending, so the plain pair is accepted.
+        renames = L.read_lines(self.repo / R.RENAMES)
+        [w] = [l for l in renames if (l["old_key"], l["new_key"]) == (NJ, X)]
+        ids = sorted({l["id"] for l in self.log() if L._dedupe_key(l["vote_event"]) == NJ_D})
+        renames = [l for l in renames if l is not w] + [{**w, "old_key": NJ_D, "old_ids": ids, "rule": "added_part"}]
+        (self.repo / R.RENAMES).write_text("".join(json.dumps(l) + "\n" for l in renames))
+        self.publish()
+        dry = R.run(self.repo, None, relabel_again=True)  # no scrape: the plain pair is accepted, unconfirmed
+        codes = [r["code"] for r in dry.get("returns_declined") or []]
+        self.assertEqual(([p["old_key"] for p in dry["accepted"]], codes), ([NJ_D], ["new_key_relabelled_now"]))
+
+    def test_a_torn_byte_in_the_returns_file_refuses_apply_cleanly(self):
+        self.relabelled_then_back()
+        with open(self.repo / R.RETURNS, "ab") as f:
+            f.write(b'{"path": "\xc3"}\n')
+        self.publish()
+        lines, bad = R.read_returns(self.repo)
+        self.assertEqual((len(lines), bad), (1, 1))
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        self.assertIn("vote_key_returns.jsonl don't read", str(e.exception))
+
+    def test_a_return_relabelled_again_gets_the_new_key_as_logged(self):
+        self.relabelled_then_back()
+        path = self.bill() / L.VOTE_EVENT_LOG_FILE
+        lines = L.read_lines(path)
+        for l in lines:
+            if l["vote_event"].get("dedupe_key") == NJ_D:
+                l["vote_event"]["dedupe_key"] = NJ_D + " "  # a key logged with a space the reader strips
+        path.write_text("".join(L.dumps(l) + "\n" for l in lines))
+        self.publish()
+        R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        self.assertEqual({l["vote_event"]["dedupe_key"] for l in L.read_lines(path)}, {NJ_D + " "})
+
+    def test_a_returns_file_that_doesnt_read_refuses_apply(self):
+        self.relabelled_then_back()
+        with open(self.repo / R.RETURNS, "a") as f:
+            f.write("{torn\n")
+        self.publish()
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        self.assertIn("vote_key_returns.jsonl don't read", str(e.exception))
 
 
 class Files(Repo):
@@ -1025,6 +1430,13 @@ class RenamesFile(Repo):
         with self.assertRaises(SystemExit) as e:
             R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertIn("don't read", str(e.exception))
+
+    def test_a_torn_byte_in_the_renames_file_is_a_line_that_doesnt_read(self):
+        (self.repo / R.RENAMES).parent.mkdir(parents=True)
+        good = json.dumps({"path": S1379, "old_key": NJ, "new_key": NJ_D}).encode()
+        (self.repo / R.RENAMES).write_bytes(good + b"\n" + b'{"path": "\xff\xfe"}\n' + good + b"\n")
+        lines, bad = R.read_renames(self.repo)
+        self.assertEqual((len(lines), bad), (2, 1))
 
     def test_a_key_holding_a_line_separator_reads_as_one_line(self):
         key = NJ + "\u2028x\x85y"

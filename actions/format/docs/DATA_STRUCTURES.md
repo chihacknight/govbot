@@ -450,7 +450,7 @@ or `declined` (the tool couldn't decide, so a person does: `ambiguous`, `old_key
 `n_has_earlier_lines`, `old_id_third_key`, `chain`, `twins`, and the others in the tool's `REASONS`). A
 person's `--decide` adds `decided_by: "person"` to its `relabelled` and `kept` lines, and `superseded_lines`
 (the glued lines, now earlier versions of the chosen key), `superseded_reason` and `checked` to its `relabelled`
-line; its `kept` lines can name a pair the renames file never noted, and a pair kept earlier with `--keep` gets no second `kept` line unless the decision gives its key a new id. A decision waits until its night is seeded (its `relabelled` line marks the night relabelled, and such a night is never seeded). `relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
+line; its `kept` lines can name a pair the renames file never noted, and a pair kept earlier with `--keep` gets no second `kept` line unless the decision gives its key a new id. Every `--apply` (a decision's too) waits while the log alone finds a likely rename the renames file never noted, on a night that neither this run's seed nor a relabel commit has replayed: seed that night first (`--seed-from`, with `--night`). A decision's `relabelled` line marks its night relabelled, so such a night is never seeded again. `relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
 pair's latest decline is the one in the last manifest by name. A repo gets at most one manifest per UTC day, so
 names sort by time. When a person decides an ambiguous group, the chosen candidate is relabelled and each other
 one kept. For a rename from before the nightly kept the renames file
@@ -463,7 +463,7 @@ After the relabel, an old key the scraper sends again would be read as a vote of
 the writer reads the manifests in `.windycivi/relabels/` (files named as the tool names them, in name order, so by
 date): a `relabelled` line (K → N) maps K to N, every key that mapped to K then maps to N, and N is live again (a
 chain K → N, then N → M gives K and N the final key M; K → N, then N → K leaves N → K); a later `kept` line (K, X)
-drops K while K maps to X (a person kept it as a roll call of its own). A line it logs tonight under a mapped old
+drops K while K maps to X (a person kept it as a roll call of its own), and a `kept` line with `"settles_return": true` drops K whatever it maps to by then; a `relabelled` line with `"settles_return": true` (a returned K relabelled again) maps K to its new key's key now, so a stale return's line (K → N after N → M) doesn't make N live again. A line it logs tonight under a mapped old
 key (a new vote or a correction), unless its id is one of the new key's lines' (readers read those as one vote),
 is a `relabelled_key_returned` finding in `vote_key_changes.json` and one line in
 `.windycivi/vote_key_returns.jsonl` (`path`, `bill`, `session`, `state`, `old_key`, `new_key`, `night` = the
@@ -475,7 +475,7 @@ old key relabelled into the new key again) or `kept` (a person kept it). A retur
 settled (a rebuild re-formats an older scrape, and the old key's lines come back) gets `after_settle`: the file
 name of the latest manifest that settled it. It is open again until a settling line with `"settles_after"` equal
 to that name (exact, no name ordering); a return without `after_settle` is settled only by a line without
-`settles_after`. The returns file's lines are unique by (`path`, `old_key`, `new_key`, `night`, `after_settle`). The relabel's own lines never settle a
+`settles_after`. The returns file's lines are unique by (`path`, `old_key`, `new_key`, `night`, `after_settle`). The relabel tool writes those lines (relabelling a returned old key again needs `--relabel-again`, a second relabel commit on the repo, and only when every return of the key since its last settle was `identical`, every line under it is a version of the new key's vote, and its latest line still is its newest; keeping needs no flag. A `differs` or `no_line` return can only be kept or left open: naming it as the same vote, or relabelling the old key into another key whose vote it holds, is a follow-up), one per open return of the old key. The relabel's own lines never settle a
 return: a return's night is a scrape's commit time, which needn't come after the rename night (a re-format of
 an older scrape, or commit times out of order). A manifest, a manifest line, or a returns-file line that doesn't
 read is skipped with a `::warning::`, never fatal: the night's data still gets committed.
