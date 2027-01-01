@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Offline test for mask_ip.sed: the scraper image prints the runner's IP address on two
-# "external IP" lines, and neither the step log nor scrape-output.log may keep it. Checks the
-# filter on its own, then scrape.sh and scrape-ca.sh with a fake `docker` on PATH, including
-# that a failing docker still fails the pipe. Addresses are documentation ones (RFC 5737,
+# "external IP" lines (and urllib3 the proxy's on its warnings), and neither the step log nor
+# scrape-output.log may keep it. Checks the filter on its own, then scrape.sh and scrape-ca.sh
+# with a fake `docker` on PATH, including that a failing docker still fails the pipe and
+# that a byte that isn't UTF-8 passes under a UTF-8 locale. Addresses are documentation ones (RFC 5737,
 # RFC 3849). Needs bash, jq, sed, awk, tar. Run: bash actions/scrape/test_mask_ip.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,7 +15,7 @@ fails=0
 expect() {  # <description> <actual> <expected>
   if [ "$2" = "$3" ]; then echo "  ✓ $1"; else echo "  ✗ $1: got [$2], want [$3]"; fails=$((fails + 1)); fi
 }
-mask() { sed -u -E -f "$MASK"; }
+mask() { LC_ALL=C sed -u -E -f "$MASK"; }  # as scrape.sh and scrape-ca.sh run it
 # Any of the test addresses left in a file: prints the lines, empty when there are none.
 leaks() { grep -nE '203\.0\.113\.|198\.51\.100\.|2001:db8|2001:DB8' "$@"; }
 
@@ -44,11 +45,26 @@ OTHER='21:35:56 INFO openstates: 2025-2026 session: 312 bills, v1.2.3, 10:20:30:
 expect "a line without \"external IP\" is untouched (digits, dots, colons)" "$(echo "$OTHER" | mask)" "$OTHER"
 expect "an address on another line is not this filter's business" \
   "$(echo 'fetched https://203.0.113.50/bills' | mask)" 'fetched https://203.0.113.50/bills'
+expect "urllib3's warning names the proxy's address" \
+  "$(echo "/opt/venv/lib/python3.9/site-packages/urllib3/connectionpool.py:1045: InsecureRequestWarning: Unverified HTTPS request is being made to host '198.51.100.4'. Adding certificate verification is strongly advised." | mask)" \
+  "/opt/venv/lib/python3.9/site-packages/urllib3/connectionpool.py:1045: InsecureRequestWarning: Unverified HTTPS request is being made to host '<hidden>'. Adding certificate verification is strongly advised."
+printf '%s\n' 'OS-level external IP for this scraper run is: <html>' '<head><title>503</title></head>' \
+  '<body>your address is 203.0.113.7 (2001:db8::7)</body></html>' \
+  'Requests lib external IP for this scraper run is: 2001:db8::1' \
+  'Keep in mind IP may not be stable from request to request if using a proxy' \
+  'fetched https://203.0.113.50/bills' | mask > "$TMP/multi"
+expect "a multi-line answer: the address on its third line is hidden" "$(sed -n 3p "$TMP/multi")" \
+  '<body>your address is <hidden> (<hidden>)</body></html>'
+expect "and the lines after \"Keep in mind\" are untouched again" "$(sed -n 6p "$TMP/multi")" \
+  'fetched https://203.0.113.50/bills'
+expect "the multi-line answer leaves no address behind" "$(head -5 "$TMP/multi" | leaks)" ""
 expect "the reminder line is untouched" \
   "$(echo 'Keep in mind IP may not be stable from request to request if using a proxy' | mask)" \
   'Keep in mind IP may not be stable from request to request if using a proxy'
-printf 'a\r\n\tb  \n\n' > "$TMP/raw"; mask < "$TMP/raw" > "$TMP/masked"
-expect "other bytes kept exactly (CR, tab, spaces, blank line)" "$(cmp -s "$TMP/raw" "$TMP/masked" && echo same)" same
+printf 'a\r\n\tb  \n\ncaf\xe9\r\n' > "$TMP/raw"
+LC_ALL=en_US.UTF-8 mask < "$TMP/raw" > "$TMP/masked"; rc=$?
+expect "under a UTF-8 locale, a byte that isn't UTF-8 doesn't stop sed" "$rc" 0
+expect "other bytes kept exactly (CR, tab, spaces, blank line, \\xe9)" "$(cmp -s "$TMP/raw" "$TMP/masked" && echo same)" same
 printf 'no newline at the end' | mask > "$TMP/masked"
 expect "a last line with no newline stays without one" "$(tail -c 1 "$TMP/masked")" d
 
@@ -58,18 +74,13 @@ first="$({ echo 'OS-level external IP for this scraper run is: 203.0.113.7'; /bi
 expect "first line arrives within 2 s while the input is still open" "$first" \
   'OS-level external IP for this scraper run is: <hidden>'
 
-echo "the pipe's exit status is docker's"
-rc="$(bash -c 'set -o pipefail; { echo "OS-level external IP for this scraper run is: 203.0.113.7"; exit 7; } 2>&1 |
-  sed -u -E -f "$1" | tee -a "$2" | awk 1 > /dev/null; echo $?' _ "$MASK" "$TMP/pipe.log")"
-expect "exit 7 comes through sed, tee and awk" "$rc" 7
-expect "and the log has no address" "$(leaks "$TMP/pipe.log")" ""
-
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 # fake docker: pull, image inspect, stop and rm succeed. `run` prints the image's two
-# external IP lines (to stdout and stderr, as the image may), a few ordinary lines, and for
-# scrape.sh writes FAKE_BILLS bill files; exits FAKE_RUN_EXIT.
+# external IP lines (to stdout and stderr, as the image may), urllib3's warning naming a
+# proxy, a line with a byte that isn't UTF-8, a few ordinary lines, and for scrape.sh writes
+# FAKE_BILLS bill files; exits FAKE_RUN_EXIT.
 case "$1" in pull|image|stop|rm) exit 0 ;; esac
 shift
 host_data=""; detached=no
@@ -85,6 +96,8 @@ echo "OS-level external IP for this scraper run is: 203.0.113.7"
 echo "Requests lib external IP for this scraper run is: 2001:db8::1" >&2
 echo "Keep in mind IP may not be stable from request to request if using a proxy"
 echo "21:35:56 INFO openstates: 2025-2026 session, fetched https://www.example.gov/hb1"
+echo "urllib3/connectionpool.py:1045: InsecureRequestWarning: Unverified HTTPS request is being made to host '198.51.100.4'." >&2
+printf '21:35:57 INFO openstates: Caf\xe9 Act, HB 2\n'
 if [ -n "$host_data" ] && [ "${FAKE_BILLS:-0}" -gt 0 ]; then
   mkdir -p "$host_data/${FAKE_STATE:-wy}"
   for ((i = 1; i <= FAKE_BILLS; i++)); do echo "{\"identifier\": \"HB $i\"}" > "$host_data/${FAKE_STATE:-wy}/bill_$i.json"; done
@@ -106,20 +119,23 @@ if ! tar --mode=755 -cf /dev/null -C "$TMP" bin >/dev/null 2>&1; then
   chmod +x "$TMP/bin/tar"
 fi
 
-run_scrape() {  # <name> -> RC, D (stdout.log, out/scrape-output.log, github_env)
+# Both scripts run under a UTF-8 locale, as on a Mac runner, so a missing LC_ALL=C shows.
+run_scrape() {  # <name> [api_keys_json] -> RC, D (stdout.log, out/scrape-output.log, github_env)
   D="$TMP/$1"; mkdir -p "$D/work" "$D/out"; : > "$D/github_env"
-  PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 GITHUB_ENV="$D/github_env" \
-    bash "$HERE/scrape.sh" wy openstates/scrapers:latest "$D/work" "$D/out" '{}' main "" "" \
+  local keys="${2:-}"; [ -n "$keys" ] || keys='{}'
+  LC_ALL=en_US.UTF-8 PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 GITHUB_ENV="$D/github_env" \
+    bash "$HERE/scrape.sh" wy openstates/scrapers:latest "$D/work" "$D/out" "$keys" main "" "" \
     > "$D/stdout.log" 2>&1
   RC=$?
 }
 run_ca() {  # <name> -> RC, D
   D="$TMP/$1"; mkdir -p "$D/work" "$D/out"; : > "$D/github_env"
-  PATH="$TMP/bin:$PATH" GITHUB_ENV="$D/github_env" \
+  LC_ALL=en_US.UTF-8 PATH="$TMP/bin:$PATH" GITHUB_ENV="$D/github_env" \
     bash "$HERE/scrape-ca.sh" "$D/work" "$D/out" latest 20272028 > "$D/stdout.log" 2>&1
   RC=$?
 }
-count() { grep -cF -- "$1" "$2"; }
+count() { LC_ALL=C grep -cF -- "$1" "$2"; }
+HIGH_LINE="$(printf '21:35:57 INFO openstates: Caf\xe9 Act, HB 2')"
 
 echo "scrape.sh, a good scrape"
 FAKE_BILLS=3 run_scrape ok
@@ -131,7 +147,16 @@ expect "both lines still there, masked (step log)" \
 expect "both lines still there, masked (scrape-output.log)" \
   "$(count 'external IP for this scraper run is: <hidden>' "$D/out/scrape-output.log")" 2
 expect "other lines unchanged" "$(count '21:35:56 INFO openstates: 2025-2026 session, fetched https://www.example.gov/hb1' "$D/out/scrape-output.log")" 1
+expect "urllib3's warning, masked" "$(count "made to host '<hidden>'" "$D/out/scrape-output.log")" 1
+expect "the line with a byte that isn't UTF-8 is kept as is" "$(count "$HIGH_LINE" "$D/out/scrape-output.log")" 1
 expect "bill count still read from the log" "$(jq .objects.bill "$D/out/scrape-summary.json")" 3
+
+echo "scrape.sh with a proxy: GitHub is told to hide its URL and its host"
+FAKE_BILLS=3 run_scrape proxy '{"HTTPS_PROXY": "http://user:pw@203.0.113.8:3128", "HTTP_PROXY": "http://[2001:db8::8]:3128/"}'
+expect "exit 0" "$RC" 0
+expect "::add-mask:: lines, in order" "$(grep '^::add-mask::' "$D/stdout.log" | tr '\n' ' ')" \
+  "::add-mask::http://user:pw@203.0.113.8:3128 ::add-mask::203.0.113.8 ::add-mask::http://[2001:db8::8]:3128/ ::add-mask::2001:db8::8 "
+expect "the proxy is in no other line of the step log" "$(grep -v '^::add-mask::' "$D/stdout.log" | leaks)" ""
 
 echo "scrape.sh, docker fails every time"
 FAKE_RUN_EXIT=7 run_scrape failed
@@ -147,6 +172,7 @@ expect "exit code 3 reported" "$(count 'California scrape failed with exit code 
 expect "SCRAPE_EXIT_CODE" "$(sed -n 's/^SCRAPE_EXIT_CODE=//p' "$D/github_env")" 3
 expect "no address in the step log" "$(leaks "$D/stdout.log")" ""
 expect "no address in scrape-output.log" "$(leaks "$D/out/scrape-output.log")" ""
+expect "the line with a byte that isn't UTF-8 is kept, both runs" "$(count "$HIGH_LINE" "$D/out/scrape-output.log")" 2
 expect "masked lines, download and scrape runs (4)" \
   "$(count 'external IP for this scraper run is: <hidden>' "$D/out/scrape-output.log")" 4
 

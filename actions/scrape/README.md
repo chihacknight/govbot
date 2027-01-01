@@ -18,9 +18,12 @@ Both are recorded in `scrape-summary.json` and the release manifest. Offline tes
 ## The runner's IP address
 
 The scraper image prints the runner's IP address on two "external IP" lines at the start of
-every run. `mask_ip.sed` replaces the address with `<hidden>` before the output reaches the
-step log (public) or `scrape-output.log`; every other line passes through unchanged. Offline
-test: `bash test_mask_ip.sh`.
+every run through its usual entrypoint (CA's runs skip it today), and on a proxy run urllib3's
+"Unverified HTTPS request" warnings name the proxy's address. `mask_ip.sed` replaces the
+address with `<hidden>` on those lines (and on any lines in between the IP lines and the image's
+"Keep in mind IP may not be stable" line) before the output reaches the step log (public) or
+`scrape-output.log`; every other line passes through unchanged. scrape.sh also tells GitHub to
+hide the proxy URL and its host (`::add-mask::`). Offline test: `bash test_mask_ip.sh`.
 
 ## When something else pushed during the run
 
