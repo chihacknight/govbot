@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# Offline test for commit_and_push.sh: real git repos, a bare origin, "the run" (a depth-1 clone,
+# as the data repos' workflows check out) and a second clone that pushes while the run formats.
+# Run: bash actions/format/test_commit_and_push.sh   (KEEP_TMP=1 keeps the repos)
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT="$HERE/commit_and_push.sh"
+TMP="$(mktemp -d)"
+trap '[ -n "${KEEP_TMP:-}" ] || rm -rf "$TMP"' EXIT
+fails=0
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+REAL_GIT="$(command -v git)"
+
+BILL="country:us/state:usa/sessions/119/bills/hr1"
+BILL2="country:us/state:usa/sessions/119/bills/hr2"
+VLOG="$BILL/logs/vote_event_logs.jsonl"
+
+expect() {  # <description> <actual> <expected>
+  if [ "$2" = "$3" ]; then echo "  ✓ $1"; else echo "  ✗ $1: got [$2], want [$3]"; fails=$((fails + 1)); fi
+}
+
+setup() {  # <name> -> $D (its folder), $R (the run's clone), $O (the other clone), $ORIGIN
+  D="$TMP/$1"; mkdir -p "$D"
+  ORIGIN="$D/origin.git"
+  git init -q --bare -b main "$ORIGIN"
+  git clone -q "$ORIGIN" "$D/seed" 2>/dev/null
+  mkdir -p "$D/seed/$BILL/logs" "$D/seed/$BILL2" "$D/seed/.windycivi"
+  echo '{"title": "v1", "_processing": {"logs_latest_update": "s1"}}' > "$D/seed/$BILL/metadata.json"
+  echo '{"title": "hr2 v1"}' > "$D/seed/$BILL2/metadata.json"
+  echo '{"motion": "seed"}' > "$D/seed/$VLOG"
+  echo seed-sha > "$D/seed/.windycivi/last-processed-sha"
+  git -C "$D/seed" add -A && git -C "$D/seed" commit -q -m seed && git -C "$D/seed" push -q origin HEAD:main 2>/dev/null
+  git clone -q --depth 1 "file://$ORIGIN" "$D/run" 2>/dev/null
+  git clone -q "$ORIGIN" "$D/other" 2>/dev/null
+  R="$D/run"; O="$D/other"
+}
+other_push() {  # <message>: commit everything the other clone changed and push it
+  git -C "$O" add -A && git -C "$O" commit -q -m "$1" && git -C "$O" push -q origin HEAD:main 2>/dev/null
+}
+run_script() {  # [env...]: run commit_and_push.sh in the run's clone; output in $D/out, exit code in $rc
+  (cd "$R" && env STATE=usa FORCE_UPDATE=false "$@" bash "$SCRIPT" >"$D/out" 2>&1); rc=$?
+}
+# A fake git for the run: its first push is refused, after the other clone pushes (the retry loop's case)
+fake_push_race() {
+  mkdir -p "$D/bin"
+  cat > "$D/bin/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = push ] && [ ! -e "$D/raced" ]; then
+  touch "$D/raced"
+  "$REAL_GIT" -C "$O" push -q origin HEAD:main 2>/dev/null
+  echo "fake: push refused, the other clone got there first" >&2
+  exit 1
+fi
+exec "$REAL_GIT" "\$@"
+EOF
+  chmod +x "$D/bin/git"
+}
+# Commits anywhere (the run's clone, all refs, and origin) with a file holding a conflict-marker line
+marker_commits() {
+  local n=0 repo c
+  for repo in "$R" "$ORIGIN"; do
+    for c in $(git -C "$repo" rev-list --all); do
+      git -C "$repo" grep -q -E '^(<{7,}|>{7,}) ' "$c" -- ':!*/files/*' 2>/dev/null && n=$((n + 1))
+    done
+  done
+  echo "$n"
+}
+origin_head() { git -C "$ORIGIN" rev-parse main; }
+merging() { git -C "$R" rev-parse -q --verify MERGE_HEAD >/dev/null && echo merging || echo clean; }
+
+echo "the old inline logic commits conflict markers (both sides append to one vote log)"
+setup old
+echo '{"motion": "other"}' >> "$O/$VLOG"; other_push extraction
+echo '{"motion": "run"}' >> "$R/$VLOG"
+( cd "$R"; git add -A; git commit -q -m run
+  git fetch -q --unshallow origin +refs/heads/main:refs/remotes/origin/main
+  git pull -q --no-rebase origin main >/dev/null 2>&1 || {
+    git checkout --theirs "**/files/" 2>/dev/null || true
+    git checkout --ours .windycivi/ 2>/dev/null || true
+    git add -A; git commit -q --no-edit -m "🔄 Auto-merge: kept scraper data + extraction metadata + files"; } )
+expect "markers committed (the bug this fixes)" "$([ "$(marker_commits)" -gt 0 ] && echo yes || echo no)" yes
+
+echo "a vote-log conflict after the first pull: fails, pushes nothing, commits no markers"
+setup vlog
+echo '{"motion": "other"}' >> "$O/$VLOG"; other_push extraction
+before="$(origin_head)"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script
+expect "exit 1" "$rc" 1
+expect "origin untouched" "$(origin_head)" "$before"
+expect "no commit with markers" "$(marker_commits)" 0
+expect "merge aborted" "$(merging)" clean
+expect "the run's commit is left as it was" "$(git -C "$R" log -1 --format=%s)" "Automated OpenStates data update for usa"
+expect "::error:: names the log" "$(grep -c "^::error::  $VLOG\$" "$D/out")" 1
+
+echo "a vote-log conflict in the push-retry loop: the same"
+setup vlog-retry; fake_push_race
+echo '{"motion": "other"}' >> "$O/$VLOG"; git -C "$O" commit -qam extraction   # pushed by the fake git
+echo '{"motion": "run"}' >> "$R/$VLOG"
+PATH="$D/bin:$PATH" run_script
+expect "exit 1" "$rc" 1
+expect "the race happened" "$([ -e "$D/raced" ] && echo yes || echo no)" yes
+expect "origin has only the other clone's push" "$(origin_head)" "$(git -C "$O" rev-parse HEAD)"
+expect "no commit with markers" "$(marker_commits)" 0
+expect "merge aborted" "$(merging)" clean
+expect "::error:: names the log" "$(grep -c "^::error::  $VLOG\$" "$D/out")" 1
+
+echo "a metadata.json (and .windycivi/) conflict still resolves as before"
+setup meta
+echo '{"title": "v1", "_processing": {"logs_latest_update": "s1", "text_extraction_latest_update": "E1"}}' > "$O/$BILL/metadata.json"
+echo other-sha > "$O/.windycivi/last-processed-sha"
+echo '{"title": "hr2 extracted"}' > "$O/$BILL2/metadata.json"
+other_push extraction
+echo '{"title": "v2", "_processing": {"logs_latest_update": "s2"}}' > "$R/$BILL/metadata.json"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script SCRAPER_DATA_SHA=run-sha
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "the auto-merge commit" "$(git -C "$ORIGIN" log -1 --format=%s main)" "🔄 Auto-merge: kept scraper data + extraction metadata + files"
+expect "our data, our logs stamp, extraction's stamp" \
+  "$(git -C "$ORIGIN" show "main:$BILL/metadata.json" | jq -c '[.title, ._processing.logs_latest_update, ._processing.text_extraction_latest_update]')" \
+  '["v2","s2","E1"]'
+expect ".windycivi/ keeps ours" "$(git -C "$ORIGIN" show main:.windycivi/last-processed-sha)" run-sha
+expect "the other side's other change kept" "$(git -C "$ORIGIN" show "main:$BILL2/metadata.json")" '{"title": "hr2 extracted"}'
+expect "the run's vote line kept" "$(git -C "$ORIGIN" show "main:$VLOG" | tail -1)" '{"motion": "run"}'
+expect "no commit with markers" "$(marker_commits)" 0
+
+echo "a metadata.json conflict in the push-retry loop still resolves"
+setup meta-retry; fake_push_race
+echo '{"title": "v1", "_processing": {"logs_latest_update": "s1", "text_extraction_latest_update": "E1"}}' > "$O/$BILL/metadata.json"
+git -C "$O" commit -qam extraction   # pushed by the fake git
+echo '{"title": "v2", "_processing": {"logs_latest_update": "s2"}}' > "$R/$BILL/metadata.json"
+PATH="$D/bin:$PATH" run_script
+expect "exit 0" "$rc" 0
+expect "pushed on attempt 2" "$(grep -c 'pushed successfully (attempt 2)' "$D/out")" 1
+expect "resolved" "$(git -C "$ORIGIN" show "main:$BILL/metadata.json" | jq -c '[.title, ._processing.text_extraction_latest_update]')" '["v2","E1"]'
+expect "no commit with markers" "$(marker_commits)" 0
+
+echo "old marker damage already on the remote doesn't stop a merge"
+setup old-damage
+printf '{"motion": "a"}\n<<<<<<< HEAD\n{"motion": "b"}\n=======\n{"motion": "c"}\n>>>>>>> abc\n' > "$O/$BILL2/vote_event_logs.jsonl"
+echo '{"title": "v1", "_processing": {"logs_latest_update": "s1", "text_extraction_latest_update": "E1"}}' > "$O/$BILL/metadata.json"
+other_push "old damage"
+echo '{"title": "v2", "_processing": {"logs_latest_update": "s2"}}' > "$R/$BILL/metadata.json"
+run_script
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+
+echo "no conflict: unchanged (a plain merge, then push)"
+setup plain
+echo '{"title": "hr2 extracted"}' > "$O/$BILL2/metadata.json"; other_push extraction
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "a merge commit" "$(git -C "$ORIGIN" rev-list --parents -n1 main | wc -w | tr -d ' ')" 3
+expect "the run's commit" "$(git -C "$ORIGIN" log -1 --format=%s main^1)" "Automated OpenStates data update for usa"
+expect "both changes" "$(git -C "$ORIGIN" show "main:$BILL2/metadata.json") $(git -C "$ORIGIN" show "main:$VLOG" | tail -1)" \
+  '{"title": "hr2 extracted"} {"motion": "run"}'
+
+echo "nothing new on origin: one commit, pushed"
+setup linear
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script SCRAPER_DATA_SHA=run-sha
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "one parent" "$(git -C "$ORIGIN" rev-list --parents -n1 main | wc -w | tr -d ' ')" 2
+expect "last-processed-sha recorded" "$(git -C "$ORIGIN" show main:.windycivi/last-processed-sha)" run-sha
+
+echo "nothing changed: nothing committed"
+setup nothing
+before="$(origin_head)"
+run_script
+expect "exit 0" "$rc" 0
+expect "No changes to commit" "$(grep -c '^No changes to commit$' "$D/out")" 1
+expect "origin untouched" "$(origin_head)" "$before"
+
+echo "a staged file with a marker line is never committed"
+setup staged
+printf '{"motion": "a"}\n<<<<<<< HEAD\n{"motion": "b"}\n' >> "$R/$VLOG"
+before="$(git -C "$R" rev-parse HEAD)"
+run_script
+expect "exit 1" "$rc" 1
+expect "no commit made" "$(git -C "$R" rev-parse HEAD)" "$before"
+expect "::error:: names the log" "$(grep -c "^::error::  $VLOG\$" "$D/out")" 1
+
+echo "a saved original (*/files/) may hold such lines"
+setup original
+mkdir -p "$R/$BILL/files"
+printf 'Section 1.\n<<<<<<< not a conflict\n=======\n>>>>>>> a page of the bill\n' > "$R/$BILL/files/hr1.txt"
+run_script
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+
+echo "a local commit with a marker line is never pushed"
+setup pushed
+printf '<<<<<<< HEAD\n' >> "$R/$BILL2/metadata.json"; git -C "$R" commit -qam "damaged before the run"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+before="$(origin_head)"
+run_script
+expect "exit 1" "$rc" 1
+expect "origin untouched" "$(origin_head)" "$before"
+expect "::error:: names the file" "$(grep -c "^::error::  $BILL2/metadata.json\$" "$D/out")" 1
+
+if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi
