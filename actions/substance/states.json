@@ -681,6 +681,7 @@
  },
  "me": {
   "checked_on": "133",
+  "rebuild": "2027-01-01-me-settings",
   "fields": {
    "title": {
     "source": "state_title",
@@ -707,6 +708,7 @@
  },
  "ms": {
   "checked_on": "20262E",
+  "rebuild": "2027-01-01-ms-settings",
   "fields": {
    "title": {
     "source": "state_title",
@@ -731,6 +733,7 @@
  },
  "mt": {
   "checked_on": "2027",
+  "rebuild": "2027-01-01-mt-settings",
   "fields": {
    "title": {
     "source": "state_title",
@@ -770,6 +773,7 @@
  },
  "nv": {
   "checked_on": "84",
+  "rebuild": "2027-01-01-nv-settings",
   "fields": {
    "title": {
     "source": "state_title",
@@ -806,6 +810,7 @@
  },
  "ok": {
   "checked_on": "2027",
+  "rebuild": "2027-01-01-ok-settings",
   "fields": {
    "title": {
     "source": "state_title",
@@ -828,6 +833,7 @@
  },
  "sc": {
   "checked_on": "2027-2028",
+  "rebuild": "2027-01-01-sc-settings",
   "fields": {
    "title": {
     "source": "state_title",
@@ -852,6 +858,7 @@
  },
  "ut": {
   "checked_on": "2027",
+  "rebuild": "2027-01-01-ut-settings",
   "fields": {
    "title": {
     "source": "state_title",
