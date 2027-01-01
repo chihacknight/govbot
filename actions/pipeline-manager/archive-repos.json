@@ -73,6 +73,21 @@
       "session": "153"
     },
     {
+      "repo": "govbot-archive/fl-2025a",
+      "state": "fl",
+      "session": "2025A"
+    },
+    {
+      "repo": "govbot-archive/fl-2025b",
+      "state": "fl",
+      "session": "2025B"
+    },
+    {
+      "repo": "govbot-archive/fl-2025c",
+      "state": "fl",
+      "session": "2025C"
+    },
+    {
       "repo": "govbot-archive/fl-2026",
       "state": "fl",
       "session": "2026"
@@ -81,6 +96,11 @@
       "repo": "govbot-archive/fl-2026d",
       "state": "fl",
       "session": "2026D"
+    },
+    {
+      "repo": "govbot-archive/fl-2026e",
+      "state": "fl",
+      "session": "2026E"
     },
     {
       "repo": "govbot-archive/fl-2026f",
