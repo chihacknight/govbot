@@ -40,6 +40,7 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │   │   └── orphaned_placeholders_tracking.json
 │   ├── vote_key_renames.jsonl               # Likely vote-key renames, kept until relabelled (only if any)
 │   ├── relabels/                            # One manifest per one-time vote-key relabel (only if any)
+│   ├── vote_key_returns.jsonl               # Relabelled old keys that came back, kept until settled (only if any)
 │   ├── bill_session_mapping.json            # Bill-to-session mappings
 │   ├── sessions.json                        # Session metadata
 │   └── latest_timestamp_seen.txt            # Last processed timestamp
@@ -456,6 +457,26 @@ writer, checks it reproduces the logged lines byte for byte, and appends the pai
 same commit, each line also marked `"source": "seed"` and `"scrape_commit"` (the scraper commit's sha). The seed
 also writes the pairs of two opt-in rules the nightly doesn't apply (`nc_roll_call_number`,
 `motion_classification_only`); they are relabelled only when the tool's `--rules` names the rule.
+After the relabel, an old key the scraper sends again would be read as a vote of its own again. So once per run
+the writer reads the manifests in `.windycivi/relabels/` (files named as the tool names them, in name order, so by
+date): a `relabelled` line (K → N) maps K to N, every key that mapped to K then maps to N, and N is live again (a
+chain K → N, then N → M gives K and N the final key M; K → N, then N → K leaves N → K); a later `kept` line (K, X)
+drops K while K maps to X (a person kept it as a roll call of its own). A line it logs tonight under a mapped old
+key (a new vote or a correction), unless its id is one of the new key's lines' (readers read those as one vote),
+is a `relabelled_key_returned` finding in `vote_key_changes.json` and one line in
+`.windycivi/vote_key_returns.jsonl` (`path`, `bill`, `session`, `state`, `old_key`, `new_key`, `night` = the
+line's `first_seen` as `YYYY-MM-DDTHH:MM:SSZ`, `id` = the new line's, `vote` = `identical`, `differs` or
+`no_line` against the new key's newest line), one per (`path`, `old_key`, `new_key`, `night`), append-only, never
+removed. The log is written as before. A return is settled only by a manifest line for the same (`path`,
+`old_key`, `new_key`) with `"settles_return": true` whose `night` is at or after the return's: `relabelled` (the
+old key relabelled into the new key again) or `kept` (a person kept it). A return logged again after it was
+settled (a rebuild re-formats an older scrape, and the old key's lines come back) gets `after_settle`: the file
+name of the latest manifest that settled it. It is open again until a settling line with `"settles_after"` equal
+to that name (exact, no name ordering); a return without `after_settle` is settled only by a line without
+`settles_after`. The returns file's lines are unique by (`path`, `old_key`, `new_key`, `night`, `after_settle`). The relabel's own lines never settle a
+return: a return's night is a scrape's commit time, which needn't come after the rename night (a re-format of
+an older scrape, or commit times out of order). A manifest, a manifest line, or a returns-file line that doesn't
+read is skipped with a `::warning::`, never fatal: the night's data still gets committed.
 Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a

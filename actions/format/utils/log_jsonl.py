@@ -789,6 +789,7 @@ def append_votes(
     new_lines: Iterable[dict[str, Any]],
     state: Optional[str] = None,
     findings: Optional[list[dict[str, Any]]] = None,
+    relabelled: Optional[dict[str, dict[str, str]]] = None,
 ) -> int:
     """Append new votes and corrections to the bill's vote_event_logs.jsonl.
 
@@ -796,9 +797,40 @@ def append_votes(
     (see select_new_votes for why). A vote whose last line matches tonight's
     scrape is skipped; one that changed is appended again under the same id (a
     correction). Returns how many lines were added. Signs that a dedupe_key changed
-    meaning (vote_key_finding) go to `findings` when given.
+    meaning (vote_key_finding) go to `findings` when given. With `relabelled` ({bill path:
+    {old_key: new_key}}, BillGuards.relabelled), a line added under a relabelled old key is
+    also a "relabelled_key_returned" finding. Neither changes what is written.
     """
-    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state, findings=findings)
+    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state, findings=findings,
+                            relabelled=relabelled)
+
+
+def _bill_path(path: Path) -> str:
+    """The bill folder of a log file, from the repo's root (country:us/state:nj/sessions/222/bills/S1379)."""
+    parts = Path(path).resolve().parent.parts
+    start = next((i for i, part in enumerate(parts) if part.startswith("country:")), len(parts) - 1)
+    return "/".join(parts[start:])
+
+
+def _returned(existing: list[dict[str, Any]], to_add: list[dict[str, Any]], olds: dict[str, str]) -> list[dict[str, Any]]:
+    """A "relabelled_key_returned" finding for each line of `to_add` under an old key the relabel renamed
+    (`olds`: old_key -> new_key): readers read it as a vote of its own again. "vote" compares it with the new key's
+    newest line, tonight's included: "identical", "differs", or "no_line" (the new key has none)."""
+    out = []
+    lines = existing + to_add
+    for line in to_add:
+        key = _dedupe_key(line.get("vote_event") or {})
+        new_key = olds.get(key) if key else None
+        if new_key is None:
+            continue
+        if line.get("id") in {l.get("id") for l in lines if _dedupe_key(l.get("vote_event") or {}) == new_key}:
+            continue  # under the new key's id: readers read it as a version of that vote, not a vote of its own
+        newest = next((l for l in reversed(lines) if _dedupe_key(l.get("vote_event") or {}) == new_key), None)
+        vote = "no_line" if newest is None else (
+            "identical" if vote_substance(newest["vote_event"]) == vote_substance(line["vote_event"]) else "differs")
+        out.append({"kind": "relabelled_key_returned", "old_key": key, "new_key": new_key, "id": line.get("id"),
+                    "bill": line.get("bill_id"), "first_seen": line.get("first_seen"), "vote": vote})
+    return out
 
 
 def _append_votes_at(
@@ -807,17 +839,27 @@ def _append_votes_at(
     keep_order: bool = False,
     state: Optional[str] = None,
     findings: Optional[list[dict[str, Any]]] = None,
+    relabelled: Optional[dict[str, dict[str, str]]] = None,
 ) -> int:
     existing = read_lines(path)
     taken = {line.get("id") for line in existing}
     before = len(findings) if findings is not None else 0
     to_add = select_new_votes(existing, taken, new_lines, state, findings=findings)
+    if findings is not None and relabelled and to_add:
+        try:
+            olds = relabelled.get(_bill_path(path))
+            if olds:
+                back = _returned(existing, to_add, olds)
+                # Main's renamed_key for the same line names the same pair the other way round: the return says it.
+                reversed_pairs = {(f["new_key"], f["old_key"]) for f in back}
+                findings[before:] = [f for f in findings[before:] if not (
+                    f.get("kind") == "renamed_key" and (f.get("old_key"), f.get("new_key")) in reversed_pairs)] + back
+        except Exception as e:  # a flag only: never stops the night's writes
+            print(f"::warning::{path}: returned old keys couldn't be checked ({type(e).__name__})")
     if findings:
-        # The bill folder from the repo's root (country:us/state:nj/sessions/222/bills/S1379).
-        parts = Path(path).resolve().parent.parts
-        start = next((i for i, part in enumerate(parts) if part.startswith("country:")), len(parts) - 1)
+        bill = _bill_path(path)
         for finding in findings[before:]:
-            finding.setdefault("path", "/".join(parts[start:]))
+            finding.setdefault("path", bill)
     _append(path, to_add, "vote_event", keep_order)
     return len(to_add)
 
