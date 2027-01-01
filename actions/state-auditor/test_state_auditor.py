@@ -783,7 +783,7 @@ class FailureCauses(unittest.TestCase):
                              "created_at": "2026-12-10T04:00:00Z", "html_url": "u", "run_started_at": None}]
                 return []
 
-            def raw(self, repo, path, ref=None):
+            def raw(self, repo, path, ref=None, max_bytes=None):
                 raise github_api.ApiError(404, "Not Found")
 
             def job_log(self, repo, job_id):
@@ -1202,7 +1202,7 @@ class FailureCauses(unittest.TestCase):
                              "created_at": "2026-12-10T03:02:00Z", "html_url": "u", "run_started_at": None}]
                 return []
 
-            def raw(self, repo, path, ref=None):
+            def raw(self, repo, path, ref=None, max_bytes=None):
                 raise github_api.ApiError(404, "Not Found")
 
             def artifact_file(self, repo, artifact_id, name):
@@ -1270,7 +1270,7 @@ class FailureCauses(unittest.TestCase):
                              "created_at": "2026-12-10T03:02:00Z", "html_url": "u", "run_started_at": None}]
                 return []
 
-            def raw(self, repo, path, ref=None):
+            def raw(self, repo, path, ref=None, max_bytes=None):
                 raise github_api.ApiError(404, "Not Found")
 
             def artifact_file(self, repo, artifact_id, name):
@@ -2054,10 +2054,11 @@ class VoteKeyRenames(unittest.TestCase):
 
     def fetched(self, renames=None, manifests=None, listing=None, fail=()):
         """fetch.fetch_repo with a stand-in API: only the data repo's two places answer; every other read is a 404.
-        Returns (vote_key_renames, its errors, the calls to the data repo)."""
+        Returns (vote_key_renames, its errors, the calls to the data repo); self._limits holds each read's max_bytes."""
         import fetch
         from github_api import ApiError
-        calls = []
+        calls, limits = [], []
+        self._limits = limits
 
         class Api:
             def get(self, path):
@@ -2065,15 +2066,18 @@ class VoteKeyRenames(unittest.TestCase):
                     calls.append(path)
                     if path == f"repos/data/nj-222/contents/{fetch.RELABELS_DIR}" and (manifests is not None or listing):
                         return listing if listing is not None else [
-                            {"name": n, "type": "file"} for n in sorted(manifests)] + [{"name": "notes", "type": "dir"}]
+                            {"name": n, "type": "file", "size": len(manifests[n].encode())} for n in sorted(manifests)
+                        ] + [{"name": "notes", "type": "dir"}]
                 raise ApiError(404, "Not Found")
 
             def get_pages(self, path, key, max_pages=5):
                 raise ApiError(404, "Not Found")
 
-            def raw(self, repo, path, ref=None):
+            def raw(self, repo, path, ref=None, max_bytes=None):
                 if repo == "data/nj-222":
                     calls.append(path)
+                    if "vote_key_renames" in path or "relabels" in path:
+                        limits.append(max_bytes)
                     if any(x in path for x in fail):
                         raise ApiError(502, "Bad Gateway")
                     if path == fetch.RENAMES_FILE and renames is not None:
@@ -2094,6 +2098,10 @@ class VoteKeyRenames(unittest.TestCase):
         self.fetched(renames, manifests)
         return [e for e in self._last if e.startswith((fetch.RENAMES_READ, fetch.RELABELS_NOTE))]
 
+    @staticmethod
+    def core(vk):
+        return {k: vk[k] for k in ("pending", "person", "pairs", "done", "kept")}
+
     def nj(self, vk, runs_end="2026-12-10T05:00:00", days=4, **kw):
         return repo("NJ 222", daily(1, days, lambda k: fresh(), end=runs_end), session="222", state="nj",
                     vote_key_renames=vk, **kw)
@@ -2102,23 +2110,23 @@ class VoteKeyRenames(unittest.TestCase):
         pairs = [self.pair(n) for n in range(10)] + [self.pair(n, rule="added_part", night="2026-12-17T10:10:00Z")
                                                      for n in range(10, 12)]
         vk, errors, calls = self.fetched(self.jsonl(pairs))
-        self.assertEqual((vk, errors), ({"pending": {"2026-12-16T05:40:00Z": {"added_day": 10},
-                                                     "2026-12-17T10:10:00Z": {"added_part": 2}},
-                                         "person": {}, "pairs": 12, "relabelled": 0, "kept": 0}, []))
+        self.assertEqual((self.core(vk), errors), ({"pending": {"2026-12-16T05:40:00Z": {"added_day": 10},
+                                                                "2026-12-17T10:10:00Z": {"added_part": 2}},
+                                                    "person": {}, "pairs": 12, "done": 0, "kept": 0}, []))
         self.assertEqual(calls, [".windycivi/vote_key_renames.jsonl", "repos/data/nj-222/contents/.windycivi/relabels"])
         # Two manifests cover 3 pairs (one twice); a file named otherwise isn't a manifest
         m = {"2027-01-05-vote-keys-abc1234.jsonl": self.jsonl([self.relabelled(pairs[0]), self.relabelled(pairs[1])]),
              "2027-01-06-vote-keys-def5678.jsonl": self.jsonl([self.relabelled(pairs[1]), self.relabelled(pairs[10])]),
              "README.md": "not a manifest"}
         vk, errors, calls = self.fetched(self.jsonl(pairs), m)
-        self.assertEqual((vk, errors), ({"pending": {"2026-12-16T05:40:00Z": {"added_day": 8},
-                                                     "2026-12-17T10:10:00Z": {"added_part": 1}},
-                                         "person": {}, "pairs": 12, "relabelled": 3, "kept": 0}, []))
+        self.assertEqual((self.core(vk), errors), ({"pending": {"2026-12-16T05:40:00Z": {"added_day": 8},
+                                                                "2026-12-17T10:10:00Z": {"added_part": 1}},
+                                                    "person": {}, "pairs": 12, "done": 3, "kept": 0}, []))
         self.assertEqual(len(calls), 4)  # renames file, listing, the two manifests
         # Every pair relabelled: none pending
         vk, _, _ = self.fetched(self.jsonl(pairs), {"2027-01-05-vote-keys-abc1234.jsonl":
                                                     self.jsonl(self.relabelled(p) for p in pairs)})
-        self.assertEqual(vk, {"pending": {}, "person": {}, "pairs": 12, "relabelled": 12, "kept": 0})
+        self.assertEqual(self.core(vk), {"pending": {}, "person": {}, "pairs": 12, "done": 12, "kept": 0})
 
     def test_missing_files_are_none(self):
         self.assertEqual(self.fetched(), (None, [], [".windycivi/vote_key_renames.jsonl"]))  # 1 call, no listing
@@ -2161,49 +2169,54 @@ class VoteKeyRenames(unittest.TestCase):
         plain = [self.pair(n) for n in range(3)]
         groups = self.ambiguous_group() + self.ambiguous_group("A4077")
         vk, errors, _ = self.fetched(self.jsonl(plain + groups))
-        self.assertEqual((vk, errors), ({"pending": {self.NIGHT: {"added_day": 3}},
-                                         "person": {self.NIGHT: {"ambiguous": 2}}, "pairs": 7, "relabelled": 0,
-                                         "kept": 0}, []))
+        self.assertEqual((self.core(vk), vk["groups"], vk["largest_group"], errors),
+                         ({"pending": {self.NIGHT: {"added_day": 3}}, "person": {self.NIGHT: {"ambiguous": 4}},
+                           "pairs": 7, "done": 0, "kept": 0}, {self.NIGHT: 2}, 2, []))
         m = "2027-01-05-vote-keys-abc1234.jsonl"
         # A person decides A4071 upper: one candidate is the old vote (relabelled), the other a roll call of its own
         # (kept): the group is done; A4077 still waits
         vk, _, _ = self.fetched(self.jsonl(plain + groups), {m: self.jsonl([self.relabelled(groups[0]),
                                                                             self.manifest(groups[1], "kept")])})
-        self.assertEqual((vk["pending"], vk["person"], vk["relabelled"], vk["kept"]),
-                         ({self.NIGHT: {"added_day": 3}}, {self.NIGHT: {"ambiguous": 1}}, 2, 1))
-        # One relabelled and one declined: not decided, still one group for a person
+        self.assertEqual((vk["pending"], vk["person"], vk["done"], vk["kept"]),
+                         ({self.NIGHT: {"added_day": 3}}, {self.NIGHT: {"ambiguous": 2}}, 2, 1))
+        self.assertEqual(vk["groups"], {self.NIGHT: 1})
+        # One relabelled and one declined: not decided, still a group for a person (its open candidate)
         vk, _, _ = self.fetched(self.jsonl(plain + groups), {m: self.jsonl([self.relabelled(groups[0]),
                                                                             self.declined(groups[1], "ambiguous")])})
-        self.assertEqual(vk["person"], {self.NIGHT: {"ambiguous": 2}})
+        self.assertEqual((vk["person"], vk["groups"]), ({self.NIGHT: {"ambiguous": 3}}, {self.NIGHT: 2}))
         # One relabelled, the other in no manifest: not decided either
         vk, _, _ = self.fetched(self.jsonl(plain + groups), {m: self.jsonl([self.relabelled(groups[0])])})
-        self.assertEqual(vk["person"], {self.NIGHT: {"ambiguous": 2}})
+        self.assertEqual(vk["person"], {self.NIGHT: {"ambiguous": 3}})
         # Both declined: one group, under its reason
         vk, _, _ = self.fetched(self.jsonl(plain + groups), {m: self.jsonl(self.declined(g, "old_key_two_ids")
                                                                            for g in groups[:2])})
-        self.assertEqual(vk["person"], {self.NIGHT: {"old_key_two_ids": 1, "ambiguous": 1}})
+        self.assertEqual((vk["person"], vk["groups"]), ({self.NIGHT: {"old_key_two_ids": 2, "ambiguous": 2}},
+                                                        {self.NIGHT: 1}))
         # Declined first, kept by a later manifest: done (a kept line wins over an earlier decline)
         later = {m: self.jsonl(self.declined(g, "ambiguous") for g in groups[:2]),
                  "2027-01-09-vote-keys-def5678.jsonl": self.jsonl([self.manifest(groups[0], "kept"),
                                                                    self.relabelled(groups[1])])}
         vk, _, _ = self.fetched(self.jsonl(plain + groups), later)
-        self.assertEqual((vk["person"], vk["relabelled"], vk["kept"]), ({self.NIGHT: {"ambiguous": 1}}, 2, 1))
+        self.assertEqual((vk["person"], vk["done"], vk["kept"]), ({self.NIGHT: {"ambiguous": 2}}, 2, 1))
 
     def test_ambiguous_groups_are_shown_apart(self):
         end = "2026-12-17T05:00:00"
-        vk = {"pending": {self.NIGHT: {"added_day": 1811}}, "person": {self.NIGHT: {"ambiguous": 1}}, "pairs": 1813,
-              "relabelled": 0}
+        vk = {"pending": {self.NIGHT: {"added_day": 1811}}, "person": {self.NIGHT: {"ambiguous": 2}},
+              "groups": {self.NIGHT: 1}, "largest_group": 2, "pairs": 1813, "done": 0}
         _, rep = audit([self.nj(vk, runs_end=end)], now=at("2026-12-17T20:00:00"))
         self.assertEqual([(it["count"], it["what"]) for it in rep["new_items"]],
-                         [(1812, "NJ 222: 1,811 likely vote-key renames (the same vote logged again under a new key, so "
-                                 "readers read it twice); a relabel OK is waiting; 1 a person decides (1 ambiguous)")])
-        self.assertIn("for the rest, the declined lines in .windycivi/relabels/", render.needs_you(rep))
+                         [(1813, "NJ 222: 1,811 likely vote-key renames (the same vote logged again under a new key, so "
+                                 "readers read it twice); a relabel OK is waiting; 2 more for a person to decide (2 in 1 "
+                                 "ambiguous group, where two new keys could be the one old vote)")])
+        self.assertIn("for the rest, each ambiguous group in .windycivi/vote_key_renames.jsonl (its `new_keys` are the "
+                      "candidates): decide whether old and new key are one roll call", render.needs_you(rep))
         # Every plain pair relabelled, the group not yet decided: still open, and it says so
-        left = {"pending": {}, "person": {self.NIGHT: {"ambiguous": 1}}, "pairs": 1813, "relabelled": 1811}
+        left = {"pending": {}, "person": {self.NIGHT: {"ambiguous": 2}}, "groups": {self.NIGHT: 1}, "largest_group": 2,
+                "pairs": 1813, "done": 1811}
         _, rep = audit([self.nj(left, runs_end=end)], now=at("2026-12-17T20:00:00"))
         self.assertEqual([(it["kind"], it["what"]) for it in rep["new_items"]],
-                         [("vote_key_person", "NJ 222: 1 likely vote-key rename a person decides (1 ambiguous); 1,811 "
-                           "of 1,813 relabelled")])
+                         [("vote_key_person", "NJ 222: 2 likely vote-key renames for a person to decide (2 in 1 "
+                           "ambiguous group, where two new keys could be the one old vote); 1,811 of 1,813 relabelled")])
 
     def test_nj_222s_real_file(self):
         """nj-222's vote_key_renames.jsonl as #684 wrote it at 436b96c (from Pipeline; public data), gzipped."""
@@ -2217,8 +2230,8 @@ class VoteKeyRenames(unittest.TestCase):
                          [1810, 1, 2])
         vk = fetch.pending_renames(raw.decode(), {})
         night = "2026-12-16T00:43:28Z"
-        self.assertEqual((vk["person"], vk["pairs"], vk["relabelled"], list(vk["pending"])),
-                         ({night: {"ambiguous": 1}}, 1813, 0, [night]))
+        self.assertEqual((vk["person"], vk["groups"], vk["pairs"], vk["done"], list(vk["pending"])),
+                         ({night: {"ambiguous": 2}}, {night: 1}, 1813, 0, [night]))
         self.assertEqual(sum(vk["pending"][night].values()), 1811)
 
     def test_review_687_lines_end_at_newline_only(self):
@@ -2258,7 +2271,7 @@ class VoteKeyRenames(unittest.TestCase):
         # A misnamed manifest's name (the other data-repo value in "Couldn't read") is inert too
         m = {"@someone [x](https://e).jsonl": "", "`@a`.jsonl": ""}
         named = self.fetched_errors(self.jsonl([self.pair(1)]), m)
-        self.assertEqual(len(named), 2)
+        self.assertEqual(len(named), 1)  # one line naming both
         for e in named:
             self.assertNotIn("@", re.sub(r"`[^`]*`", "", e), e)
 
@@ -2280,7 +2293,7 @@ class VoteKeyRenames(unittest.TestCase):
         self.assertEqual(len(calls), 2)  # none of them read
 
     def test_review_687_a_renames_file_gone_keeps_the_open_item(self):
-        vk = {"pending": {self.NIGHT: {"added_day": 3}}, "person": {}, "pairs": 3, "relabelled": 0}
+        vk = {"pending": {self.NIGHT: {"added_day": 3}}, "person": {}, "pairs": 3, "done": 0}
         s1, _ = audit([self.nj(vk, runs_end="2026-12-16T05:00:00")], now=at("2026-12-16T20:00:00"))
         s2, rep = audit([self.nj(None, runs_end="2026-12-17T05:00:00", days=5)], now=at("2026-12-17T20:00:00"), state=s1)
         self.assertEqual((list(s2["items"]), rep["cleared_today"]), (["vote_keys:org/nj-222-scraper"], []))
@@ -2288,22 +2301,26 @@ class VoteKeyRenames(unittest.TestCase):
                       "never removed and an item is open: kept as it was", rep["unreadable"])
 
     def test_review_687_plain_pairs_after_ambiguous_only_post(self):
-        only = {"pending": {}, "person": {self.NIGHT: {"ambiguous": 1}}, "pairs": 2, "relabelled": 0}
+        only = {"pending": {}, "person": {self.NIGHT: {"ambiguous": 2}}, "groups": {self.NIGHT: 1}, "largest_group": 2,
+                "pairs": 2, "done": 0}
         s1, rep1 = audit([self.nj(only, runs_end="2026-12-16T05:00:00")], now=at("2026-12-16T20:00:00"))
         self.assertEqual([it["kind"] for it in rep1["new_items"]], ["vote_key_person"])
         # New plain pairs: their own item, posted as new; the ambiguous-only item gives way to it
-        plain = {"pending": {"2026-12-17T05:40:00Z": {"added_day": 4}}, "person": {self.NIGHT: {"ambiguous": 1}}, "pairs": 6,
-                 "relabelled": 0}
+        plain = {"pending": {"2026-12-17T05:40:00Z": {"added_day": 4}}, "person": {self.NIGHT: {"ambiguous": 2}},
+                 "groups": {self.NIGHT: 1}, "largest_group": 2, "pairs": 6,
+                 "done": 0}
         s2, rep2 = audit([self.nj(plain, runs_end="2026-12-17T05:00:00", days=5)], now=at("2026-12-17T20:00:00"), state=s1)
         self.assertIn("- **NJ 222: 4 likely vote-key renames", render.needs_you(rep2))
-        self.assertIn("; 1 a person decides (1 ambiguous)", render.needs_you(rep2))
+        self.assertIn("; 2 more for a person to decide (2 in 1 ambiguous group, where two new keys could be the one "
+                      "old vote)", render.needs_you(rep2))
         self.assertEqual([c["kind"] for c in rep2["cleared_today"]], ["vote_key_person"])
         # Relabelled, the group left: ambiguous-only again (the same item, back); then more plain pairs: "Back"
-        left = {"pending": {}, "person": {self.NIGHT: {"ambiguous": 1}}, "pairs": 6, "relabelled": 4}
+        left = {"pending": {}, "person": {self.NIGHT: {"ambiguous": 2}}, "groups": {self.NIGHT: 1}, "pairs": 6, "done": 4}
         s3, rep3 = audit([self.nj(left, runs_end="2026-12-18T05:00:00", days=6)], now=at("2026-12-18T20:00:00"), state=s2)
         self.assertEqual([it["kind"] for it in rep3["back_items"]], ["vote_key_person"])
-        again = {"pending": {"2026-12-19T05:40:00Z": {"added_part": 1}}, "person": {self.NIGHT: {"ambiguous": 1}}, "pairs": 7,
-                 "relabelled": 4}
+        again = {"pending": {"2026-12-19T05:40:00Z": {"added_part": 1}}, "person": {self.NIGHT: {"ambiguous": 2}},
+                 "groups": {self.NIGHT: 1}, "pairs": 7,
+                 "done": 4}
         _, rep4 = audit([self.nj(again, runs_end="2026-12-19T05:00:00", days=7)], now=at("2026-12-19T20:00:00"), state=s3)
         self.assertIn("- Back: **NJ 222: 1 likely vote-key rename (the same vote", render.needs_you(rep4))
 
@@ -2323,6 +2340,10 @@ class VoteKeyRenames(unittest.TestCase):
         ("S3612", "S3612_upper_Reported_out_of_Senate_committee_with_amendments_SBA",
          "S3612_upper_Reported_out_of_Senate_committee_with_amendments_SBA_2026-06-24", "old_key_two_ids"),
         ("S420", "S420_upper_RECONSIDER", "S420_upper_RECONSIDER_2026-03-23", "old_key_two_ids")]
+    # #688's decline codes (REASONS in actions/format/relabel_vote_keys.py at 70ab3d4)
+    REASONS_688 = ("extra_rule", "ambiguous", "twins", "chain", "key_missing", "n_has_earlier_lines",
+                   "new_key_night_differs", "old_key_returned", "old_key_two_ids", "old_ids_differ", "old_id_third_key",
+                   "old_key_still_scraped", "new_key_not_scraped", "readers_count", "no_such_bill", "no_round_trip")
     # Three real lines of its manifests, one of each action, verbatim
     NJ_222_RELABELLED = {"path": "country:us/state:nj/sessions/222/bills/A1008", "old_key": "A1008_lower_Reported_favorably_out_of_committee_APS", "new_key": "A1008_lower_Reported_favorably_out_of_committee_APS_2026-05-28", "action": "relabelled", "id": "20260528T040000Z.vote_event.pass.lower", "rule": "added_day", "vote": "identical", "night": "2026-12-16T00:43:28Z", "relabelled_lines": [1], "reided_lines": [{"line": 2, "old_id": "20260528T040000Z.vote_event.pass.lower~88a64b5c"}], "commit_before": "4765fba868467ba5c060db99c9ccba23f06a65dc", "scrape_head": "2fff96c8c7bac856cd408974531e81cc7fe9cf40", "last_processed_sha": "2fff96c8c7bac856cd408974531e81cc7fe9cf40"}  # noqa: E501
     NJ_222_DECLINED_LINE = {"path": "country:us/state:nj/sessions/222/bills/A4071", "old_key": "A4071_upper_3RDG_FINAL_PASSAGE", "new_key": "A4071_upper_3RDG_FINAL_PASSAGE_2026-03-23", "action": "declined", "reason": "ambiguous", "note": "two or more new keys could be the old vote; a person decides", "rule": "added_day", "vote": "ambiguous", "night": "2026-12-16T00:43:28Z", "commit_before": "4765fba868467ba5c060db99c9ccba23f06a65dc", "scrape_head": "2fff96c8c7bac856cd408974531e81cc7fe9cf40", "last_processed_sha": "2fff96c8c7bac856cd408974531e81cc7fe9cf40"}  # noqa: E501
@@ -2346,12 +2367,14 @@ class VoteKeyRenames(unittest.TestCase):
         self.assertEqual([sum(1 for e in manifest if e["action"] == a) for a in ("relabelled", "declined")], [1806, 7])
         vk = fetch.pending_renames(raw, {"2027-01-05-vote-keys-abc1234.jsonl": self.jsonl(manifest)})
         night = "2026-12-16T00:43:28Z"
-        self.assertEqual(vk, {"pending": {}, "person": {night: {"old_key_two_ids": 5, "ambiguous": 1}}, "pairs": 1813,
-                              "relabelled": 1806, "kept": 0})
+        self.assertEqual((self.core(vk), vk["groups"], vk["manifests"]),
+                         ({"pending": {}, "person": {night: {"old_key_two_ids": 5, "ambiguous": 2}}, "pairs": 1813,
+                           "done": 1806, "kept": 0}, {night: 1}, 1))
         _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
         self.assertEqual([(it["kind"], it["count"], it["what"]) for it in rep["new_items"]],
-                         [("vote_key_person", 6, "NJ 222: 6 likely vote-key renames a person decides (5 old key named "
-                           "two roll calls, 1 ambiguous); 1,806 of 1,813 relabelled")])
+                         [("vote_key_person", 7, "NJ 222: 7 likely vote-key renames for a person to decide (5 where the "
+                           "old key named two roll calls; 2 in 1 ambiguous group, where two new keys could be the one "
+                           "old vote); 1,806 of 1,813 relabelled")])
         text = render.needs_you(rep)
         self.assertNotIn("relabel OK", text)  # never an OK for pairs only a person can decide
         self.assertIn("Evidence: https://github.com/data/nj-222/tree/HEAD/.windycivi/relabels", text)
@@ -2360,11 +2383,11 @@ class VoteKeyRenames(unittest.TestCase):
         decision = self.jsonl([self.relabelled(a4071[0]), self.manifest(a4071[1], "kept")])
         vk = fetch.pending_renames(raw, {"2027-01-05-vote-keys-abc1234.jsonl": self.jsonl(manifest),
                                          "2027-01-08-vote-keys-def5678.jsonl": decision})
-        self.assertEqual((vk["pending"], vk["person"], vk["relabelled"], vk["kept"]),
+        self.assertEqual((vk["pending"], vk["person"], vk["done"], vk["kept"]),
                          ({}, {night: {"old_key_two_ids": 5}}, 1808, 1))
         _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
-        self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 5 likely vote-key renames a person decides (5 old key "
-                         "named two roll calls); 1,808 of 1,813 relabelled or kept")
+        self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 5 likely vote-key renames for a person to decide (5 "
+                         "where the old key named two roll calls); 1,808 of 1,813 relabelled or kept")
 
     def test_declines_real_lines_of_each_action(self):
         import fetch
@@ -2373,11 +2396,11 @@ class VoteKeyRenames(unittest.TestCase):
         m = "2027-01-05-vote-keys-4765fba.jsonl"
         vk = fetch.pending_renames(raw, {m: self.jsonl([self.NJ_222_RELABELLED, self.NJ_222_DECLINED_LINE, self.NJ_222_KEPT])})
         # A1008 relabelled; A4071 upper's dated candidate declined and the _2 kept: the group is a person's, once
-        self.assertEqual((sum(vk["pending"][night].values()), vk["person"], vk["relabelled"], vk["kept"]),
+        self.assertEqual((sum(vk["pending"][night].values()), vk["person"], vk["done"], vk["kept"]),
                          (1810, {night: {"ambiguous": 1}}, 2, 1))
         # A reason on a relabelled line isn't read; a kept line needs one
         vk = fetch.pending_renames(raw, {m: self.jsonl([{**self.NJ_222_RELABELLED, "reason": "Not A Code!"}])})
-        self.assertEqual(vk["relabelled"], 1)
+        self.assertEqual(vk["done"], 1)
         for bad, why in (({k: v for k, v in self.NJ_222_KEPT.items() if k != "reason"}, "kept with no readable reason (`None`)"),
                          ({**self.NJ_222_KEPT, "reason": "person separate"}, "kept with no readable reason (`'person separate'`)")):
             with self.assertRaises(ValueError) as e:
@@ -2395,7 +2418,7 @@ class VoteKeyRenames(unittest.TestCase):
         line = {**self.relabelled(a4071), "decided_by": "person", "superseded_lines": [4],
                 "superseded_reason": "glued_two_roll_calls", "reason": "a person split the glued roll calls"}
         vk = fetch.pending_renames(raw, {"2027-01-05-vote-keys-4765fba.jsonl": self.jsonl([line])})
-        self.assertEqual((vk["relabelled"], vk["kept"], vk["person"]), (1, 0, {"2026-12-16T00:43:28Z": {"ambiguous": 1}}))
+        self.assertEqual((vk["done"], vk["kept"], vk["person"]), (1, 0, {"2026-12-16T00:43:28Z": {"ambiguous": 2}}))
 
     def test_declines_a_kept_triple_not_in_the_renames_file_is_ignored(self):
         # NJ's old_key_two_ids cases: a person keeps (K, D2), where D2 is a separate roll call and (K, D2) was never
@@ -2407,7 +2430,7 @@ class VoteKeyRenames(unittest.TestCase):
         line = {"path": k[0], "old_key": k[1], "new_key": k[2], "action": "kept", "reason": "person_separate",
                 "note": "a separate roll call", "commit_before": "4765fba"}
         vk = fetch.pending_renames(raw, {"2027-01-05-vote-keys-4765fba.jsonl": self.jsonl([line])})
-        self.assertEqual((vk["pairs"], vk["relabelled"], vk["kept"], sum(vk["pending"]["2026-12-16T00:43:28Z"].values())),
+        self.assertEqual((vk["pairs"], vk["done"], vk["kept"], sum(vk["pending"]["2026-12-16T00:43:28Z"].values())),
                          (1813, 0, 0, 1811))
 
     def test_declines_a4071_upper_kept_and_declined_is_a_persons(self):
@@ -2423,29 +2446,29 @@ class VoteKeyRenames(unittest.TestCase):
                  {**dated, "reason": "old_key_two_ids", "note": "the old key named two roll calls", "commit_before": "9f0e1d2"}]
         manifests = {"2027-01-05-vote-keys-4765fba.jsonl": self.jsonl(first), "2027-01-08-vote-keys-9f0e1d2.jsonl": self.jsonl(later)}
         vk = fetch.pending_renames(raw, manifests)
-        self.assertEqual((vk["pending"], vk["person"], vk["relabelled"], vk["kept"]),
+        self.assertEqual((vk["pending"], vk["person"], vk["done"], vk["kept"]),
                          ({}, {night: {"old_key_two_ids": 6}}, 1807, 1))
         # The file order doesn't matter: a kept line is done even before the declined line for it
         vk2 = fetch.pending_renames(raw, {"2027-01-05-vote-keys-4765fba.jsonl": self.jsonl(later + first)})
         self.assertEqual((vk2["person"], vk2["kept"]), ({night: {"old_key_two_ids": 5, "ambiguous": 1}}, 1))
         _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
-        self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 6 likely vote-key renames a person decides (6 old key "
-                         "named two roll calls); 1,807 of 1,813 relabelled or kept")
+        self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 6 likely vote-key renames for a person to decide (6 "
+                         "where the old key named two roll calls); 1,807 of 1,813 relabelled or kept")
 
     def test_declines_declined_then_relabelled_later_clears(self):
         plain = [self.pair(n) for n in range(3)]
         first = {"2027-01-05-vote-keys-abc1234.jsonl": self.jsonl([self.relabelled(plain[0]), self.relabelled(plain[1]),
                                                                    self.declined(plain[2], "old_key_returned")])}
         vk1, errors, _ = self.fetched(self.jsonl(plain), first)
-        self.assertEqual((vk1["pending"], vk1["person"], vk1["relabelled"], errors),
+        self.assertEqual((vk1["pending"], vk1["person"], vk1["done"], errors),
                          ({}, {self.NIGHT: {"old_key_returned": 1}}, 2, []))
         s1, rep1 = audit([self.nj(vk1, runs_end="2026-12-16T05:00:00")], now=at("2026-12-16T20:00:00"))
-        self.assertEqual(rep1["new_items"][0]["what"], "NJ 222: 1 likely vote-key rename a person decides (1 old key "
-                         "came back); 2 of 3 relabelled")
+        self.assertEqual(rep1["new_items"][0]["what"], "NJ 222: 1 likely vote-key rename for a person to decide (1 "
+                         "where the old key came back after the rename); 2 of 3 relabelled")
         # A later run relabels it: a relabelled line beats an earlier decline
         later = dict(first, **{"2027-01-09-vote-keys-def5678.jsonl": self.jsonl([self.relabelled(plain[2])])})
         vk2, _, _ = self.fetched(self.jsonl(plain), later)
-        self.assertEqual((vk2["pending"], vk2["person"], vk2["relabelled"]), ({}, {}, 3))
+        self.assertEqual((vk2["pending"], vk2["person"], vk2["done"]), ({}, {}, 3))
         s2, rep2 = audit([self.nj(vk2, runs_end="2026-12-17T05:00:00", days=5)], now=at("2026-12-17T20:00:00"), state=s1)
         self.assertEqual((s2["items"], [c["kind"] for c in rep2["cleared_today"]]), ({}, ["vote_key_person"]))
 
@@ -2459,8 +2482,8 @@ class VoteKeyRenames(unittest.TestCase):
         _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
         # The relabel OK is for the 2 pending only; the 2 declined are named apart
         self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 2 likely vote-key renames (the same vote logged again "
-                         "under a new key, so readers read it twice); a relabel OK is waiting; 2 a person decides (1 "
-                         "renamed more than once, 1 another pair has the same old or new key)")
+                         "under a new key, so readers read it twice); a relabel OK is waiting; 2 more for a person to "
+                         "decide (1 where the key was renamed again; 1 where another pair has the same old or new key)")
 
     def test_declines_bad_action_or_reason_is_named_and_keeps_the_item(self):
         p = self.pair(1)
@@ -2478,20 +2501,138 @@ class VoteKeyRenames(unittest.TestCase):
             self.assertIsNone(vk, why)
             self.assertEqual(len(errors), 1, why)
             self.assertIn(why, errors[0])
-        s1, _ = audit([self.nj({"pending": {self.NIGHT: {"added_day": 1}}, "person": {}, "pairs": 1, "relabelled": 0},
+        s1, _ = audit([self.nj({"pending": {self.NIGHT: {"added_day": 1}}, "person": {}, "pairs": 1, "done": 0},
                                runs_end="2026-12-16T05:00:00")], now=at("2026-12-16T20:00:00"))
         s2, rep = audit([self.nj(None, runs_end="2026-12-17T05:00:00", days=5, errors=errors)],
                         now=at("2026-12-17T20:00:00"), state=s1)
         self.assertEqual((list(s2["items"]), rep["cleared_today"]), (["vote_keys:org/nj-222-scraper"], []))
         self.assertIn(f"NJ 222: {errors[0]}", rep["unreadable"])
 
+    def test_review_689_a_file_or_repo_over_the_size_limit_is_named_and_not_read(self):
+        import fetch
+        from unittest import mock
+        p = self.pair(1)
+        m1, m2 = "2027-01-05-vote-keys-abc1234.jsonl", "2027-01-06-vote-keys-def5678.jsonl"
+        renames = self.jsonl([p])
+        # Every read asks github_api.raw for at most MAX_FILE_BYTES
+        self.fetched(renames, {m1: self.jsonl([self.relabelled(p)])})
+        self.assertEqual(self._limits, [fetch.MAX_FILE_BYTES] * 2)
+        # A manifest listed over the file limit: refused from the listing, before any manifest is read
+        big = [{"name": m1, "type": "file", "size": fetch.MAX_FILE_BYTES + 1}]
+        vk, errors, calls = self.fetched(renames, {m1: ""}, listing=big)
+        self.assertEqual((vk, len(calls)), (None, 2))
+        self.assertIn(f".windycivi/relabels/{m1} is {fetch.MAX_FILE_BYTES + 1:,} bytes (over 20,971,520): not read",
+                      errors[0])
+        # Listed together over the repo limit (each under the file limit): refused, none read
+        half = [{"name": n, "type": "file", "size": fetch.MAX_FILE_BYTES} for n in (m1, m2)] + [
+            {"name": "2027-01-07-vote-keys-0a1b2c3.jsonl", "type": "file", "size": fetch.MAX_FILE_BYTES}]
+        vk, errors, calls = self.fetched(renames, {m1: "", m2: ""}, listing=half)
+        self.assertEqual((vk, len(calls)), (None, 2))
+        self.assertIn("the renames file and manifests are over 52,428,800 bytes: not read", errors[0])
+        # A read that comes back longer than the limit (a listing without sizes): refused after the read
+        with mock.patch.object(fetch, "MAX_FILE_BYTES", 100):
+            vk, errors, _ = self.fetched("\n" * 50, {m1: " " * 101}, listing=[{"name": m1, "type": "file"}])
+            self.assertIsNone(vk)
+            self.assertIn(f".windycivi/relabels/{m1} is 101 bytes (over 100): not read", errors[0])
+            # The renames file itself over the limit
+            vk, errors, calls = self.fetched("\n" * 101)
+            self.assertEqual((vk, len(calls)), (None, 1))
+            self.assertIn(".windycivi/vote_key_renames.jsonl is 101 bytes (over 100): not read", errors[0])
+        # Read together over the repo limit, though the listing said less
+        with mock.patch.object(fetch, "MAX_FILE_BYTES", 100), mock.patch.object(fetch, "MAX_REPO_BYTES", 150):
+            vk, errors, _ = self.fetched("\n" * 60, {m1: "\n" * 60, m2: "\n" * 60},
+                                         listing=[{"name": n, "type": "file", "size": 1} for n in (m1, m2)])
+            self.assertIsNone(vk)
+            self.assertIn("the renames file and manifests are over 150 bytes: not read", errors[0])
+            # At the limits exactly: read
+            vk, errors, _ = self.fetched("\n" * 50, {m1: "\n" * 50, m2: "\n" * 50})
+            self.assertEqual((vk["pairs"], vk["manifests"], errors), (0, 2, []))
+
+    def test_review_689_github_raw_stops_reading_past_max_bytes(self):
+        import github_api
+        from unittest import mock
+
+        class Answer:
+            def __init__(self, body, length=None):
+                self.body, self.status, self.read_sizes = body, 200, []
+                self.headers = {"Content-Length": str(length)} if length is not None else {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n=-1):
+                self.read_sizes.append(n)
+                return self.body if n < 0 else self.body[:n]
+
+        def opened(answer):
+            return mock.patch("urllib.request.build_opener",
+                              return_value=mock.Mock(open=mock.Mock(return_value=answer)))
+        gh = github_api.GitHub(token=None)
+        told = Answer(b"x" * 11, length=11)  # refused from Content-Length, nothing read
+        with opened(told), self.assertRaisesRegex(ValueError, r"^11 bytes \(over 10\): not read$"):
+            gh.raw("o/r", "f.jsonl", max_bytes=10)
+        self.assertEqual(told.read_sizes, [])
+        untold = Answer(b"x" * 5000)  # no length: at most max_bytes + 1 read
+        with opened(untold), self.assertRaisesRegex(ValueError, r"^over 10 bytes: not read$"):
+            gh.raw("o/r", "f.jsonl", max_bytes=10)
+        self.assertEqual(untold.read_sizes, [11])
+        with opened(Answer(b"x" * 10, length=10)):
+            self.assertEqual(gh.raw("o/r", "f.jsonl", max_bytes=10), "x" * 10)
+        with opened(Answer(b"x" * 5000)):
+            self.assertEqual(gh.raw("o/r", "f.jsonl"), "x" * 5000)  # no limit: as before
+
+    def test_review_689_reasons_are_capped_and_unknown_codes_shown_as_written(self):
+        codes = {"chain": 7, "twins": 6, "old_key_returned": 5, "no_such_bill": 4, "readers_count": 3,
+                 "key_missing": 2, "brand_new_code": 1}
+        vk = {"pending": {}, "person": {self.NIGHT: codes}, "groups": {}, "largest_group": 0, "pairs": 40, "done": 12,
+              "kept": 0, "manifests": 1}
+        _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
+        self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 28 likely vote-key renames for a person to decide (7 "
+                         "where the key was renamed again; 6 where another pair has the same old or new key; 5 where "
+                         "the old key came back after the rename; 4 where the bill isn't in the repo; 3 where the "
+                         "bill's vote count wouldn't drop by exactly one per pair; and 2 other reasons); 12 of 40 "
+                         "relabelled")
+        vk = {"pending": {}, "person": {self.NIGHT: {"brand_new_code": 1}}, "groups": {}, "largest_group": 0,
+              "pairs": 1, "done": 0, "kept": 0, "manifests": 1}
+        _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
+        self.assertEqual(rep["new_items"][0]["what"], "NJ 222: 1 likely vote-key rename for a person to decide (1 "
+                         "with reason `brand_new_code`)")  # nothing done yet: no "0 of 1"
+        # Every code #688 writes (its REASONS at 70ab3d4) has words of its own; none falls back to the code
+        import judge
+        self.assertEqual(set(judge.DECLINE_WORDS) | {"ambiguous"}, set(self.REASONS_688))
+
+    def test_review_689_misnamed_files_are_capped_at_five(self):
+        import fetch
+        p = self.pair(1)
+        m = {f"relabel-{n}.jsonl": "" for n in range(7)}
+        r_errors = [e for e in self.fetched_errors(self.jsonl([p]), m) if e.startswith(fetch.RELABELS_NOTE)]
+        self.assertEqual(r_errors, ["vote-key relabels: " + ", ".join(
+            f".windycivi/relabels/`'relabel-{n}.jsonl'`" for n in range(5)) + " and 2 more not read (a manifest is "
+            "named <YYYY-MM-DD>-vote-keys-<commit7>.jsonl), so they relabel nothing"])
+
+    def test_review_689_every_pair_declined_links_to_the_declined_lines(self):
+        p = self.pair(1)
+        vk, _, _ = self.fetched(self.jsonl([p]), {"2027-01-05-vote-keys-abc1234.jsonl": self.jsonl(
+            [self.declined(p, "old_key_returned")])})
+        self.assertEqual((vk["done"], vk["manifests"]), (0, 1))
+        _, rep = audit([self.nj(vk, runs_end="2026-12-17T05:00:00")], now=at("2026-12-17T20:00:00"))
+        item = rep["new_items"][0]
+        self.assertEqual((item["what"], item["evidence"], item["check"]),
+                         ("NJ 222: 1 likely vote-key rename for a person to decide (1 where the old key came back after "
+                          "the rename)", "https://github.com/data/nj-222/tree/HEAD/.windycivi/relabels",
+                          "in data/nj-222, each declined line in .windycivi/relabels/ (with its `reason`): decide whether "
+                          "old and new key are one roll call; a later manifest lists each as relabelled or kept"))
+
     def test_new_pairs_give_one_line_per_repo(self):
         end = "2026-12-17T05:00:00"
         pending = {"2026-12-16T05:40:00Z": {"added_day": 10}, "2026-12-17T10:10:00Z": {"added_day": 2}}
-        nj = self.nj({"pending": pending, "pairs": 12, "relabelled": 0}, runs_end=end)
+        nj = self.nj({"pending": pending, "pairs": 12, "done": 0}, runs_end=end)
         pr = repo("PR 2025-2028", daily(50, 4, lambda k: fresh(), end=end), session="2025-2028", state="pr",
                   vote_key_renames={"pending": {"2026-12-09T06:00:00Z": {"added_part": 2565}}, "pairs": 2565,
-                                    "relabelled": 0})
+                                    "done": 0})
         oh = repo("OH 136", daily(90, 4, lambda k: fresh(), end=end), session="136", state="oh")
         _, rep = audit([nj, pr, oh], now=at("2026-12-17T20:00:00"))
         self.assertEqual([(it["name"], it["kind"], it["count"], it["since"]) for it in rep["new_items"]],
@@ -2502,11 +2643,11 @@ class VoteKeyRenames(unittest.TestCase):
                       "read it twice); a relabel OK is waiting** (since 2026-12-16)", text)
         self.assertIn("- **PR 2025-2028: 2,565 likely vote-key renames", text)
         self.assertIn("Evidence: https://github.com/data/nj-222/blob/HEAD/.windycivi/vote_key_renames.jsonl", text)
-        self.assertIn("(added_day: old_key → new_key, one roll call) that no manifest in .windycivi/relabels/ lists; "
+        self.assertIn("(`added_day`: old_key → new_key, one roll call) that no manifest in .windycivi/relabels/ lists; "
                       "the one-time relabel of data/nj-222 fixes them, on Tamara's OK.", text)
 
     def test_same_pairs_next_night_nothing_new_partial_relabel_lowers_all_clears_back(self):
-        vk = {"pending": {self.NIGHT: {"added_day": 12}}, "pairs": 12, "relabelled": 0}
+        vk = {"pending": {self.NIGHT: {"added_day": 12}}, "pairs": 12, "done": 0}
         s1, rep1 = audit([self.nj(vk, runs_end="2026-12-16T05:00:00")], now=at("2026-12-16T20:00:00"))
         self.assertEqual(len(rep1["new_items"]), 1)
         # The same pairs the next night: the same open item, nothing posted
@@ -2514,26 +2655,26 @@ class VoteKeyRenames(unittest.TestCase):
         self.assertEqual((rep2["new_items"], rep2["back_items"]), ([], []))
         self.assertIsNone(render.needs_you(rep2))
         # A manifest covers 5: the count goes down, still the same item
-        part = {"pending": {self.NIGHT: {"added_day": 7}}, "pairs": 12, "relabelled": 5}
+        part = {"pending": {self.NIGHT: {"added_day": 7}}, "pairs": 12, "done": 5}
         s3, rep3 = audit([self.nj(part, runs_end="2026-12-18T05:00:00", days=6)], now=at("2026-12-18T20:00:00"), state=s2)
         it = s3["items"]["vote_keys:org/nj-222-scraper"]
         self.assertEqual((it["count"], rep3["new_items"]), (7, []))
         self.assertIn("NJ 222: 7 likely vote-key renames (the same vote logged again under a new key, so readers read it "
                       "twice); 5 of 12 relabelled; a relabel OK is waiting", it["what"])
         # Every pair relabelled: it clears, in the daily log only
-        done = {"pending": {}, "pairs": 12, "relabelled": 12}
+        done = {"pending": {}, "pairs": 12, "done": 12}
         s4, rep4 = audit([self.nj(done, runs_end="2026-12-19T05:00:00", days=7)], now=at("2026-12-19T20:00:00"), state=s3)
         self.assertEqual(s4["items"], {})
         self.assertEqual([c["kind"] for c in rep4["cleared_today"]], ["vote_key_renames"])
         self.assertIsNone(render.needs_you(rep4))
         # New pairs the next night: the same problem back within 2 runs, posted as "Back"
-        more = {"pending": {"2026-12-20T05:40:00Z": {"added_day": 3}}, "pairs": 15, "relabelled": 12}
+        more = {"pending": {"2026-12-20T05:40:00Z": {"added_day": 3}}, "pairs": 15, "done": 12}
         s5, rep5 = audit([self.nj(more, runs_end="2026-12-20T05:00:00", days=8)], now=at("2026-12-20T20:00:00"), state=s4)
         self.assertEqual(rep5["new_items"], [])
         self.assertIn("- Back: **NJ 222: 3 likely vote-key renames", render.needs_you(rep5))
 
     def test_a_malformed_file_keeps_its_item(self):
-        vk = {"pending": {self.NIGHT: {"added_day": 1}}, "pairs": 1, "relabelled": 0}
+        vk = {"pending": {self.NIGHT: {"added_day": 1}}, "pairs": 1, "done": 0}
         s1, _ = audit([self.nj(vk, runs_end="2026-12-16T05:00:00")], now=at("2026-12-16T20:00:00"))
         why = "vote-key renames: .windycivi/vote_key_renames.jsonl line 2: not JSON (Expecting value)"
         broken = self.nj(None, runs_end="2026-12-17T05:00:00", days=5, errors=[why])

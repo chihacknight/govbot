@@ -8,8 +8,9 @@ replayed. Shape:
                 "runner", "seeded", "cron_live": [cron...] | null, "workflow_state": str | null,
                 "runs": [run...], "warning_history": {date: entry} | null,
                 "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion}] | null,
-                "vote_key_renames": {"pending": {night: {rule: n}}, "person": {night: {reason: n}}, "pairs": n,
-                                     "relabelled": n, "kept": n} | null (see
+                "vote_key_renames": {"pending": {night: {rule: n}}, "person": {night: {reason: pairs}},
+                                     "groups": {night: n}, "largest_group": n, "pairs": n, "done": n, "kept": n,
+                                     "manifests": n} | null (see
                                     pending_renames; null: the data repo has no vote_key_renames.jsonl, or a
                                     file couldn't be read),
                 "errors": ["what couldn't be read: why", ...]}]}
@@ -31,6 +32,7 @@ replayed. Shape:
 Only the scraper repos' public files and run history are read; nothing is written anywhere.
 """
 import datetime as dt
+from collections import Counter, defaultdict
 import functools
 import importlib.util
 import json
@@ -193,8 +195,8 @@ def _cap(value, n=40):
 def _jsonl(text, where, fields):
     """The (path, old_key, new_key) of each line, and the line. Raises ValueError, naming the file and line, on a line
     that isn't a JSON object with those as strings: a broken file is named, never read as fewer pairs. Lines end at
-    "\n" only (format writes with ensure_ascii=False, so a key may hold U+2028 or U+0085, which splitlines() splits)."""
-    out = []
+    "\n" only (format writes with ensure_ascii=False, so a key may hold U+2028 or U+0085, which splitlines() splits).
+    A generator: each parsed line is dropped once its caller has taken what it needs."""
     for n, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
@@ -207,8 +209,7 @@ def _jsonl(text, where, fields):
         bad = [f for f in fields if not isinstance(e.get(f), str) or not e[f]]
         if bad:
             raise ValueError(f"{where} line {n}: no {', '.join(bad)}")
-        out.append((n, (e["path"], e["old_key"], e["new_key"]), e))
-    return out
+        yield n, (e["path"], e["old_key"], e["new_key"]), e
 
 
 RELABEL_ACTIONS = ("relabelled", "kept", "declined")
@@ -216,24 +217,25 @@ DECLINE_REASON = re.compile(r"[a-z_]{1,40}")  # a reason goes into the posted li
 
 
 def pending_renames(renames_text, manifests):
-    """{"pending": {night: {rule: n}}, "person": {night: {reason: n}}, "pairs": n, "relabelled": n, "kept": n} from
-    vote_key_renames.jsonl's text and the manifests' texts ({file name: text}). A pair is its (path, old_key,
-    new_key); `night` is the UTC time format first noted it (the scrape's commit time). Each manifest line (#688) has
-    an "action":
-    - "relabelled", or "kept" (a person decided it's no rename: the new key stays a roll call of its own): done. Either
-      wins over a "declined" line for the same pair, in any manifest and in any order ("relabelled" counts the done
-      pairs, "kept" those of them only kept);
+    """{"pending": {night: {rule: n}}, "person": {night: {reason: pairs}}, "groups": {night: n}, "largest_group": n,
+    "pairs": n, "done": n, "kept": n, "manifests": n} from vote_key_renames.jsonl's text and the manifests' texts ({file
+    name: text}). A pair is its (path, old_key, new_key); `night` is the UTC time format first noted it (the scrape's
+    commit time). Each manifest line (#688) has an "action":
+    - "relabelled", or "kept" (a person decided it's no rename: the new key stays a roll call of its own): done
+      ("done"; "kept" counts those only kept). Either wins over a "declined" line for the same pair, in any manifest
+      and in any order;
     - "declined": a person decides.
     A kept or declined line needs a "reason" in [a-z_]{1,40} (#688: kept's default is "person_separate"); a relabelled
     line's isn't read. Any other action, or none, or such a line without a readable reason, is a ValueError; every
     other field (a "note", prose, #688's ids and commits, a person's decided_by / superseded_*) isn't read. A manifest
-    triple that isn't in the renames file (a person keeping a separate roll call) is ignored: not counted, no error. A pair in no manifest is
-    pending ("pending": a relabel OK is waiting), unless it's "ambiguous" (two or more new keys could be the one old
-    vote; one line per candidate). An ambiguous group, (path, old_key, night), is done only when every candidate is;
-    otherwise a person decides it, counted once, under its open candidates' decline reason (the first, sorted, if
-    they differ) or "ambiguous". A pair declined more than once shows its latest reason (manifests by name, so by
-    date; lines in order). `new_keys` and `new_id` aren't read (new_id is only a hint). Errors give the line number
-    and capped values."""
+    triple that isn't in the renames file (a person keeping a separate roll call) is ignored: not counted, no error.
+    A pair in no manifest is pending ("pending": a relabel OK is waiting), unless it's "ambiguous" (two or more new
+    keys could be the one old vote; one line per candidate). An ambiguous group, (path, old_key, night), is done only
+    when every candidate is. Otherwise its open candidates are a person's, counted as pairs under their decline reason
+    (the first, sorted, if they differ) or "ambiguous"; "groups" counts the groups under "ambiguous", "largest_group"
+    their most candidates. "person" counts pairs, so it adds up with "pending" and "done" to "pairs". A pair declined
+    more than once shows the last reason in manifest order: manifests by name, so by the date in it, and two of one
+    day by the rest of the name (the commit); lines in file order. Errors give the line number and capped values."""
     pairs = {}
     for n, ident, e in _jsonl(renames_text, RENAMES_FILE, ("path", "old_key", "new_key", "rule", "vote", "night")):
         if not RENAME_RULE.fullmatch(e["rule"]):
@@ -261,53 +263,75 @@ def pending_renames(renames_text, manifests):
             if e["action"] == "kept":
                 kept.add(ident)
             else:
-                declined[ident] = reason  # the latest (manifests by name: by date) is the reason shown
+                declined[ident] = reason  # the last in manifest order is the one shown
     done = relabelled | kept
-    groups = {}  # (path, old_key, night) -> [night, its candidates' decline reasons, every candidate done]
-    pending, person = {}, {}
-
-    def add(night, reason):
-        by_reason = person.setdefault(night, {})
-        by_reason[reason] = by_reason.get(reason, 0) + 1
+    pending, person = defaultdict(Counter), defaultdict(Counter)
+    groups = defaultdict(list)  # (path, old_key, night) -> its candidates
     for ident, (night, rule, ambiguous) in pairs.items():
         if ambiguous:
-            g = groups.setdefault((ident[0], ident[1], night), [night, set(), True])
-            if ident not in done:
-                if ident in declined:
-                    g[1].add(declined[ident])
-                g[2] = False
-        elif ident in done:
+            groups[(ident[0], ident[1], night)].append(ident)
+        elif ident in declined and ident not in done:
+            person[night][declined[ident]] += 1
+        elif ident not in done:
+            pending[night][rule] += 1
+    unsure, largest = Counter(), 0
+    for (_, _, night), idents in groups.items():
+        still = [i for i in idents if i not in done]
+        if not still:
             continue
-        elif ident in declined:
-            add(night, declined[ident])
-        else:
-            by_rule = pending.setdefault(night, {})
-            by_rule[rule] = by_rule.get(rule, 0) + 1
-    for night, reasons, decided in groups.values():
-        if not decided:
-            add(night, min(reasons) if reasons else "ambiguous")
-    return {"pending": pending, "person": person, "pairs": len(pairs), "relabelled": len(pairs.keys() & done),
-            "kept": len(pairs.keys() & (kept - relabelled))}
+        reason = min((declined[i] for i in still if i in declined), default="ambiguous")
+        person[night][reason] += len(still)
+        if reason == "ambiguous":
+            unsure[night] += 1
+            largest = max(largest, len(idents))
+    return {"pending": {k: dict(v) for k, v in pending.items()}, "person": {k: dict(v) for k, v in person.items()},
+            "groups": dict(unsure), "largest_group": largest, "pairs": len(pairs), "done": len(pairs.keys() & done),
+            "kept": len(pairs.keys() & (kept - relabelled)), "manifests": len(manifests)}
+
+
+MAX_FILE_BYTES = 20 * 2**20  # one renames file or manifest; nj-222's renames file is 938 KB, nj-221's ~2 MB
+MAX_REPO_BYTES = 50 * 2**20  # the renames file and every manifest of one repo
 
 
 def _read_renames(api, data):
     """(the data repo's pending likely renames or None when it has no renames file, the .jsonl files in RELABELS_DIR
     not named as a manifest). 1 call for a repo without the file (most); with it, 1 more for the relabels listing and
-    1 per manifest (at most MAX_MANIFESTS). OverflowError and RecursionError (a night out of range, JSON nested too
-    deep) become a ValueError, so a broken file is named and never stops the audit."""
+    1 per manifest (at most MAX_MANIFESTS). A file over MAX_FILE_BYTES, or over MAX_REPO_BYTES together, is a
+    ValueError: the manifests' sizes are checked from the listing before any is read, and each read is checked too
+    (github_api.raw stops reading past the limit). OverflowError and RecursionError (a night out of range, JSON nested
+    too deep) become a ValueError, so a broken file is named and never stops the audit."""
+    def size(what, text, total):
+        n = len(text.encode("utf-8"))
+        if n > MAX_FILE_BYTES:
+            raise ValueError(f"{what} is {n:,} bytes (over {MAX_FILE_BYTES:,}): not read")
+        if total + n > MAX_REPO_BYTES:
+            raise ValueError(f"the renames file and manifests are over {MAX_REPO_BYTES:,} bytes: not read")
+        return total + n
     try:
-        text = _maybe(api.raw, data, RENAMES_FILE)
+        text = _maybe(api.raw, data, RENAMES_FILE, None, MAX_FILE_BYTES)
         if text is None:
             return None, []
+        total = size(RENAMES_FILE, text, 0)
         listing = _maybe(api.get, f"repos/{data}/contents/{RELABELS_DIR}")
         if listing is not None and not isinstance(listing, list):
             raise ValueError(f"{RELABELS_DIR} is not a folder")
-        files = [str(e.get("name")) for e in listing or [] if isinstance(e, dict) and e.get("type") == "file"]
+        files = {str(e.get("name")): e.get("size") for e in listing or [] if isinstance(e, dict) and e.get("type") == "file"}
         names = sorted(n for n in files if RELABEL_MANIFEST.fullmatch(n))
         if len(names) > MAX_MANIFESTS:
             raise ValueError(f"{len(names)} manifests in {RELABELS_DIR} (over {MAX_MANIFESTS}): not read")
+        listed = total
+        for n in names:  # before any download, from the listing's sizes
+            if isinstance(files[n], int) and files[n] > MAX_FILE_BYTES:
+                raise ValueError(f"{RELABELS_DIR}/{n} is {files[n]:,} bytes (over {MAX_FILE_BYTES:,}): not read")
+            listed += files[n] if isinstance(files[n], int) else 0
+        if listed > MAX_REPO_BYTES:
+            raise ValueError(f"the renames file and manifests are over {MAX_REPO_BYTES:,} bytes: not read")
+        manifests = {}
+        for n in names:
+            manifests[n] = api.raw(data, f"{RELABELS_DIR}/{n}", None, MAX_FILE_BYTES)
+            total = size(f"{RELABELS_DIR}/{n}", manifests[n], total)
         ignored = sorted(n for n in files if n.endswith(".jsonl") and not RELABEL_MANIFEST.fullmatch(n))
-        return pending_renames(text, {n: api.raw(data, f"{RELABELS_DIR}/{n}") for n in names}), ignored
+        return pending_renames(text, manifests), ignored
     except (OverflowError, RecursionError) as e:
         raise ValueError(f"{type(e).__name__} reading it") from None
 
@@ -431,8 +455,11 @@ def fetch_repo(api, repo, now, since, known_ids):
     got = attempt(RENAMES_READ, lambda: _read_renames(api, data))
     if got is not None:
         r["vote_key_renames"], ignored = got
-        r["errors"] += [f"{RELABELS_NOTE}: {RELABELS_DIR}/{_cap(n, 80)} not read (a manifest is named "
-                        f"<YYYY-MM-DD>-vote-keys-<commit7>.jsonl), so it relabels nothing" for n in ignored]
+        if ignored:  # the first 5 named, the rest counted
+            more = f" and {len(ignored) - 5:,} more" if len(ignored) > 5 else ""
+            r["errors"].append(f"{RELABELS_NOTE}: {', '.join(f'{RELABELS_DIR}/{_cap(n, 80)}' for n in ignored[:5])}"
+                               f"{more} not read (a manifest is named <YYYY-MM-DD>-vote-keys-<commit7>.jsonl), so "
+                               f"{'they relabel' if len(ignored) > 1 else 'it relabels'} nothing")
     fsince = _iso(now - dt.timedelta(days=3))[:10]
     fruns = attempt("format runs", lambda: api.get_pages(
         f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))

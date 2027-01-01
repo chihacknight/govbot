@@ -20,7 +20,7 @@ Tamara's notes; build plan decisions 5-8):
 import datetime as dt
 import hashlib
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import cause as cause_mod
 import settings as settings_mod
@@ -1076,9 +1076,9 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
     and `vote_keys_ambiguous:` while only pairs a person decides are left (ones a relabel declined, with their reasons,
     and ambiguous groups with a candidate not relabelled or kept: never a relabel OK), so plain pairs coming back
     after that post as new or Back. Open while any is left, so the same pairs the next night are the same item; it
-    clears only when none is, and one back within same_item_within_runs runs is "Back" (the general rule). A read that failed, or
-    the renames file gone while an item is open (it is never removed, so that isn't a relabel), keeps the item as it
-    was; no renames file and no item open is nothing."""
+    clears only when none is, and one back within same_item_within_runs runs is "Back" (the general rule). A read
+    that failed, or the renames file gone while an item is open (it is never removed, so that isn't a relabel), keeps
+    the item as it was; no renames file and no item open is nothing."""
     for r in repos:
         key, name = r["scraper"], r["name"]
         if key in unreadable:  # its run history wasn't read: its items are kept (the general rule)
@@ -1098,43 +1098,77 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
         if not pending and not person:
             continue
         n = sum(sum(by_rule.values()) for by_rule in pending.values())
-        reasons = {}
+        reasons = Counter()
         for by_reason in person.values():
-            for why, m in by_reason.items():
-                reasons[why] = reasons.get(why, 0) + m
-        p = sum(reasons.values())  # one per pair; an ambiguous group (path, old_key, night) once
-        why = ", ".join(f"{m:,} {DECLINE_WORDS.get(w, w.replace('_', ' '))}"
-                        for w, m in sorted(reasons.items(), key=lambda wm: (-wm[1], wm[0])))
-        rules = sorted({rule for by_rule in pending.values() for rule in by_rule})
-        done = (f"; {vk['relabelled']:,} of {vk['pairs']:,} relabelled" + (" or kept" if vk.get("kept") else "")
-                if vk.get("relabelled") else "")
-        decide = (f"the declined lines in {RELABELS_DIR}/ (each with its `reason`) and the ambiguous groups in "
-                  f"{RENAMES_FILE} (their `new_keys` are the candidates): a person decides which are the same roll "
-                  f"call and which are roll calls of their own; a later manifest lists each as relabelled or kept")
+            reasons.update(by_reason)
+        p = sum(reasons.values())  # pairs, so pending + a person's + done add up to all pairs
+        why = _reasons_text(reasons, sum((vk.get("groups") or {}).values()), vk.get("largest_group") or 0)
+        rules = ", ".join(f"`{rule}`" for rule in sorted({rule for by_rule in pending.values() for rule in by_rule}))
+        done = (f"; {vk['done']:,} of {vk['pairs']:,} relabelled" + (" or kept" if vk.get("kept") else "")
+                if vk.get("done") else "")
+        sources = ([f"each declined line in {RELABELS_DIR}/ (with its `reason`)"] if set(reasons) - {"ambiguous"} else [])
+        sources += [f"each ambiguous group in {RENAMES_FILE} (its `new_keys` are the candidates)"] if "ambiguous" in reasons else []
+        decide = (f"{' and '.join(sources)}: decide whether old and new key are one roll call; a later manifest lists "
+                  f"each as relabelled or kept")
         since = min(list(pending) + list(person))
         if n:
             candidate(keys[0], repo=key, name=name, kind="vote_key_renames", since=since, count=n + p,
                       what=f"{name}: {_plural(n, 'likely vote-key rename')} (the same vote logged again under a new key, "
                            f"so readers read it twice){done}; a relabel OK is waiting"
-                           + (f"; {p:,} a person decides ({why})" if p else ""),
+                           + (f"; {p:,} more for a person to decide ({why})" if p else ""),
                       evidence=f"https://github.com/{r['data']}/blob/HEAD/{RENAMES_FILE}",
-                      check=f"the pairs in that file ({', '.join(rules)}: old_key → new_key, one roll call) that no "
-                            f"manifest in {RELABELS_DIR}/ lists; the one-time relabel of {r['data']} fixes them, on "
-                            f"Tamara's OK" + (f"; for the rest, {decide}" if p else ""))
+                      check=f"the pairs in that file ({rules}: old_key → new_key, one roll call) that no manifest in "
+                            f"{RELABELS_DIR}/ lists; the one-time relabel of {r['data']} fixes them, on Tamara's OK"
+                            + (f"; for the rest, {decide}" if p else ""))
         else:
             # Only pairs a person decides: never a relabel OK. The key is #687's vote_keys_ambiguous:, kept so an item
             # open before declines existed isn't posted as new.
+            evidence = (f"https://github.com/{r['data']}/tree/HEAD/{RELABELS_DIR}" if vk.get("manifests") else
+                        f"https://github.com/{r['data']}/blob/HEAD/{RENAMES_FILE}")
             candidate(keys[1], repo=key, name=name, kind="vote_key_person", since=since, count=p,
-                      what=f"{name}: {_plural(p, 'likely vote-key rename')} a person decides ({why}){done}",
-                      evidence=f"https://github.com/{r['data']}/tree/HEAD/{RELABELS_DIR}" if vk.get("relabelled") else
-                               f"https://github.com/{r['data']}/blob/HEAD/{RENAMES_FILE}",
-                      check=f"{decide}, in {r['data']}")
+                      what=f"{name}: {_plural(p, 'likely vote-key rename')} for a person to decide ({why}){done}",
+                      evidence=evidence, check=f"in {r['data']}, {decide}")
 
 
-# A relabel's decline reasons (#688) in plain words; another reason is shown as it is, underscores as spaces.
-DECLINE_WORDS = {"old_key_two_ids": "old key named two roll calls", "ambiguous": "ambiguous",
-                 "old_key_returned": "old key came back", "chain": "renamed more than once",
-                 "twins": "another pair has the same old or new key"}
+# #688's decline codes (its REASONS, at 70ab3d4) in plain words, each to follow "where". A code not here is shown as
+# written, in a code span.
+DECLINE_WORDS = {
+    "old_key_two_ids": "the old key named two roll calls",
+    "old_key_returned": "the old key came back after the rename",
+    "twins": "another pair has the same old or new key",
+    "chain": "the key was renamed again",
+    "key_missing": "a key is missing from the log",
+    "n_has_earlier_lines": "the new key has lines from before the night it was noted",
+    "new_key_night_differs": "the new key first shows up after the night it was noted",
+    "old_ids_differ": "the old key's id isn't the one noted",
+    "old_id_third_key": "the old id also holds a third key",
+    "old_key_still_scraped": "the old key is still in the current scrape",
+    "new_key_not_scraped": "the new key isn't in the current scrape",
+    "readers_count": "the bill's vote count wouldn't drop by exactly one per pair",
+    "no_such_bill": "the bill isn't in the repo",
+    "no_round_trip": "a line to change wouldn't be rewritten exactly as it reads",
+    "extra_rule": "the rule is listed but not applied yet",
+}
+MAX_REASONS = 5  # reasons shown in a line; the rest are counted
+
+
+def _reasons_text(reasons, groups, largest):
+    """"5 where the old key named two roll calls; 2 in 1 ambiguous group, where two new keys could be the one old
+    vote": the pairs for a person, by reason, the most first; after MAX_REASONS, "and N other reasons"."""
+    parts = []
+    ranked = sorted(reasons.items(), key=lambda wm: (-wm[1], wm[0]))
+    for code, m in ranked[:MAX_REASONS]:
+        if code == "ambiguous":
+            where = f"in {_plural(groups, 'ambiguous group')}, " if groups else ""
+            parts.append(f"{m:,} {where}where {'two' if groups and largest <= 2 else 'two or more'} new keys could be "
+                         f"the one old vote")
+        elif code in DECLINE_WORDS:
+            parts.append(f"{m:,} where {DECLINE_WORDS[code]}")
+        else:
+            parts.append(f"{m:,} with reason `{code}`")
+    if len(ranked) > MAX_REASONS:
+        parts.append(f"and {_plural(len(ranked) - MAX_REASONS, 'other reason')}")
+    return "; ".join(parts)
 
 
 def _note(sources, name, cfg):
