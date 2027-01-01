@@ -501,6 +501,18 @@ states:
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/mp-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
+      # Our MP committee-reports fix: upstream openstates/scrapers eb7fcdccb (pinned by digest) +
+      # scrapers/mp/bills.py from the patch entry's fix_commit. Stage 1 on Ida 2026-12-31: the same
+      # 368 bills; only `documents` differ (106 committee reports on 85 bills). Stays on GitHub's runner.
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:d7cdc79bd32ff9a5dc03cb7a3a98f9b77a3a5b5f843acd8764b3b158fd429e63
+      patch:
+        stage: running-patched
+        fixes: adds each bill's House and Senate committee reports, with links to their PDFs, to
+          the bill's documents
+        fork_branch: tamara-builds/openstates-scrapers:fix/mp-committee-reports
+        fix_commit: 'b05f6e1781020ac2513f45f1195ddca762b43d21'
+        base_upstream: '1945e4427f2e85d610bc7dc9e74adac886e61002'
+        since: '2027-01-01'
     old_repos:
       status: history
       data: govbot-history/mp-legislation-pre-fresh-2026-12-12
