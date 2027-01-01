@@ -389,6 +389,47 @@ class SaveScript(unittest.TestCase):
         listed = json.loads(self.repo.show("main", ".extraction_unavailable.json"))  # parses: no conflict markers
         self.assertIn(listed, ([{"bill_id": "HB1", "note": "their list"}], ours))  # one side: stale but valid
 
+    def assert_the_save_stops_on_a_failed_jq(self, server_file, message, our_file=None):
+        """The scraper writes server_file as HB1's metadata.json while this run stamps HB1 (our_file, if given, is
+        what this run committed instead). Two saves (a checkpoint's, then the last step's) each stop, push nothing
+        and leave nothing to stage."""
+        md = f"{BILLS}/HB1/metadata.json"
+        self.scraper_writes({md: server_file})
+        main = git(self.repo.bare, "rev-parse", "main")
+        ours = json.loads((self.ws / md).read_text())
+        ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z"}
+        write(self.ws / md, json.dumps(ours, indent=2) if our_file is None else our_file)
+        write(self.ws / BILLS / "HB1" / "substance.jsonl", '{"ours": 1}\n')
+        for attempt in (1, 2):
+            r = save(self.ws, self.view.git_dir)
+            self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+            self.assertIn(f"{message} {md}: jq failed", r.stdout)
+            self.assertIn("::error::main can't be merged", r.stdout)
+            self.assertNotIn("kept extract's stamp", r.stdout)
+            self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)  # nothing pushed
+            self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+                                               cwd=self.ws).returncode, 0)
+            self.assertEqual(git(self.ws, "status", "--porcelain", "--untracked-files=all"), "")
+            self.assertNotIn(".tmp", git(self.ws, "ls-files"))
+            self.assertFalse((self.ws / ".git" / "govbot-save-metadata.json").exists())
+        return md, ours
+
+    def test_a_stamp_that_cant_be_put_back_stops_the_save_and_leaves_nothing_to_stage(self):
+        # the server's metadata.json doesn't parse, so jq can't put extract's stamp back in it: the save used to
+        # go on, log the stamp as kept, push main without it, and leave metadata.json.tmp for the next save
+        md, ours = self.assert_the_save_stops_on_a_failed_jq('{"title": "A retitled bill",\n',
+                                                              "couldn't put extract's stamp back in")
+        self.assertEqual(json.loads(git(self.ws, "show", f"HEAD:{md}"))["_processing"], ours["_processing"])
+
+    def test_an_empty_server_file_stops_the_save_too(self):
+        # jq prints nothing for an empty file and, without -e, exits 0: an empty metadata.json would be pushed
+        md, ours = self.assert_the_save_stops_on_a_failed_jq("", "couldn't put extract's stamp back in")
+        self.assertEqual(json.loads(git(self.ws, "show", f"HEAD:{md}"))["_processing"], ours["_processing"])
+
+    def test_a_stamp_that_cant_be_read_from_our_side_stops_the_save_with_an_error(self):
+        self.assert_the_save_stops_on_a_failed_jq('{"title": "A retitled bill"}\n',
+                                                  "couldn't read extract's stamp from our", our_file="")
+
     def test_a_bill_deleted_on_main_stays_deleted(self):
         # a modify/delete conflict used to leave the merge open, and the next save brought
         # the bill back

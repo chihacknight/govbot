@@ -19,7 +19,8 @@
 #   top-level _processing); ours for
 #   substance.jsonl and .windycivi/; .extraction_unavailable.json rebuilt from the merged marks (it's rebuilt after
 #   every merge, conflict or not). Any other conflict, including a file deleted on one side (a bill removed
-#   from main while extract ran), stops the save with the merge aborted: a merge is never left open, and an
+#   from main while extract ran) or a metadata.json extract's stamp can't be put back in (jq fails: the server's
+#   file doesn't parse or is empty), stops the save with the merge aborted: a merge is never left open, and an
 #   open one is never committed. A merge this script started and couldn't end (killed) is marked in .git, and
 #   the next save aborts it; any other open merge stops the save.
 #
@@ -48,6 +49,7 @@ MERGE_MESSAGE="🔄 Auto-merge: kept scraper data + extraction metadata + substa
 EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable, substance_rebuild, substance_rebuild_failed}'
 
 MARK="$(git rev-parse --git-dir)/govbot-save-merge"  # the commit a merge save.sh started was merging in
+JQ_OUT="$(git rev-parse --git-dir)/govbot-save-metadata.json"  # resolve's jq writes here, outside the tree
 if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
   if [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$(git rev-parse MERGE_HEAD)" ] &&
      [ "$(head -1 "$(git rev-parse --git-dir)/MERGE_MSG" 2>/dev/null)" = "$MERGE_MESSAGE" ]; then
@@ -99,10 +101,18 @@ resolve() {
     esac
     case "$f" in
       */metadata.json)
-        ours=$(git show ":2:$f" | jq -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))")
+        # -e: jq exits non-zero when it prints nothing (an empty file), not only when the JSON doesn't parse
+        ours=$(git show ":2:$f" | jq -e -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))") ||
+          unresolved "couldn't read extract's stamp from our $f: jq failed"
         git checkout --theirs -- "$f"
         if [ "$ours" != "{}" ]; then  # extract's keys are ours as a whole: one we removed stays removed
-          jq --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild, .substance_rebuild_failed)) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+          # A jq that fails (the server's file doesn't parse, or is empty: -e) stops the save: the stamp is never
+          # lost silently. Its output goes in .git, never in the tree, so no half-written file can be staged.
+          if ! jq -e --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild, .substance_rebuild_failed)) + $ours)' "$f" > "$JQ_OUT"; then
+            rm -f "$JQ_OUT"
+            unresolved "couldn't put extract's stamp back in $f: jq failed"
+          fi
+          mv "$JQ_OUT" "$f"
           echo "  ✓ kept extract's stamp in $f"
         fi
         git add -- "$f" ;;
