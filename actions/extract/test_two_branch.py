@@ -14,6 +14,7 @@ import time
 from datetime import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -366,6 +367,27 @@ class SaveScript(unittest.TestCase):
         self.assertIn("main changed on the server with conflicts", r.stdout)
         self.assertEqual(self.pushed_list(), ["HB1", "HB2"])
         self.assertNotIn(b"their list", self.repo.show("main", ".extraction_unavailable.json"))
+
+    def test_a_conflict_on_the_list_with_a_failed_rebuild_still_commits_a_list_that_parses(self):
+        other = self.repo.checkout("other")
+        theirs = self.mark(other, "HB1", "2027-01-04T00:00:00Z")
+        theirs[".extraction_unavailable.json"] = json.dumps([{"bill_id": "HB1", "note": "their list"}]) + "\n"
+        self.scraper_writes(theirs)
+        for path, text in self.mark(self.ws, "HB2", "2027-01-05T00:00:00Z").items():
+            write(self.ws / path, text)
+        ours = [{"bill_id": "HB2", "note": "our list"}]  # as an earlier checkpoint of this run wrote it
+        write(self.ws / ".extraction_unavailable.json", json.dumps(ours) + "\n")
+        # a python3 whose list rebuild fails (killed, a full disk); everything else runs as usual
+        real = shutil.which("python3")
+        fake = self.root / "bin" / "python3"
+        write(fake, f'#!/bin/sh\ncase "$1" in *unavailable_list.py) exit 1 ;; esac\nexec "{real}" "$@"\n')
+        fake.chmod(0o755)
+        r = save(self.ws, self.view.git_dir, PATH=f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("main changed on the server with conflicts", r.stdout)
+        self.assertIn("::warning::couldn't rebuild .extraction_unavailable.json", r.stdout)
+        listed = json.loads(self.repo.show("main", ".extraction_unavailable.json"))  # parses: no conflict markers
+        self.assertIn(listed, ([{"bill_id": "HB1", "note": "their list"}], ours))  # one side: stale but valid
 
     def test_a_bill_deleted_on_main_stays_deleted(self):
         # a modify/delete conflict used to leave the merge open, and the next save brought

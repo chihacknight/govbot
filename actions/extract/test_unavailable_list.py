@@ -57,6 +57,13 @@ class UnavailableList(unittest.TestCase):
         self.assertEqual(U.write(self.repo), (1, True))
         self.assertEqual([e["bill_id"] for e in self.listed()], ["HB24-1"])
 
+    def test_the_list_is_moved_into_place_and_leaves_no_temporary_file(self):
+        self.bill("HB24-1", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"})
+        U.write(self.repo)
+        self.bill("HB24-2", {"reason": "dead_link", "checked_at": "2026-12-31T02:00:00Z"})
+        self.assertEqual(U.write(self.repo), (2, True))
+        self.assertEqual(sorted(p.name for p in self.repo.iterdir()), sorted(["country:us", U.FILE]))
+
     def test_paths_are_relative_to_the_repo(self):
         self.bill("HB24-1", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"})
         U.write(self.repo)

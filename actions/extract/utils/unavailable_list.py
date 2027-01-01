@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -37,8 +38,8 @@ GOOD = "text_extraction_latest_update"
 
 
 def _when(t):
-    """A stamp as a datetime, or None (parsed as in actions/substance/build.py current_unavailable). A stamp that
-    isn't a string (only hand-edited data) is None too, so it can't stop the rebuild."""
+    """A stamp as a datetime, or None. A string is parsed as in actions/substance/build.py current_unavailable; a
+    stamp that isn't a string (only hand-edited data) is None here, so it can't stop the rebuild."""
     if not isinstance(t, str):
         return None
     try:
@@ -102,8 +103,11 @@ def write(repo: Path) -> tuple[int, bool]:
         target.unlink(missing_ok=True)
         return 0, existed
     text = json.dumps(entries, indent=2, ensure_ascii=False) + "\n"
-    if not existed or target.read_text(encoding="utf-8") != text:
-        target.write_text(text, encoding="utf-8")
+    if not existed or target.read_bytes() != text.encode("utf-8"):
+        # Written beside it and moved in: a run killed or a disk full midway leaves the old list, never half a new one
+        tmp = target.with_name(target.name + ".tmp")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, target)
     return len(entries), existed
 
 

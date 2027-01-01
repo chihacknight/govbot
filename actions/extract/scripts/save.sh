@@ -123,7 +123,12 @@ resolve() {
     esac
     unresolved "conflicts"
   fi
-  [ -z "$list" ] || relist
+  if [ -n "$list" ]; then
+    # One valid side first (in a modify/delete the worktree already holds it): a rebuild that fails then leaves
+    # a stale list, never one with conflict markers.
+    git checkout -q --theirs -- "$LIST" 2>/dev/null || true
+    relist
+  fi
   git commit -q --no-edit -m "$MERGE_MESSAGE"
   rm -f "$MARK"
 }
