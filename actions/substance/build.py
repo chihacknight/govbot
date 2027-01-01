@@ -529,7 +529,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                     continue
                 cav = ["state_mislabels"] if s != "state_summary" else []
                 # label_from_note: the note is the label ("summary"). label_with_note: the label, then the note in
-                # brackets, for a note that alone would read as something else (usa's is the version's stage,
+                # parentheses, for a note that alone would read as something else (usa's is the version's stage,
                 # "Introduced in Senate": "CRS summary (Introduced in Senate)").
                 note = a.get("note") or ""
                 if sp.get("label_with_note"):
