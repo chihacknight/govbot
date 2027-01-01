@@ -474,18 +474,56 @@ class VoteLogTests(Tmp):
                 both = self.add_votes_noting([vote(dedupe_key=old), vote(dedupe_key=new)], seen="2026-09-30T10:00:00+00:00")
                 self.assertEqual(self.likely(both), [])
 
-    def test_the_log_is_main_s_whatever_is_noted(self):
-        # The same nights with findings on and off write the same bytes.
-        nights = [[vote(dedupe_key=self.NJ)], [vote(dedupe_key=self.NJ_D, counts=self.FIX)],
-                  [vote(dedupe_key=self.PR)], [vote(dedupe_key=self.PR + "-0003"), vote(dedupe_key=self.PR + "-0003")]]
-        written = []
+    def test_noting_changes_no_byte_of_the_log(self):
+        # The same nights, with findings on and off, write the same bytes, and both rules run in them.
+        other = dict(motion="Third reading", counts=(("yes", 30), ("no", 1)))
+        nights = [[vote(dedupe_key=self.NJ), vote(dedupe_key=self.PR, **other)],
+                  [vote(dedupe_key=self.NJ_D, counts=self.FIX), vote(dedupe_key=self.PR + "-0003", **other)],
+                  [vote(dedupe_key=self.NJ_D, counts=self.FIX), vote(dedupe_key=self.PR + "-0003", **other),
+                   vote(dedupe_key=self.PR + "-0003", **other)]]
+        written, noted = [], []
         for noting in (True, False):
             (self.bill / L.VOTE_EVENT_LOG_FILE).unlink(missing_ok=True)
+            found = [] if noting else None
             for i, night in enumerate(nights):
-                seen = f"2026-09-{10 + i}T10:00:00+00:00"
-                L.append_votes(self.bill, [L.vote_event_line(v, seen) for v in night], None, findings=[] if noting else None)
+                L.append_votes(self.bill, [L.vote_event_line(v, f"2026-09-{10 + i}T10:00:00+00:00") for v in night], None, findings=found)
             written.append((self.bill / L.VOTE_EVENT_LOG_FILE).read_bytes())
+            noted.append(found)
         self.assertEqual(written[0], written[1])
+        self.assertEqual(sorted(f["rule"] for f in noted[0]), ["added_day", "added_part"])
+
+    def test_a_likely_rename_names_every_old_id_the_new_id_the_path_and_the_night(self):
+        self.add_votes_noting([vote(dedupe_key=self.NJ)])
+        [found] = self.add_votes_noting([vote(dedupe_key=self.NJ_D)], seen=SEEN_2)
+        got = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
+        self.assertEqual((found["kind"], found["old_ids"], found["new_id"], found["first_seen"], found["path"]),
+                         ("likely_rename", [got[0]["id"]], got[1]["id"], SEEN_2, "bill"))
+
+    def test_a_corrected_dated_key_with_a_numbered_twin_is_no_likely_rename(self):
+        # Which of the two is the old vote corrected can't be told: K_D may be a new roll call, and K_D_2 the old
+        # vote corrected.
+        corrected = [dict(self.X[0], voter_name="Anderson Jr.")]
+        self.add_votes_noting([vote(dedupe_key=self.NJ, rows=self.X)])
+        found = self.add_votes_noting([vote(dedupe_key=self.NJ_D, rows=self.Y), vote(dedupe_key=self.NJ_D + "_2", rows=corrected)], seen=SEEN_2)
+        self.assertEqual(self.likely(found), [])
+
+    def test_a_dated_key_on_another_motion_is_no_likely_rename(self):
+        # A partial scrape: the old vote is missing, and a new roll call of that day has a dated key.
+        self.add_votes_noting([vote(dedupe_key=self.NJ, rows=self.X)])
+        self.assertEqual(self.likely(self.add_votes_noting([vote(dedupe_key=self.NJ_D, rows=self.Y, motion="Other motion")], seen=SEEN_2)), [])
+
+    def test_two_identical_dated_keys_are_no_likely_rename(self):
+        # The same as added_part: two new keys identical to one old vote.
+        self.add_votes_noting([vote(dedupe_key=self.NJ)])
+        self.assertEqual(self.likely(self.add_votes_noting([vote(dedupe_key=self.NJ_D), vote(dedupe_key=self.NJ_D + "_3")], seen=SEEN_2)), [])
+
+    def test_a_version_the_failure_table_flags_is_not_scraped(self):
+        # TN's empty roll call: tonight's copy of the old key is a failed scrape, not the old key still scraped.
+        self.add_votes([vote(dedupe_key=self.NJ)], state="tn")
+        findings = []
+        L.append_votes(self.bill, [L.vote_event_line(v, SEEN_2) for v in (vote(dedupe_key=self.NJ, rows=[]), vote(dedupe_key=self.NJ_D))],
+                       "tn", findings=findings)
+        self.assertEqual(self.likely(findings), [("added_day", "identical", self.NJ, self.NJ_D)])
 
     def test_two_roll_calls_on_one_motion_are_two_votes(self):
         # PA HB 1549: roll calls 649 and 650 on the same tabling motion, same time.

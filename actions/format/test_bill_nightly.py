@@ -418,14 +418,52 @@ class VoteKeys(Nights):
         self.assertNotIn("::warning::", out)
         self.assertEqual(len(report), 2)
 
-    def test_likely_renames_get_one_line_per_night(self):
-        likely = [{**self.renamed(f"HB{n}"), "rule": "added_day", "vote": "identical"} for n in range(1, 3886)]
-        out, report = self.finish(self.days_ago(0), likely + [self.renamed("HB9999")])
+    def likely(self, bill, rule="added_day"):
+        return {"kind": "likely_rename", "bill": bill, "path": f"country:us/state:il/sessions/104th/bills/{bill}",
+                "id": "x", "old_ids": ["x"], "new_id": "x~1", "old_key": "K", "new_key": "K_2026-02-05",
+                "rule": rule, "vote": "identical", "first_seen": "2026-12-16T00:43:28+00:00"}
+
+    def renames(self):
+        path = self.errors.parent / G.RENAMES_FILE
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def test_likely_renames_get_one_line_per_night_and_a_count_per_rule(self):
+        night = self.days_ago(0)
+        found = [self.likely(f"HB{n}") for n in range(1, 61)] + [self.likely("SB1", "added_part"), self.renamed("HB9999")]
+        out, report = self.finish(night, found)
         self.assertEqual(out.count("likely vote-key renames"), 1)
-        self.assertIn("::warning::3885 likely vote-key renames in IL tonight; relabel to fix", out)
-        self.assertIn("3886 IL vote(s) tonight show renamed_key", out)
-        out, _ = self.finish(self.days_ago(0, hour=18), [self.renamed("HB1")])
+        self.assertIn("::warning::At least 61 likely vote-key renames in IL tonight (61 new in .windycivi/vote_key_renames.jsonl); "
+                      "the one-time relabel (not built yet) will fix them", out)
+        # Their own kind: main's renamed_key findings keep their own 50.
+        self.assertIn({**self.renamed("HB9999"), "state": "il", "night": night}, report)
+        self.assertIn({"kind": "likely_rename", "rule": "added_day", "count": 60, "state": "il", "night": night}, report)
+        self.assertIn({"kind": "likely_rename", "rule": "added_part", "count": 1, "state": "il", "night": night}, report)
+        self.assertIn({"kind": "likely_rename", "more": 11, "state": "il", "night": night}, report)
+
+    def test_the_renames_file_keeps_every_pair_once_and_forever(self):
+        self.finish(self.days_ago(30), [self.likely(f"HB{n}") for n in range(1, 61)])  # no cap
+        entries = self.renames()
+        self.assertEqual(len(entries), 60)
+        self.assertEqual({k: entries[0][k] for k in ("path", "bill", "session", "old_key", "new_key", "rule", "vote", "night", "old_ids", "new_id", "state")},
+                         {"path": "country:us/state:il/sessions/104th/bills/HB1", "bill": "HB1", "session": "104th", "old_key": "K",
+                          "new_key": "K_2026-02-05", "rule": "added_day", "vote": "identical", "night": "2026-12-16T00:43:28Z",
+                          "old_ids": ["x"], "new_id": "x~1", "state": "il"})
+        raw = (self.errors.parent / G.RENAMES_FILE).read_bytes()
+        # A re-run of that scrape, a re-format of it later, and quiet nights add nothing and remove nothing (no
+        # expiry: the pair is pending until the relabel lists it).
+        out, _ = self.finish(self.days_ago(30), [self.likely(f"HB{n}") for n in range(1, 61)])
+        self.assertIn("(0 new in", out)
+        self.finish(self.days_ago(1), [self.likely("HB1")])
+        self.finish(self.days_ago(0), [])
+        self.assertEqual((self.errors.parent / G.RENAMES_FILE).read_bytes(), raw)
+        # A new pair is appended after the others.
+        self.finish(self.days_ago(0, hour=18), [self.likely("HB61")])
+        self.assertEqual([e["bill"] for e in self.renames()][-2:], ["HB60", "HB61"])
+
+    def test_no_likely_rename_no_file(self):
+        out, _ = self.finish(self.days_ago(0), [self.renamed("HB1")])
         self.assertNotIn("likely vote-key renames", out)
+        self.assertFalse((self.errors.parent / G.RENAMES_FILE).exists())
 
     def test_old_findings_age_out(self):
         self.finish(self.days_ago(8), [self.renamed("HB1")])

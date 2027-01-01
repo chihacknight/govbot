@@ -37,6 +37,7 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │   │   ├── text_extraction_errors/          # Text extraction failures
 │   │   ├── event_archive/                   # Events pending bill linkage
 │   │   └── orphaned_placeholders_tracking.json
+│   ├── vote_key_renames.jsonl               # Likely vote-key renames, kept until relabelled (only if any)
 │   ├── bill_session_mapping.json            # Bill-to-session mappings
 │   ├── sessions.json                        # Session metadata
 │   └── latest_timestamp_seen.txt            # Last processed timestamp
@@ -387,7 +388,15 @@ place on the bill's page (`#0`, `#1`...), which moves, so it is not used. NY's h
 "Vote N", the vote's place among the day's votes, and could move the same way (not seen
 yet). The writer notes both risks, a key renamed on the same website (which the rule would
 split) and a key that now names another vote, in `.windycivi/errors/vote_key_changes.json`
-for the daily digest. Otherwise the same
+for the daily digest. A key renamed within its form by adding to it is a **likely rename**: a logged key
+plus the vote's own day (`added_day`, NJ 2026-12: `…_SLA` became `…_SLA_2026-02-05`, the vote identical
+or corrected in the same motion and chamber) or plus a separated part (`added_part`, PR 2026-12-29:
+`…#29083` became `…#29083-0003`, the vote identical), when the old key is gone from that night's whole
+scrape. It is logged as a new vote like any other key (readers read it twice), noted as `likely_rename`
+there (with a count per rule per night), and kept in `.windycivi/vote_key_renames.jsonl`: one line per pair
+(`path`, `bill`, `session`, `old_key`, `new_key`, `rule`, `vote` = `identical` or `differs`, `night` in UTC,
+`old_ids` = every id under the old key, `new_id`, `state`), never capped, expired or removed, for a one-time
+relabel of the log; a pair is pending until the relabel lists it in `.windycivi/relabels/`. Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
 committee vote and the floor vote one id; the day, not the time, since Congress corrected a
