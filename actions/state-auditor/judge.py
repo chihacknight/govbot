@@ -1074,8 +1074,9 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
     under the new one and readers read it twice, until the one-time relabel of that repo, which runs on Tamara's OK.
     Two items, one at a time: `vote_keys:` while plain pairs are pending (the pairs a person decides named in its line),
     and `vote_keys_ambiguous:` while only pairs a person decides are left (ones a relabel declined, with their reasons,
-    and ambiguous groups: never a relabel OK), so plain pairs coming back after that post as new or Back. Open while any is pending, so the same pairs the next night are the same item; it clears only
-    when none is, and one back within same_item_within_runs runs is "Back" (the general rule). A read that failed, or
+    and ambiguous groups with a candidate not relabelled or kept: never a relabel OK), so plain pairs coming back
+    after that post as new or Back. Open while any is left, so the same pairs the next night are the same item; it
+    clears only when none is, and one back within same_item_within_runs runs is "Back" (the general rule). A read that failed, or
     the renames file gone while an item is open (it is never removed, so that isn't a relabel), keeps the item as it
     was; no renames file and no item open is nothing."""
     for r in repos:
@@ -1105,10 +1106,11 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
         why = ", ".join(f"{m:,} {DECLINE_WORDS.get(w, w.replace('_', ' '))}"
                         for w, m in sorted(reasons.items(), key=lambda wm: (-wm[1], wm[0])))
         rules = sorted({rule for by_rule in pending.values() for rule in by_rule})
-        done = f"; {vk['relabelled']:,} of {vk['pairs']:,} relabelled" if vk.get("relabelled") else ""
+        done = (f"; {vk['relabelled']:,} of {vk['pairs']:,} relabelled" + (" or kept" if vk.get("kept") else "")
+                if vk.get("relabelled") else "")
         decide = (f"the declined lines in {RELABELS_DIR}/ (each with its `reason`) and the ambiguous groups in "
                   f"{RENAMES_FILE} (their `new_keys` are the candidates): a person decides which are the same roll "
-                  f"call and which are roll calls of their own, and a later relabel lists the renames")
+                  f"call and which are roll calls of their own; a later manifest lists each as relabelled or kept")
         since = min(list(pending) + list(person))
         if n:
             candidate(keys[0], repo=key, name=name, kind="vote_key_renames", since=since, count=n + p,
