@@ -72,6 +72,10 @@
  },
  "tx": {
   "checked_on": "892",
+  "rebuild": {
+   "*": "",
+   "90R": "2027-01-01-tx-map-text"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -111,6 +115,10 @@
  },
  "nh": {
   "checked_on": "2026",
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-nh-map-text"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -143,6 +151,10 @@
  },
  "wy": {
   "checked_on": "2026",
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-wy-map-text"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -933,6 +945,66 @@
   },
   "text_notes": {
    "xml": "Utah marks the words a bill deletes with ea=\"erase\" on an <amend> element, and new words with ea=\"amend\". govbot's check for deleted words doesn't look for these marks, so every XML version is marked as having deleted and new words run together ('deleted_words_unmarked'), even one that deletes none. Read the original to tell them apart."
+  }
+ },
+ "az": {
+  "rebuild": {
+   "*": "",
+   "58th-1st-regular": "2027-01-01-az-map-text"
+  }
+ },
+ "ca": {
+  "rebuild": {
+   "*": "",
+   "20272028": "2027-01-01-ca-map-text"
+  }
+ },
+ "de": {
+  "rebuild": {
+   "*": "",
+   "154": "2027-01-01-de-map-text"
+  }
+ },
+ "fl": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-fl-map-text"
+  }
+ },
+ "ia": {
+  "rebuild": {
+   "*": "",
+   "2027-2028": "2027-01-01-ia-map-text"
+  }
+ },
+ "in": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-in-map-text"
+  }
+ },
+ "mo": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-mo-map-text"
+  }
+ },
+ "tn": {
+  "rebuild": {
+   "*": "",
+   "115": "2027-01-01-tn-map-text"
+  }
+ },
+ "va": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-va-map-text"
+  }
+ },
+ "wa": {
+  "rebuild": {
+   "*": "",
+   "2027-2028": "2027-01-01-wa-map-text"
   }
  }
 }
