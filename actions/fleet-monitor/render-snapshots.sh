@@ -720,9 +720,9 @@ EOF
 # per-job .txt only, step folders ignored), parse GitHub's RFC3339 line-timestamp
 # prefix (incl. a 7-digit fractional part and trailing Z), drop
 # ##[group]/##[endgroup] noise, apply the volume policy (full logs for a failure,
-# the last ~100 lines for a success), advance the per-repo/workflow watermark only
-# across contiguous shipped runs (an in-progress run or a failed archive fetch
-# halts advance so the run retries next sweep), bound a cold start to a 24h
+# the last ~100 lines for a success), keep an in-progress run or a failed
+# archive fetch waiting beside the per-repo/workflow watermark (so the run retries
+# next sweep and blocks no other), bound a cold start to a 24h
 # look-back, and never raise per repo.
 pipenv run python3 - <<'EOF'
 import io, zipfile
@@ -813,7 +813,7 @@ def runs_mix(o, r, w):
 b3, wm3, _ = harvest_logs(juris, {"o/r/w.yml": 10}, runs_mix,
                           lambda o, r, i: zip_of({"1.txt": "2026-07-21T11:30:00.0000000Z x\n"}), NOW)
 assert {e["metadata"]["run_id"] for b in b3 for e in b["entries"]} == {"11"}, "only the new completed run ships"
-assert wm3 == {"o/r/w.yml": 11}, "watermark not advanced past the in-progress run"
+assert wm3 == {"o/r/w.yml": 11, "o/r/w.yml#12": "2026-07-21T11:45:00Z"}, "the in-progress run waits"
 
 def runs_hist(o, r, w):
     return [{"id": 1, "status": "completed", "conclusion": "failure",
@@ -830,23 +830,30 @@ def boom(o, r, i):
     raise RuntimeError("archive 500")
 b6, wm6, e6 = harvest_logs(juris, {}, runs_hist, boom, NOW)
 assert b6 == [] and e6 and "archive 500" in e6[0], (b6, e6)
-assert wm6.get("o/r/w.yml", 0) == 0, "watermark held below a run whose archive fetch failed"
+assert wm6.get("o/r/w.yml", 0) == 0, "a run whose archive fetch failed is not marked shipped"
 
-# Two recent runs of one workflow, the older one's download fails: the newer one,
-# which would work, must not ship and move the watermark past the failed one. Next
-# sweep both ship, in order.
+# Two recent runs of one workflow, the older one's download fails: the newer one
+# ships, and the watermark it moves must not skip the failed one. That one waits and
+# ships next sweep, and only that one.
 def runs_two(o, r, w):
     return [{"id": i, "status": "completed", "conclusion": "success",
              "created_at": f"2026-07-21T0{i}:00:00Z", "html_url": "u"} for i in (8, 9)]
 def boom_8(o, r, i):
     return boom(o, r, i) if i == 8 else zip_of({"1.txt": "x\n"})
-b_held, wm_held, e_held = harvest_logs(juris, {"o/r/w.yml": 7}, runs_two, boom_8, NOW)
-assert b_held == [] and wm_held == {"o/r/w.yml": 7}, (b_held, wm_held)
-assert len(e_held) == 1 and "run 8: archive 500" in e_held[0], e_held
-b_next, wm_next, e_next = harvest_logs(juris, wm_held, runs_two, lambda o, r, i: zip_of({"1.txt": "x\n"}), NOW)
-assert [e["metadata"]["run_id"] for e in b_next[0]["entries"]] == ["8", "9"], b_next
-assert wm_next == {"o/r/w.yml": 9} and e_next == [], (wm_next, e_next)
-print("✓ harvester: a failed download holds the newer runs of its workflow, and both ship next sweep")
+def shipped(batches):
+    return [e["metadata"]["run_id"] for b in batches for e in b["entries"]]
+b_one, wm_one, e_one = harvest_logs(juris, {"o/r/w.yml": 7}, runs_two, boom_8, NOW)
+assert shipped(b_one) == ["9"], b_one
+assert wm_one == {"o/r/w.yml": 9, "o/r/w.yml#8": "2026-07-21T08:00:00Z"}, wm_one
+assert len(e_one) == 1 and "run 8: archive 500" in e_one[0], e_one
+b_next, wm_next, e_next = harvest_logs(juris, wm_one, runs_two, lambda o, r, i: zip_of({"1.txt": "x\n"}), NOW)
+assert shipped(b_next) == ["8"] and wm_next == {"o/r/w.yml": 9} and e_next == [], (b_next, wm_next, e_next)
+print("✓ harvester: a failed download blocks nothing and is not skipped: it ships next sweep")
+
+# A run listed twice (a new run started while we paged) ships once.
+b_dup, _, _ = harvest_logs(juris, {"o/r/w.yml": 7}, lambda *a: runs_two(*a) * 2,
+                           lambda o, r, i: zip_of({"1.txt": "x\n"}), NOW)
+assert shipped(b_dup) == ["8", "9"], b_dup
 
 # The look-back bounds every sweep, not just a cold start: with a warm watermark,
 # a new-by-id run created outside the window is skipped by the same policy the
@@ -905,21 +912,23 @@ def sweep(watermarks, budget):
     return asked, marks, errors, notes
 
 asked, marks, errors, notes = sweep({}, 2)
-assert asked == [1, 2] and marks == {"o/a/w.yml": 1, "o/b/w.yml": 2}, (asked, marks)
+assert asked == [1, 2] and marks == {
+    "o/a/w.yml": 1, "o/a/w.yml#4": "2026-07-21T09:00:00Z",
+    "o/b/w.yml": 2, "o/b/w.yml#3": "2026-07-21T03:00:00Z"}, (asked, marks)
 assert errors == [] and notes == ["2 run(s) wait for the next sweep: GitHub request budget "
                                   "exhausted, oldest finished 2026-07-21T03:00:00Z"], (errors, notes)
 asked, marks, errors, notes = sweep(marks, 2)
 assert asked == [3, 4] and marks == {"o/a/w.yml": 4, "o/b/w.yml": 3}, "the next sweep catches up"
 assert errors == [] and notes == [], (errors, notes)
 asked, marks, errors, notes = sweep({}, 1)
-assert asked == [1] and marks == {"o/a/w.yml": 1} and notes == [], (asked, marks, notes)
+assert asked == [1] and marks["o/a/w.yml"] == 1 and notes == [], (asked, marks, notes)
 assert len(errors) == 1 and "3 run(s)" in errors[0] and "may be lost" in errors[0], errors
 print("✓ harvester: a spent budget ships the oldest runs first; waiting runs are a note, or an error once at risk")
 EOF
 
 # Runs that take longer than the 24-hour window, or longer than the runs after them:
 # each ships once, when it has finished, and holds up nothing meanwhile. The window
-# goes by when a run finished; what the watermark passed waits beside it ("#" entries).
+# goes by when a run finished; what was seen and not shipped waits in a "#" entry.
 pipenv run python3 - <<'EOF'
 import io, json, tempfile, zipfile
 from datetime import datetime, timedelta, timezone
@@ -939,14 +948,14 @@ with zipfile.ZipFile(buf, "w") as archive:
 def iso(hour):
     return (START + timedelta(hours=hour)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-def sweep(hour, marks, spans, budget=99, broken=()):
+def sweep(hour, marks, spans, budget=99, broken=(), unlisted=()):
     """One sweep at ``hour``; ``spans`` is {run id: (created, finished)} in hours."""
     asked, notes = [], []
     def runs(org, repo, workflow):
         return [{"id": i, "created_at": iso(a), "updated_at": iso(min(b, hour)),
                  "status": "completed" if b <= hour else "in_progress",
                  "conclusion": "cancelled" if b <= hour else None}
-                for i, (a, b) in spans.items() if a <= hour]
+                for i, (a, b) in spans.items() if a <= hour and i not in unlisted]
     def fetch(org, repo, run_id):
         if len(asked) == budget:
             raise BudgetExhausted("spent")
@@ -961,27 +970,49 @@ def sweep(hour, marks, spans, budget=99, broken=()):
 # Run 1 takes 47 hours. Run 2 starts later and ships at once; run 1 ships once it is done.
 spans = {1: (0, 47), 2: (20, 21), 3: (46, 46.5)}
 asked, marks, errors, notes = sweep(22, {}, spans)
-assert asked == [2] and marks == {KEY: 2, f"{KEY}#1": 0}, (asked, marks)
+assert asked == [2] and marks == {KEY: 2, f"{KEY}#1": iso(0)}, (asked, marks)
 assert sweep(30, marks, spans)[:2] == ([], marks), "still running: nothing ships, still remembered"
 asked, marks, errors, notes = sweep(48, marks, spans)
 assert asked == [3, 1] and marks == {KEY: 3}, ("first finished ships first", asked, marks)
 assert sweep(49, marks, spans)[:2] == ([], {KEY: 3}), "no run ships twice"
 assert errors == [] and notes == [], (errors, notes)
 
-# With nothing after it, a day-long run needs no waiting entry: its id is past the watermark.
-assert sweep(25, {KEY: 0}, {1: (0, 24)})[:2] == ([1], {KEY: 1})
+# The first run of a workflow waits too, with nothing after it.
+asked, marks, _, _ = sweep(5, {}, {1: (0, 24)})
+assert asked == [] and marks == {f"{KEY}#1": iso(0)}, (asked, marks)
+assert sweep(25, marks, {1: (0, 24)})[:2] == ([1], {KEY: 1})
 
-# A spent budget or a failed download leaves the long run remembered, not skipped.
-waiting = {KEY: 2, f"{KEY}#1": 0}
+# GitHub leaves the waiting run out of one listing, empty or partial: it keeps waiting,
+# and ships once it is listed again. An entry holding 0 has no creation time, so it
+# counts from now on.
+waiting = {KEY: 2, f"{KEY}#1": iso(0)}
+for unlisted in ((1, 2, 3), (1,)):
+    for before in (waiting, {KEY: 2, f"{KEY}#1": 0}):
+        asked, marks, errors, notes = sweep(46, before, spans, unlisted=unlisted)
+        since = iso(0) if before is waiting else iso(46)
+        assert (asked, errors, notes) == ([], [], []), (asked, errors, notes)
+        assert marks[f"{KEY}#1"][:19] == since[:19] and marks[KEY] == 2, marks
+        asked, marks, errors, notes = sweep(48, marks, spans)
+        assert asked == [3, 1] and marks == {KEY: 3} and notes == [], (asked, marks, notes)
+# Unlisted for good: given up on after 72 hours, and said so once.
+asked, marks, _, notes = sweep(71, waiting, {})
+assert marks == waiting and notes == [], (marks, notes)
+asked, marks, _, notes = sweep(73, marks, {})
+assert marks == {KEY: 2} and notes == ["o/r run 1: given up on, its logs were never sent"], (marks, notes)
+
+# A spent budget or a failed download leaves the long run waiting, not skipped.
 asked, marks, _, notes = sweep(48, waiting, spans, budget=1)
-assert asked == [3] and marks == {KEY: 3, f"{KEY}#1": 0} and "1 run(s) wait" in notes[0], (asked, marks, notes)
+assert asked == [3] and marks == {KEY: 3, f"{KEY}#1": iso(0)} and "1 run(s) wait" in notes[0], (asked, marks, notes)
 asked, marks, errors, _ = sweep(48, waiting, {1: (0, 47), 2: (20, 21), 3: (46, 47.5)}, broken=(1,))
-assert asked == [] and marks == waiting and "run 1: archive 500" in errors[0], (asked, marks, errors)
+assert asked == [3] and marks == {KEY: 3, f"{KEY}#1": iso(0)} and "run 1: archive 500" in errors[0], (asked, marks, errors)
 
 # A run that is never done is dropped after 72 hours, and said so once.
-asked, marks, errors, notes = sweep(73, {KEY: 2, f"{KEY}#1": 0}, {1: (0, 999)})
-assert (asked, marks, errors) == ([], {KEY: 2}, []), (asked, marks, errors)
-assert notes == ["o/r run 1: given up on, its logs were never sent"], notes
+# That holds for the newest run as well, which no later run has passed.
+for last in (2, 0):
+    asked, marks, errors, notes = sweep(73, {KEY: last, f"{KEY}#1": iso(0)}, {1: (0, 999)})
+    assert (asked, marks, errors) == ([], {KEY: last}, []), (asked, marks, errors)
+    assert notes == ["o/r run 1: given up on, its logs were never sent"], notes
+    assert sweep(73.5, marks, {1: (0, 999)})[3] == [], "said once"
 
 # GitHub touches updated_at when logs expire after 90 days: that run is not new.
 assert sweep(0, {}, {1: (-24 * 90, -1)})[:2] == ([], {}), "an old run with expired logs must not be fetched"
