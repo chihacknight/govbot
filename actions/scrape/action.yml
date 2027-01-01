@@ -251,9 +251,11 @@ runs:
               retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
             fi
           fi
+          # --clobber: a try that failed partway may leave its own half-uploaded incoming- behind;
+          # without it, the next try would stop on "already exists".
           mkdir -p "$RUNNER_TEMP/nightly-incoming"
           cp "$TGZ" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
-          retry gh release upload nightly --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
+          retry gh release upload nightly --clobber --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
           new="$(asset_id "incoming-$name" uploaded)"
           if [ -z "$new" ]; then
             echo "::error::incoming-$name isn't on the nightly release after its upload; the old $name stays"; exit 1

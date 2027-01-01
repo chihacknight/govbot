@@ -27,7 +27,9 @@ FINAL_IF="$(grep -A1 -F -- "- name: Fail the job if the nightly release wasn't u
 # The fake gh. State in $FAKE: `exists` when the release exists; assets/<id>.name, .data and .state.
 # FAIL_READ=1: reading the release answers HTTP 502. FAIL_READS_FROM=<n>: the nth read and every
 # later one answer 502. FLAKY_READ=1: only the first read answers 502. BAD_JSON=1: reads answer 200
-# with an error object, not a release. FAIL_UPLOAD=1: the upload fails.
+# with an error object, not a release. FAIL_UPLOAD=1: the upload fails. STARTER_ONCE=1: the first
+# upload fails partway and leaves a starter asset. Like gh, an upload onto an existing name fails
+# unless --clobber is given.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -67,7 +69,19 @@ case "$1 $2" in
     touch "$FAKE/exists"; add_asset "${@: -1}" ;;
   "release upload")
     [ -z "${FAIL_UPLOAD:-}" ] || { echo "upload failed: HTTP 500" >&2; exit 1; }
-    add_asset "${@: -1}" ;;
+    f="${@: -1}"; an="$(basename "$f")"
+    for e in "$FAKE"/assets/*.name; do
+      [ -e "$e" ] && [ "$(cat "$e")" = "$an" ] || continue
+      case " $* " in
+        *" --clobber "*) rm -f "$e" "${e%.name}.data" "${e%.name}.state" ;;
+        *) echo "asset under the same name already exists: $an" >&2; exit 1 ;;
+      esac
+    done
+    add_asset "$f"
+    if [ -n "${STARTER_ONCE:-}" ] && [ ! -e "$FAKE/starter_done" ]; then
+      touch "$FAKE/starter_done"; echo starter > "$FAKE/assets/$(cat "$FAKE/next_id").state"
+      echo "upload failed partway: HTTP 502" >&2; exit 1
+    fi ;;
   "release delete")
     rm -rf "$FAKE/exists" "$FAKE/assets"; mkdir -p "$FAKE/assets" ;;
   *) echo "fake gh: unexpected: $*" >&2; exit 2 ;;
@@ -81,7 +95,7 @@ run_case() {  # <case> [existing asset names, or "-"...] -> exit code in $CODE, 
   for a in "$@"; do  # "-": the release exists with no asset
     touch "$FAKE/exists"; [ "$a" = - ] && continue
     local an="${a%%:*}" ast=""; [ "$an" = "$a" ] || ast="${a#*:}"
-    echo "old $an" > "$d/$an"; (FAIL_UPLOAD= FAIL_READ= PATH="$TMP/bin:$PATH" gh release upload nightly "$d/$an" >/dev/null)
+    echo "old $an" > "$d/$an"; (FAIL_UPLOAD= FAIL_READ= STARTER_ONCE= PATH="$TMP/bin:$PATH" gh release upload nightly "$d/$an" >/dev/null)
     [ -z "$ast" ] || echo "$ast" > "$FAKE/assets/$(cat "$FAKE/next_id").state"
   done
   rm -f "$FAKE/reads"
@@ -171,6 +185,14 @@ run_case starter incoming-scrape-snapshot-nightly.tgz:starter
 expect "step succeeds" "$CODE" 0
 expect "no failure mark" "$(marked)" 0
 expect "the starter isn't renamed into place: one asset" "$(names)" "scrape-snapshot-nightly.tgz"
+expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
+
+echo "The first upload fails partway and leaves a starter; the retry replaces it (--clobber)"
+STARTER_ONCE=1 run_case starter_retry scrape-snapshot-nightly.tgz
+expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
+expect "the failed try is in the log" "$(grep -c 'try 1 of 3' "$LOG")" 1
+expect "one asset, no starter left" "$(names)" "scrape-snapshot-nightly.tgz"
 expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
 
 echo "The release answers with something that isn't a list of assets"
