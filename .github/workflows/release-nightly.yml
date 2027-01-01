@@ -301,7 +301,8 @@ jobs:
           mkdir -p incoming
           for f in release_files/*; do cp "$f" "incoming/incoming-$(basename "$f")"; done
           gh release upload nightly incoming/*
-          gh release edit nightly --prerelease
+          # --draft=false: if only a leftover draft exists, publish it, or the lookups below 404.
+          gh release edit nightly --prerelease --draft=false
           swap() {
             name="$1"
             # REST asset id (numeric); `gh release view` only gives the GraphQL node id.
