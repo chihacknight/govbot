@@ -1,5 +1,5 @@
 {
- "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label. text_notes explain a format's known problems in words; text_caveats name the same problems as caveat codes (build.py CAVEATS), so they are never only a note. cite: what the part before 'split' must start with to be kept apart as the statute cite (IL's appropriation synopses have no cite; their first sentence is the summary's). expected_repeats: texts known to repeat across bills (check.py lists them as expected, with this pattern and why, instead of flagging them). placeholder_text: a notice the state's page shows instead of the text (a pattern per format); a version whose saved text matches it is tried_failed / placeholder_only, not have, and its PDF is pointed to. checked_on: the session someone checked the settings against; they apply to every session of the state, and lines for another session say so (sessions.py). earlier_scrape names the one session its raw commit is for. fields.citations: one line listing the bill's cites, each once, in their order; 'types' keeps only those citation_type values (e.g. [\"proposed\"]). A state with no entry gets empty settings.",
+ "_about": "Per-state settings for the per-bill evidence file (prototype, 2026-11-29). Says which OpenStates field, document or block of bill text counts as which source, so the program never trusts a field name. Sources the settings don't mention get one status line from source_map.csv. Regexes are Python, matched against the note/label. text_notes explain a format's known problems in words; text_caveats name the same problems as caveat codes (build.py CAVEATS), so they are never only a note. cite: what the part before 'split' must start with to be kept apart as the statute cite (IL's appropriation synopses have no cite; their first sentence is the summary's). expected_repeats: texts known to repeat across bills (check.py lists them as expected, with this pattern and why, instead of flagging them). placeholder_text: a notice the state's page shows instead of the text (a pattern per format); a version whose saved text matches it is tried_failed / placeholder_only, not have, and its PDF is pointed to. checked_on: the session someone checked the settings against; they apply to every session of the state, and lines for another session say so (sessions.py). earlier_scrape names the one session its raw commit is for. fields.citations: one line listing the bill's cites, each once, in their order; 'types' keeps only those citation_type values (e.g. [\"proposed\"]). A state with no entry, or an entry with only a rebuild token, has no settings: its title, subjects and abstracts are read by their names (sessions.py). rebuild (per state) and _rebuild (top level, every state): a token, changed in the PR that changes the settings (or, for _rebuild, the builder), e.g. \"2026-12-31-nj-citations\". Extract rebuilds every bill of that state (or every state) once, from its originals on files, downloading nothing, and records the token on the bill (_processing.substance_rebuild). Change a token to rebuild; never just remove one (that rebuilds once more). For some sessions only, a token is {session: token, \"*\": token for the others}: {\"*\": \"<the string it was>\", \"222\": \"<new>\"} rebuilds 222 only; leave \"*\" as the old string (\"\" if there was none); a map without \"*\" is refused, since it would rebuild every other session too. Session names must be the ids in actions/pipeline-manager/jurisdictions.yml (the extract tests check). A rebuild the builder fails on keeps the bill's old substance.jsonl and isn't tried again for that token (_processing.substance_rebuild_failed).",
  "il": {
   "checked_on": "104th",
   "fields": {
@@ -72,6 +72,10 @@
  },
  "tx": {
   "checked_on": "892",
+  "rebuild": {
+   "*": "",
+   "90R": "2027-01-01-tx-map-text"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -111,6 +115,10 @@
  },
  "nh": {
   "checked_on": "2026",
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-nh-map-text"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -143,6 +151,10 @@
  },
  "wy": {
   "checked_on": "2026",
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-wy-map-text"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -341,6 +353,7 @@
  },
  "mp": {
   "checked_on": "24",
+  "rebuild": "2027-01-01-mp-committee-report",
   "fields": {
    "title": {
     "source": "state_title",
@@ -355,5 +368,643 @@
     "label_note": "a House or Senate standing committee report (PDF)"
    }
   ]
+ },
+ "nd": {
+  "checked_on": "69",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "long title",
+    "note": "North Dakota's title is the long title ('AN ACT to ...'); the short 'Relating to ...' title is in OpenStates' abstracts."
+   },
+   "abstracts": {
+    "by_note": {
+     "summary": {
+      "source": "state_title",
+      "label": "short title ('Relating to ...'; OpenStates labels it 'summary', but it is not a summary)"
+     }
+    }
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Adopted by ",
+    "source": "amendment_text",
+    "label_note": "an amendment adopted by the committee or chamber named"
+   },
+   {
+    "match": "^Prepared by ",
+    "source": "amendment_text",
+    "label_note": "an amendment Legislative Council staff prepared for the committee, chamber or legislator named; it may not have been adopted"
+   },
+   {
+    "match": " with (House|Senate|Conference Committee) Amendments$",
+    "source": "pdf_text",
+    "label_note": "a version of the bill's text (the bill with the amendments named); OpenStates files it as a document, not a version"
+   }
+  ]
+ },
+ "vt": {
+  "checked_on": "2025-2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Act Summary",
+    "source": "state_summary"
+   },
+   {
+    "match": "Proposal of Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^(Witness List|Committee Meetings|Conference Committee Members)$",
+    "skip": true,
+    "label_note": "pages listing who testified, which committee meetings took the bill up, and who sat on the conference committee: not what the bill says, and the first two are linked on every bill, even when the page is empty. Left out; Vermont's committee reports are in the House and Senate journals, which govbot doesn't collect"
+   }
+  ],
+  "expected_repeats": [
+   {"pattern": "[Jj]oint resolution relating to weekend adjournment",
+    "why": "the Senate's weekly joint resolutions setting the weekend adjournment read the same apart from their dates"}
+  ]
+ },
+ "ga": {
+  "checked_on": "2025_26",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "caption",
+    "note": "Georgia's caption (a short title); the long title ('A BILL to be entitled an Act to amend ...') is in OpenStates' abstracts."
+   },
+   "abstracts": {
+    "by_note": {
+     "description": {
+      "source": "state_title",
+      "label": "long title ('A BILL to be entitled an Act ...'; OpenStates labels it 'description', but it is not a summary)"
+     }
+    }
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "Georgia Code titles (the names of the Official Code of Georgia titles the bill touches, not topics)"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "(?i)fiscal note|auditor.?s certification|actuarial investigation",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "(?i)^(\\w+ \\d+ )?local ads?$",
+    "skip": true,
+    "label_note": "the published notice of intent to introduce a local act, not the bill's text"
+   },
+   {
+    "match": "(?i)floor amend|\\bAM \\d+ \\d+|\\bSFA\\b",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": []
+ },
+ "id": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "description",
+    "note": "Idaho's title is the bill page's one-sentence description ('HEALTH AND WELFARE – Amends ...'), not the long title ('RELATING TO ...; AMENDING SECTION ...'), which is only in the bill text."
+   },
+   "other_titles": {
+    "source": "state_title",
+    "label": "short title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects (topic index)"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Statement of Purpose",
+    "source": "sponsor_statement",
+    "label_note": "written by a proponent of the bill (Joint Rule 18), about the bill as introduced; the same PDF holds the fiscal note"
+   },
+   {
+    "match": "^Legislative Co-sponsors$",
+    "skip": true,
+    "label_note": "the list of legislators who co-sponsor the bill, not what the bill says"
+   }
+  ],
+  "also_inside": [
+   {
+    "document_match": "^Statement of Purpose",
+    "source": "fiscal_note",
+    "label": "Fiscal Note (a section of the Statement of Purpose PDF, also written by the bill's proponent)"
+   }
+  ]
+ },
+ "or": {
+  "checked_on": "2026R1",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "relating clause",
+    "note": "Oregon's title is the relating clause ('Relating to health care.'), not the one-sentence catchline, which OpenStates doesn't collect."
+   },
+   "abstracts": {
+    "by_note": {
+     "summary": {
+      "source": "state_summary",
+      "label": "measure summary (not the plain-language Digest, which is a separate line when collected; the text keeps Oregon's HTML tags: words inside [<i>...</i>] are deleted, words inside <b>...</b> are new)"
+     },
+     "digest": {
+      "source": "state_summary",
+      "label": "Digest (Oregon's plain-language summary)"
+     }
+    }
+   }
+  },
+  "version_sources": [
+   {
+    "match": "Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "Proposed Amendment",
+    "source": "amendment_text",
+    "label_note": "a committee amendment listed as proposed, not adopted, when OpenStates last read the bill (adopted ones are listed as versions; 'Combined' ones aren't collected)"
+   }
+  ]
+ },
+ "md": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title (catchline)",
+    "note": "Maryland's title is the catchline ('Higher Education - Student Financial Assistance - ...'); the long title ('FOR the purpose of ...') is only in the bill text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects (subject index)"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Racial Equity Impact Note",
+    "skip": true,
+    "label_note": "Maryland's racial equity impact note (what the bill may mean for racial and ethnic groups): not a fiscal note, and none of govbot's sources fits it"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal and Policy Note",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "^Attorney General's Review Letter",
+    "skip": true,
+    "label_note": "the Attorney General's letter on whether the bill is constitutional and legally sufficient: none of govbot's sources fits it"
+   }
+  ]
+ },
+ "wv": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title",
+    "note": "West Virginia's title is the bill status page's short title; the official title ('A BILL to amend and reenact ...') is only in the bill text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects (bill history)"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "\\(Roll No\\. \\d+\\)$",
+    "skip": true,
+    "label_note": "a roll-call vote's PDF, not the bill's text (the scraper stopped listing these as versions on 2026-10-30)"
+   },
+   {
+    "match": "(?i)adopted(\\.htm)?$",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [],
+  "text_caveats": {
+   "html": [
+    "page_text_mixed_in"
+   ]
+  },
+  "text_notes": {
+   "html": "West Virginia's bill-text pages carry the Legislature site's menus around the bill's words. Its amendment pages ('... adopted.htm') usually don't, but the caveat is set on every HTML text, theirs included."
+  },
+  "cut_from_text": [
+   {
+    "source": "state_summary",
+    "label": "NOTE (the bill's purpose, printed at the end of its text)",
+    "versions": "^(Introduced Version|Originating in Committee|(Engrossed |Enrolled )?(Committee Substitute|Version))",
+    "start": "NOTE:\\s*(?=The\\s+purpose\\s+of\\s+th)",
+    "end": "Strike-throughs indicate|Bill Status\\s+\\|"
+   }
+  ]
+ },
+ "al": {
+  "checked_on": "2026rs",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title",
+    "note": "Alabama's title is the one-sentence short title ('Motor vehicles; suspension of driver license ...'); the long title ('Relating to ...; to amend Section ...') is only in the bill text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subject category (OpenStates keeps only the part before the first comma or semicolon; the full category isn't read yet)"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "(?i)^(?!.*amendment).*substitute|^Reported Out of Committee (House of Origin|Second House)$|^Senate Concurs in Conference Committee Report$",
+    "source": "pdf_text"
+   },
+   {
+    "match": "^(?!(Introduced|Engrossed|Enrolled)$)(?!Act \\d).",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal Note",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "^Budget Isolation Resolution",
+    "skip": true,
+    "label_note": "a procedural resolution letting a chamber take up the bill before the budget, not what the bill says"
+   }
+  ],
+  "text_notes": {
+   "pdf": "A line labelled 'motion to Adopt' or 'motion to Table' may hold a whole substitute of the bill, not an amendment: Alabama labels these PDFs by the floor action, not by what they are."
+  }
+ },
+ "la": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "subject keyword and short title",
+    "note": "Louisiana's title starts with its subject keyword ('CIVIL SERVICE/FIRE & POL: Provides relative to ...'); the long title ('To amend and reenact R.S. ...') is only in the bill text."
+   }
+  },
+  "version_sources": [
+   {
+    "match": ", #\\d+, ",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Summary of (House|Senate) Amendments",
+    "source": "amendment_summary"
+   },
+   {
+    "match": "^Digest of CCR",
+    "source": "amendment_summary",
+    "label_note": "the digest of a conference committee report"
+   },
+   {
+    "match": "Digest|Redigest",
+    "source": "state_summary"
+   }
+  ]
+ },
+ "me": {
+  "checked_on": "133",
+  "rebuild": "2027-01-01-me-settings",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title",
+    "note": "OpenStates title-cases Maine's title ('An Act To Require The Department Of ...'); the words are Maine's."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Amendment ",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "Fiscal Note$",
+    "source": "fiscal_note"
+   }
+  ]
+ },
+ "ms": {
+  "checked_on": "20262E",
+  "rebuild": "2027-01-01-ms-settings",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title",
+    "note": "Mississippi's short title. The long title ('AN ACT TO AMEND SECTION ...') is in the bill text."
+   }
+  },
+  "version_sources": [
+   {
+    "match": "Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Veto",
+    "source": "committee_report",
+    "skip": true,
+    "label_note": "the governor's veto message"
+   }
+  ]
+ },
+ "mt": {
+  "checked_on": "2027",
+  "rebuild": "2027-01-01-mt-settings",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title",
+    "note": "Montana's short title. The long title ('AN ACT ... AMENDING SECTIONS ..., MCA') is only in the bill's PDF."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects",
+    "note": "Montana's subject descriptions only; its subject codes and primary-subject flag are dropped"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "Legal Review Note",
+    "source": "state_summary",
+    "skip": true,
+    "label_note": "a legal review note by Legislative Services staff on the bill's possible legal problems; left out until it's decided which source it is"
+   },
+   {
+    "match": "GovVeto|Veto-Poll|Ltr\\. to Speaker",
+    "source": "committee_report",
+    "skip": true,
+    "label_note": "the governor's veto letter, a veto-override poll or the governor's letter to the presiding officers; left out until it's decided"
+   },
+   {
+    "match": "^[HS][BJR]\\d+\\.(\\d+|AP)\\.\\d+",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal Note",
+    "source": "fiscal_note"
+   }
+  ]
+ },
+ "nv": {
+  "checked_on": "84",
+  "rebuild": "2027-01-01-nv-settings",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "one-line summary",
+    "note": "Nevada's title is the one-line summary from the bill's page, with its BDR number. Where OpenStates has the long title ('AN ACT relating to ...'), it is the 'long title' line."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "other_titles": {
+    "source": "state_title",
+    "label": "long title"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^\\s*Amendment\\b",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal Note",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "Work Session Document.*Amendment",
+    "source": "amendment_summary",
+    "label_note": "the committee's work session document, which sets out the amendments it considered; its link needs a sign-in with a free Nevada Legislature account"
+   },
+   {
+    "match": "Work Session Document",
+    "source": "committee_report",
+    "label_note": "the committee's work session document; its link needs a sign-in with a free Nevada Legislature account"
+   }
+  ],
+  "also_inside": [
+   {
+    "document_match": "Work Session Document.*Amendment",
+    "source": "committee_report",
+    "label": "the committee's work session document (the same PDF as the amendment summary); its link needs a sign-in with a free Nevada Legislature account"
+   }
+  ]
+ },
+ "ok": {
+  "checked_on": "2027",
+  "rebuild": "2027-01-01-ok-settings",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "catchline",
+    "note": "Oklahoma's title is a list of subject catchlines ('Crimes and punishments; ...; effective date.'), not the act's title, which is only in the PDF."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^(?!.*\\bFS\\b).*(Amendment|\\bW?D?FA\\d*( \\(\\d+\\))?\\.PDF$)",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "Committee Report|\\bCCR\\b|\\b[HS]CR\\d*\\.PDF$",
+    "source": "committee_report"
+   }
+  ]
+ },
+ "sc": {
+  "checked_on": "2027-2028",
+  "rebuild": "2027-01-01-sc-settings",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "subject label",
+    "note": "South Carolina's title is the short label the bill's page shows as 'Summary:' (e.g. 'Homestead Exemption'), not the bill's own title. The long title is in the 'long title' line."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "abstracts": {
+    "source": "state_title",
+    "label": "long title"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [],
+  "text_caveats": {
+   "html": [
+    "page_text_mixed_in"
+   ]
+  },
+  "text_notes": {
+   "html": "Each version's text starts with words from South Carolina's web page, before the bill's own: its heading, the legend 'Indicates Matter Stricken / Indicates New Matter', and often the bill's status sheet (sponsors, the 'Summary:' label, the history of actions, the list of versions). The legend's struck-through words are on every page, so every version is marked as having deleted words ('deleted_words_unmarked'), even one that deletes none. In the original, the deleted words are the spans with class 'scstrike' (some pages' styles also define 'scstrikered' and other coloured strike classes)."
+  }
+ },
+ "ut": {
+  "checked_on": "2027",
+  "rebuild": "2027-01-01-ut-settings",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "citations": {
+    "source": "state_statutes",
+    "label": "code sections it amends or repeals",
+    "types": [
+     "proposed"
+    ],
+    "note": "the Utah Code sections the bill amends or repeals, and a renumbered section's old number. OpenStates leaves out the sections a bill enacts and a renumbered section's new number: the full list is in the bill's text under 'Utah Code Sections Affected'. It also stores every one as 'proposed' and drops whether the bill amends, enacts or repeals it."
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Comparison to ",
+    "source": "state_text",
+    "skip": true,
+    "label_note": "a redline PDF comparing this version with an earlier one; left out, as it is not a version of the bill's text"
+   },
+   {
+    "match": "^(House|Senate) Amendment|^Amended Excerpts",
+    "source": "amendment_text"
+   },
+   {
+    "match": "Fiscal Note",
+    "source": "fiscal_note"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "Fiscal Note",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "Committee Report",
+    "source": "committee_report"
+   }
+  ],
+  "text_caveats": {
+   "xml": [
+    "deleted_words_unmarked"
+   ]
+  },
+  "text_notes": {
+   "xml": "Utah marks the words a bill deletes with ea=\"erase\" on an <amend> element, and new words with ea=\"amend\". govbot's check for deleted words doesn't look for these marks, so every XML version is marked as having deleted and new words run together ('deleted_words_unmarked'), even one that deletes none. Read the original to tell them apart."
+  }
+ },
+ "az": {
+  "rebuild": {
+   "*": "",
+   "58th-1st-regular": "2027-01-01-az-map-text"
+  }
+ },
+ "ca": {
+  "rebuild": {
+   "*": "",
+   "20272028": "2027-01-01-ca-map-text"
+  }
+ },
+ "de": {
+  "rebuild": {
+   "*": "",
+   "154": "2027-01-01-de-map-text"
+  }
+ },
+ "fl": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-fl-map-text"
+  }
+ },
+ "ia": {
+  "rebuild": {
+   "*": "",
+   "2027-2028": "2027-01-01-ia-map-text"
+  }
+ },
+ "in": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-in-map-text"
+  }
+ },
+ "mo": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-mo-map-text"
+  }
+ },
+ "tn": {
+  "rebuild": {
+   "*": "",
+   "115": "2027-01-01-tn-map-text"
+  }
+ },
+ "va": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-01-va-map-text"
+  }
+ },
+ "wa": {
+  "rebuild": {
+   "*": "",
+   "2027-2028": "2027-01-01-wa-map-text"
+  }
  }
 }

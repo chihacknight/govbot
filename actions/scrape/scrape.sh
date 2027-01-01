@@ -218,10 +218,35 @@ if [ "${STATE}" = "wi" ]; then
   RATE_FLAGS=(--rpm 40 --retry_wait 60)
 fi
 
+# Seconds to wait after a failed pull with no local image, before the 2nd and 3rd try: long
+# enough to ride out a short Docker Hub outage.
+PULL_WAITS=(${SCRAPE_PULL_WAITS:-60 180})
 for i in 1 2 3; do
   echo "::group::📥 docker pull ${DOCKER_IMAGE}"
-  docker pull ${DOCKER_IMAGE} || true
+  PULL_LOG="_working/docker-pull.log"
+  if docker pull ${DOCKER_IMAGE} 2>&1 | tee "$PULL_LOG"; then PULLED=true; else PULLED=false; fi
   echo "::endgroup::"
+  # A failed pull is fine when the image is already on this machine (that is how MA ran on
+  # Ida before the ghcr.io login). Without it nothing can run: say why, and let the job go
+  # red (action.yml) rather than pass on the nightly release's older data.
+  FAILURE_TYPE_OVERRIDE=""
+  if [ "$PULLED" = "false" ]; then
+    # Docker's reason, short enough for the 200-character summary: no URLs or digest, and
+    # of a long one the end, where the cause is. Never written to $SCRAPE_LOG: the checks on
+    # that log would take the registry's "403" for a block by the state's site.
+    PULL_REASON="$(tail -n 1 "$PULL_LOG" | sed -E 's/^Error response from daemon: //; s/(Get|Head) "[^"]*": //g; s/@sha256:[0-9a-f]+//g')"
+    if [ "${#PULL_REASON}" -gt 120 ]; then PULL_REASON="...${PULL_REASON: -117}"; fi
+    PULL_ERROR="could not pull ${DOCKER_IMAGE%%@*}: ${PULL_REASON}"
+    if docker image inspect ${DOCKER_IMAGE} >/dev/null 2>&1; then
+      echo "::warning title=docker pull failed::${PULL_ERROR}. Using the copy already on this machine."
+    else
+      FAILURE_TYPE_OVERRIDE="I1_NO_IMAGE"
+      echo "⚠️ ${PULL_ERROR} (try $i of 3)"
+      PULL_WAIT="${PULL_WAITS[$((i - 1))]:-}"
+      if [ "$i" -lt 3 ] && [ -n "$PULL_WAIT" ]; then sleep "$PULL_WAIT"; fi
+      continue
+    fi
+  fi
   if docker run \
       --dns 8.8.8.8 --dns 1.1.1.1 \
       -v "$(pwd)/_working/_data":/opt/openstates/openstates/_data \
@@ -493,8 +518,11 @@ SKIPPED_ITEMS=$(grep 'SKIPPED BILL:' "$SCRAPE_LOG" 2>/dev/null | first 10 || ech
 SKIPPED_COUNT=$(grep -c 'SKIPPED BILL:' "$SCRAPE_LOG" 2>/dev/null || true)
 SKIPPED_COUNT=${SKIPPED_COUNT:-0}
 
-# Combine errors, prioritizing tracebacks
-if [ -n "$TRACEBACKS" ]; then
+# Combine errors, prioritizing tracebacks. With no image to run, the pull's own error is the
+# reason, whatever an earlier attempt left in the log.
+if [ "${FAILURE_TYPE_OVERRIDE:-}" = "I1_NO_IMAGE" ]; then
+  ERRORS="$PULL_ERROR"
+elif [ -n "$TRACEBACKS" ]; then
   ERRORS="$TRACEBACKS"
 elif [ -n "$EXCEPTIONS" ]; then
   ERRORS="$EXCEPTIONS"
@@ -522,7 +550,9 @@ fi
 ERROR_SUMMARY=$(echo "$ERRORS" | { grep -v '^\s*$' || true; } | tail -1 | tr '\n' ' ' | cut -c1-200)
 
 # Count unique error occurrences (rough estimate)
-if [ -n "$TRACEBACKS" ]; then
+if [ "${FAILURE_TYPE_OVERRIDE:-}" = "I1_NO_IMAGE" ]; then
+  ERROR_COUNT=1
+elif [ -n "$TRACEBACKS" ]; then
   # Same grep -c double-print pitfall as SKIPPED_COUNT above: if TRACEBACKS
   # somehow doesn't literally contain any of these keywords, grep -c prints
   # "0" AND exits 1, triggering "|| echo 1" too -- corrupting this into

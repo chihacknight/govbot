@@ -14,9 +14,11 @@
 # - Originals never go on main: a staged bills/*/files/ path stops the save before the commit, and anything
 #   under bills/*/files/ that main would gain from us stops it before the push.
 # - main's conflicts: the scraper's metadata.json with extract's keys put back (text_extraction_latest_update,
-#   text_extraction_from_logs_update, text_extraction_from_content_update and text_extraction_unavailable,
+#   text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable and
+#   substance_rebuild and substance_rebuild_failed,
 #   top-level _processing); ours for
-#   substance.jsonl and .windycivi/. Any other conflict, including a file deleted on one side (a bill removed
+#   substance.jsonl and .windycivi/; .extraction_unavailable.json rebuilt from the merged marks (it's rebuilt after
+#   every merge, conflict or not). Any other conflict, including a file deleted on one side (a bill removed
 #   from main while extract ran), stops the save with the merge aborted: a merge is never left open, and an
 #   open one is never committed. A merge this script started and couldn't end (killed) is marked in .git, and
 #   the next save aborts it; any other open merge stops the save.
@@ -43,7 +45,7 @@ fi
 
 ORIGINALS=':(glob)country:us/**/bills/*/files/**'
 MERGE_MESSAGE="🔄 Auto-merge: kept scraper data + extraction metadata + substance"
-EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable}'
+EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable, substance_rebuild, substance_rebuild_failed}'
 
 MARK="$(git rev-parse --git-dir)/govbot-save-merge"  # the commit a merge save.sh started was merging in
 if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
@@ -74,10 +76,22 @@ unresolved() {  # $1: why
   exit 5
 }
 
+# The unavailable list, rebuilt from the marks in the tree and staged (a removal too, when no bill is marked). Run
+# before the first commit and after every merge with the server's main, so the pushed list matches the pushed
+# marks. A list that can't be rebuilt doesn't stop the save.
+LIST=.extraction_unavailable.json
+relist() {
+  python3 "$HERE/../utils/unavailable_list.py" . || echo "::warning::couldn't rebuild $LIST"
+  if [ -f "$LIST" ] || git ls-files --error-unmatch "$LIST" >/dev/null 2>&1; then
+    git add -A -- "$LIST"
+  fi
+}
+
 resolve() {
-  local f stages ours left=""
+  local f stages ours left="" list=""
   while IFS= read -r f; do
     [ -n "$f" ] || continue
+    if [ "$f" = "$LIST" ]; then list=1; continue; fi  # rebuilt below, once the marks are resolved
     stages=$(git ls-files -u -- "$f" | awk '{print $3}' | sort -u | tr -d '\n')
     case "$stages" in
       *2*3*) ;;
@@ -88,7 +102,7 @@ resolve() {
         ours=$(git show ":2:$f" | jq -c "._processing // {} | $EXTRACT_KEYS | with_entries(select(.value != null))")
         git checkout --theirs -- "$f"
         if [ "$ours" != "{}" ]; then  # extract's keys are ours as a whole: one we removed stays removed
-          jq --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable)) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+          jq --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild, .substance_rebuild_failed)) + $ours)' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
           echo "  ✓ kept extract's stamp in $f"
         fi
         git add -- "$f" ;;
@@ -109,6 +123,12 @@ resolve() {
     esac
     unresolved "conflicts"
   fi
+  if [ -n "$list" ]; then
+    # One valid side first (in a modify/delete the worktree already holds it): a rebuild that fails then leaves
+    # a stale list, never one with conflict markers.
+    git checkout -q --theirs -- "$LIST" 2>/dev/null || true
+    relist
+  fi
   git commit -q --no-edit -m "$MERGE_MESSAGE"
   rm -f "$MARK"
 }
@@ -124,13 +144,18 @@ pull_main() {
   git rev-parse origin/main > "$MARK"
   if git merge -q --no-edit -m "$MERGE_MESSAGE" origin/main; then
     rm -f "$MARK"
-    return 0
+  else
+    if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+      unresolved "the server's main and this run's don't merge, though nothing conflicts: was main rewritten?"
+    fi
+    echo "⚠️ main changed on the server with conflicts; resolving"
+    resolve
   fi
-  if [ -z "$(git diff --name-only --diff-filter=U)" ]; then
-    unresolved "the server's main and this run's don't merge, though nothing conflicts: was main rewritten?"
+  # The merge can remove a marked bill or bring a mark: the list follows the merged marks.
+  relist
+  if ! git diff --cached --quiet -- "$LIST"; then
+    git commit -q -m "Extract: rebuild $LIST after merging main"
   fi
-  echo "⚠️ main changed on the server with conflicts; resolving"
-  resolve
 }
 
 # 0. Stamps a flush made and didn't finish go back to what main has: their bills' substance wasn't written.
@@ -146,10 +171,11 @@ if [ -f "$VIEW/extract-unbuilt.txt" ]; then
   rm -f "$VIEW/extract-unbuilt.txt"
 fi
 
-# 1. Commit main (never an original).
+# 1. Commit main (never an original). The unavailable list is rebuilt from the marks as they'll be committed
+# (after step 0), so it's right on every outcome; a list that can't be rebuilt doesn't stop the save.
+relist
 git add country:us/
 [ -d .windycivi ] && git add .windycivi/
-[ -f .extraction_unavailable.json ] && git add .extraction_unavailable.json
 staged=$(git diff --cached --name-only -- "$ORIGINALS")
 [ -z "$staged" ] || refuse_originals "were staged for" "$staged"
 if ! git diff --cached --quiet; then

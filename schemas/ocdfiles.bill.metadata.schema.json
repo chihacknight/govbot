@@ -162,7 +162,15 @@
         },
         "text_extraction_from_content_update": {
           "type": "string",
-          "description": "Two-branch repos: the content_latest_update of the version last extracted (\"\" if it had none)"
+          "description": "Two-branch repos: the content_latest_update of the version last extracted (\"\" if it had none); \"versions-not-held\": a rebuild found versions files holds no copy of, which the next extract tries once to download"
+        },
+        "substance_rebuild": {
+          "type": "string",
+          "description": "Two-branch repos: the rebuild token(s) from states.json this bill's substance.jsonl was last built under ('all:<token> <state>:<token>', those set; a session's own token as '<state>/<session>:<token>'); extract rebuilds the bill when this run's differs"
+        },
+        "substance_rebuild_failed": {
+          "type": "string",
+          "description": "Two-branch repos: the token a rebuild of this bill failed under (the builder failed on it alone, and built another bill of its session); its substance.jsonl is the one before, and extract doesn't rebuild it again for that token. Removed when the bill is next built"
         },
         "text_extraction_unavailable": {
           "type": "object",

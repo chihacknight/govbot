@@ -367,6 +367,51 @@
           "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2027/HEAD/data.json"
         },
         {
+          "repo": "govbot-data/fl-2025",
+          "status": "session",
+          "sessions": [
+            "2025"
+          ],
+          "browse": "https://github.com/govbot-data/fl-2025",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2025/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/fl-2025a",
+          "status": "session",
+          "sessions": [
+            "2025A"
+          ],
+          "browse": "https://github.com/govbot-data/fl-2025a",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2025a/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/fl-2025b",
+          "status": "session",
+          "sessions": [
+            "2025B"
+          ],
+          "browse": "https://github.com/govbot-data/fl-2025b",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2025b/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/fl-2025c",
+          "status": "session",
+          "sessions": [
+            "2025C"
+          ],
+          "browse": "https://github.com/govbot-data/fl-2025c",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2025c/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/fl-2026e",
+          "status": "session",
+          "sessions": [
+            "2026E"
+          ],
+          "browse": "https://github.com/govbot-data/fl-2026e",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/fl-2026e/HEAD/data.json"
+        },
+        {
           "repo": "govbot-archive/fl-2026",
           "status": "archive",
           "sessions": [
@@ -1722,15 +1767,6 @@
           "data_json": "https://raw.githubusercontent.com/govbot-history/va-legislation-data/HEAD/data.json"
         },
         {
-          "repo": "govbot-data/va-2026s1",
-          "status": "session",
-          "sessions": [
-            "2026S1"
-          ],
-          "browse": "https://github.com/govbot-data/va-2026s1",
-          "data_json": "https://raw.githubusercontent.com/govbot-data/va-2026s1/HEAD/data.json"
-        },
-        {
           "repo": "govbot-data/va-2027",
           "status": "session",
           "sessions": [
@@ -1756,6 +1792,15 @@
           ],
           "browse": "https://github.com/govbot-archive/va-2026",
           "data_json": "https://raw.githubusercontent.com/govbot-archive/va-2026/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-archive/va-2026s1",
+          "status": "archive",
+          "sessions": [
+            "2026S1"
+          ],
+          "browse": "https://github.com/govbot-archive/va-2026s1",
+          "data_json": "https://raw.githubusercontent.com/govbot-archive/va-2026s1/HEAD/data.json"
         }
       ]
     },

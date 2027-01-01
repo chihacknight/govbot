@@ -290,8 +290,8 @@ function describeToolFailure(
  *   like a bare repo" (`HEAD` + `objects` + `refs`).
  * - Symlinks are followed (Rust's `path.is_dir()` does; `Dirent.isDirectory()`
  *   does not, hence `statSync`).
- * - The suffix comes from `GOVBOT_REPO_URL_TEMPLATE` (`…/{locale}<suffix>.git`),
- *   defaulting to `-legislation`; the legacy `-data-pipeline` suffix also counts.
+ * - A folder's locale is `folderLocale`: the old one repo per place, or a session's
+ *   own repo (`usa-119`).
  *
  * Empty when the folder does not exist.
  */
@@ -307,13 +307,26 @@ export function clonedLocales(reposDir = join(workspace.dataPath(), "repos")): s
   for (const name of names) {
     const path = join(reposDir, name);
     if (!isDirectory(path) || !isGitRepo(path)) continue;
-    if (suffix && name.endsWith(suffix)) {
-      locales.add(name.slice(0, -suffix.length));
-    } else if (name.endsWith("-data-pipeline")) {
-      locales.add(name.slice(0, -"-data-pipeline".length));
-    }
+    const locale = folderLocale(name, suffix);
+    if (locale) locales.add(locale);
   }
   return [...locales].sort();
+}
+
+/**
+ * Which place a folder under `repos/` holds, or null. The CLI's order: the template's
+ * suffix, then a repo it lists for a known place (`il-legislation`, `il-104th`,
+ * `usa-119`), then the legacy `-data-pipeline`. The CLI reads its own list
+ * (`locale_for_folder`); here it is the pattern every entry follows, a known place and
+ * `legislation` or a session starting with a digit, so this server needs no copy of the
+ * list. The CLI it runs still has to know a session to read it (`describeCoverage`).
+ */
+export function folderLocale(name: string, suffix: string): string | null {
+  if (suffix && name.endsWith(suffix)) return name.slice(0, -suffix.length);
+  const listed = /^([a-z]+)-(?:[0-9]|legislation$)/.exec(name);
+  if (listed && VALID_LOCALES.has(listed[1]!)) return listed[1]!;
+  if (name.endsWith("-data-pipeline")) return name.slice(0, -"-data-pipeline".length);
+  return null;
 }
 
 /** `extract_repo_suffix` in git.rs: what follows `{locale}` in the repo name. */
@@ -1431,8 +1444,10 @@ function pushCaveats(lines: string[], caveats: string[] | undefined): void {
 }
 
 /**
- * When a jurisdiction's checkout last moved on this computer, as local-time
- * `YYYY-MM-DD`, or null if it cannot be told. No network, no `git` process: the
+ * When a jurisdiction's data last moved on this computer, or null if it cannot be told.
+ * A place can hold one repo per session: one local-time `YYYY-MM-DD` when they agree, else
+ * each folder's (`tx-891 2026-12-31, tx-90r 2026-09-01`), so a fresh archive never makes an
+ * old current session look new. No network, no `git` process: a folder's date is the
  * newest mtime of `.git/logs/HEAD` (written by the clone and by any pull that moves
  * HEAD), else `.git/HEAD` (set at clone). `FETCH_HEAD` is deliberately not used: a
  * fetch writes it even when the following merge fails, which would show a fresh
@@ -1449,19 +1464,29 @@ export function downloadedDate(
   reposDir = join(workspace.dataPath(), "repos"),
 ): string | null {
   const suffix = repoSuffix(process.env.GOVBOT_REPO_URL_TEMPLATE) || "-legislation";
-  for (const name of [`${locale}${suffix}`, `${locale}-data-pipeline`]) {
-    const git = join(reposDir, name, ".git");
+  let names: string[];
+  try {
+    names = readdirSync(reposDir);
+  } catch {
+    return null;
+  }
+  const dates: [folder: string, date: string | null][] = [];
+  for (const name of names.sort()) {
+    const path = join(reposDir, name);
+    if (folderLocale(name, suffix) !== locale || !isGitRepo(path)) continue;
     let newest = 0;
     for (const file of ["logs/HEAD", "HEAD"]) {
       try {
-        newest = Math.max(newest, statSync(join(git, file)).mtimeMs);
+        newest = Math.max(newest, statSync(join(path, ".git", file)).mtimeMs);
       } catch {
         // missing file: try the next
       }
     }
-    if (newest > 0) return new Date(newest).toLocaleDateString("en-CA");
+    dates.push([name, newest > 0 ? new Date(newest).toLocaleDateString("en-CA") : null]);
   }
-  return null;
+  if (!dates.some(([, date]) => date)) return null;
+  if (new Set(dates.map(([, date]) => date)).size === 1) return dates[0]![1];
+  return dates.map(([folder, date]) => `${folder} ${date ?? "date unknown"}`).join(", ");
 }
 
 export function describeCoverage(
@@ -1478,6 +1503,16 @@ export function describeCoverage(
   // means "not this one", not "nothing at all" — say which ones are here. (When
   // some of the filter *is* cloned, the CLI's own caveat names the missing ones.)
   const missing = filter.requested;
+  // Downloaded, yet the CLI reads nothing for it: a repo newer than this CLI's list.
+  const unread = missing.length ? missing : filter.cloned;
+  if (!response.coverage?.length && unread.length && unread.every((l) => filter.cloned.includes(l))) {
+    lines.push(
+      `${unread.join(", ")} ${unread.length === 1 ? "is" : "are"} downloaded, but this version of govbot can't read ` +
+        `${unread.length === 1 ? "it" : "them"}.`,
+      repairAdvice("Update govbot"),
+    );
+    return lines.join("\n");
+  }
   if (!response.coverage?.length && missing.length && filter.cloned.length) {
     lines.push(
       `${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} not cloned yet. ` +

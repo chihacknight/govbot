@@ -582,6 +582,16 @@ class ConversionTests(unittest.TestCase):
             "20260921T000000Z_added_cosponsor_rep_regan_deering",
         ])
 
+    def test_a_line_break_character_in_an_old_jsonl_is_not_a_new_line(self):
+        # The old writer kept U+2028 as it is; split there, the file read as damaged and stayed.
+        line = L.action_line(action("Added\u2028Co-Sponsor", date="2026-09-21"), "SF0015", SOURCES, "2025", None)
+        old = self.bill / "logs" / L.ACTION_LOG_FILE
+        old.write_text(L.dumps({"action": line["action"], "bill_id": "SF0015"}) + "\n", encoding="utf-8")
+        stats = L.convert_bill(self.bill)
+        self.assertNotIn(str(old), stats.left_in_place)
+        self.assertFalse(old.exists())
+        self.assertIn("Added\u2028Co-Sponsor", (self.bill / L.ACTION_LOG_FILE).read_text(encoding="utf-8"))
+
     def test_unrecognised_line_leaves_the_old_jsonl_in_place(self):
         (self.bill / "logs" / L.ACTION_LOG_FILE).write_text('{"something": "else"}\n')
         stats = L.convert_bill(self.bill)

@@ -408,9 +408,12 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
         if watermark_file
         else {}
     )
+    notes = []
     batches, new_watermarks, errors = harvest_logs(
-        jurisdictions, watermarks, fetch_runs, fetch_archive, now
+        jurisdictions, watermarks, fetch_runs, fetch_archive, now, note=notes.append
     )
+    for message in notes:
+        click.echo(f"log harvest note: {message}", err=True)
     for error in errors:
         click.echo(f"log harvest error: {error}", err=True)
 
@@ -427,7 +430,7 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
     by_key = {}
     for batch in batches:
         by_key.setdefault(batch["watermark_key"], []).append(batch)
-    saved = dict(watermarks)
+    failed = set()
     push_errors = []
     for key in sorted(by_key):
         try:
@@ -437,11 +440,12 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
                 push_logs(encode_logs(by_key[key]))
         except RuntimeError as e:
             push_errors.append(f"{key}: {e}")
-            continue
-        saved[key] = new_watermarks[key]
-    for key, value in new_watermarks.items():
-        if key not in by_key:  # advanced with nothing to push
-            saved[key] = value
+            failed.add(key)
+    # A failed push keeps its workflow's old entries: the watermark and its "#" ones.
+    saved = {key: value for key, value in new_watermarks.items()
+             if key.partition("#")[0] not in failed}
+    saved.update({key: value for key, value in watermarks.items()
+                  if key.partition("#")[0] in failed})
     if watermark_file is not None:
         save_watermarks(watermark_file, saved)
 
@@ -452,11 +456,11 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
         click.echo(f"log push error: {error}", err=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY") if via_vector else None
     if summary:
-        deferred = sum("GitHub request budget exhausted" in error for error in errors)
         with open(summary, "a", encoding="utf-8") as file:
             file.write(
                 f"\n- Log delivery: {shipped} of {len(by_key)} workflows acknowledged\n"
-                f"- Harvest errors: {len(errors)} ({deferred} deferred by the GitHub request budget)\n"
+                f"- Harvest errors: {len(errors)}\n"
+                + "".join(f"- Note: {message}\n" for message in notes)
             )
     if push_errors:
         raise click.ClickException(

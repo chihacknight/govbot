@@ -569,12 +569,12 @@ class Tool(unittest.TestCase):
     def test_seed_flag_is_read_from_the_file(self):
         pairs, _ = tool.load_pairs(NEW)
         seeded = sorted(p["key"] for p in pairs if p["seed_from"])
-        # The catch-up pairs whose session no old data repo holds (HI 2025, MO 2025, NJ 221) start
-        # empty (MO 2025S1 did too, until it was archived). DE 153 and SC 2025-2026 were seeded too,
-        # until they were archived.
+        # The catch-up pairs whose session no old data repo holds (HI 2025, NJ 221) start empty
+        # (MO 2025S1 and MO 2025 did too, until they were archived). DE 153, SC 2025-2026 and VA 2026S1
+        # were seeded too, until they were archived.
         self.assertEqual(seeded, ["ak-34", "ca-20252026", "ia-2025-2026", "il-104th",
                                   "ma-194th", "nc-2025", "ne-109", "nh-2026", "ny-2025-2026",
-                                  "pr-2025-2028", "ri-2026", "va-2026s1", "wi-2025"])
+                                  "pr-2025-2028", "ri-2026", "wi-2025"])
         self.assertTrue(all(p["seed_from"].startswith("govbot-history/") for p in pairs if p["seed_from"]))
 
     def test_apply_needs_named_sessions(self):
@@ -677,6 +677,11 @@ class Patches(unittest.TestCase):
             (self.entry(), {"docker_image": "ghcr.io/someone/thing@sha256:" + "a" * 64}),  # not our package
             (self.entry(), {"docker_image": self.IMAGE + "\n"}),                  # a line break empties the files
             (self.entry(stage="test"), {}),                                       # test publishes nothing
+            (self.entry(checked="2027-01-04"), {}),                               # checked: all three go together
+            (self.entry(checked_commit="1a2b3c4d5", checked_notes="n.md"), {}),
+            (self.entry(checked="2027-01-32", checked_commit="1a2b3c4d5", checked_notes="n.md"), {}),
+            (self.entry(checked="2027-01-04", checked_commit="main", checked_notes="n.md"), {}),
+            (self.entry(checked="2027-01-04", checked_commit="1a2b3c4d5", checked_notes=" "), {}),
             (self.entry(stage="back", our_issue="openstates/issues#1",
                         our_pr="openstates/openstates-scrapers#2"), {}),          # back = default image
             ("running-patched", {}),                                              # not a mapping
@@ -690,6 +695,19 @@ class Patches(unittest.TestCase):
                     cfg["states"]["tx"]["sessions"][0][k] = v
             with self.assertRaises(SystemExit, msg=(patch, sess)):
                 tool.load_pairs(cfg)
+
+    CHECKED = {"checked": "2027-01-04", "checked_commit": "1a2b3c4d5", "checked_notes": "claude-chats/nj-checked.md"}
+
+    def test_a_checked_record_is_kept(self):
+        # Tamara, 01-01: "checked" (judged by hand) replaced 3 clean days; the state auditor reads the record.
+        pairs, _ = tool.load_pairs(self.tx(self.entry(**self.CHECKED)))
+        p = next(x["patch"] for x in pairs if x["patch"] and x["patch"].get("checked"))
+        self.assertEqual({k: p[k] for k in self.CHECKED}, self.CHECKED)
+        cfg = self.tx(self.entry(stage="test", **self.CHECKED))  # test: nothing live to check yet
+        cfg["states"]["tx"]["sessions"][0]["docker_image"] = cfg["defaults"]["docker_image"]
+        with self.assertRaises(SystemExit) as e:
+            tool.load_pairs(cfg)
+        self.assertIn("stage test can't be checked", str(e.exception))
 
     def test_our_image_needs_an_entry(self):
         cfg = self.tx()  # our package, pinned, but no patch: (e.g. the entry deleted, the image left)
@@ -706,9 +724,15 @@ class Patches(unittest.TestCase):
         good = self.tx(self.entry(stage="watching", our_issue="openstates/issues#1",
                                   our_pr="openstates/openstates-scrapers#2"), runner="self-hosted")
         validate(good, schema)
+        checked = copy.deepcopy(good)
+        checked["states"]["tx"]["sessions"][0]["patch"].update(self.CHECKED)
+        validate(checked, schema)
         for change in ({"our_pr": None}, {"fix_commit": None}, {"fix_commit": "main"}, {"stage": "merged"},
                        {"colour": "red"}, {"since": "2027-1-2"}, {"since": datetime.date(2027, 1, 2)},
-                       {"fork_branch": "no-branch"}, {"base_upstream": "HEAD"}, {"fixes": "  "}):
+                       {"fork_branch": "no-branch"}, {"base_upstream": "HEAD"}, {"fixes": "  "},
+                       {"checked": "2027-01-04"}, {"checked_notes": "n.md"}, {"checked_commit": "1a2b3c4"},
+                       {**self.CHECKED, "checked": "4 Jan"}, {**self.CHECKED, "checked_commit": "main"},
+                       {**self.CHECKED, "checked_notes": " "}, {**self.CHECKED, "stage": "test"}):
             cfg = copy.deepcopy(good)
             p = cfg["states"]["tx"]["sessions"][0]["patch"]
             for k, v in change.items():

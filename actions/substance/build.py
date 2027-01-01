@@ -155,7 +155,23 @@ def safe_filename(url, note, ext):
     if v:
         name, e = fn.rsplit(".", 1)
         fn = f"{name}_{v}.{e}"
-    return fn
+    return cap_filename(fn)
+
+
+NAME_MAX, TEXT_SUFFIX = 255, "_extracted.txt"
+
+
+def cap_filename(fn):
+    """Same as actions/extract/utils/text_extraction.py cap_filename: a name too long for the filesystem (it or
+    its extracted text's name over NAME_MAX bytes) is cut, with 12 hex digits of its sha256; others are kept."""
+    name, dot, ext = fn.rpartition(".")
+    if not dot:
+        name, ext = fn, ""
+    if len((name + TEXT_SUFFIX).encode("utf-8")) <= NAME_MAX and len(fn.encode("utf-8")) <= NAME_MAX:
+        return fn
+    tag = "_" + hashlib.sha256(fn.encode("utf-8")).hexdigest()[:12]
+    room = NAME_MAX - max(len(TEXT_SUFFIX), len(dot + ext)) - len(tag)
+    return f"{name.encode('utf-8')[:room].decode('utf-8', 'ignore')}{tag}{dot}{ext}"
 
 
 def text_name(fn, ext):
@@ -309,7 +325,12 @@ RUN_NOT_CHECKED = []
 
 def status_line(bill, source, row, looked=False, by_settings=None):
     """No bill-level evidence for this source: say why, from the source map.
-    looked: this program checked this bill for it (a field or a block of text), so absence is the bill's.
+    looked: this program read a field of this bill for it (the settings' fields, or the defaults with none). That
+    changes how the line says it was checked, not the status, which comes from the map alone. Where the map says
+    we collect the source (yes, or partly with a coverage that doesn't start "every"), an empty field gives
+    none_for_this_bill. Where it says we don't, or "partly" with a coverage starting "every" (the state has it
+    for every bill, we hold it for some), the status is not_collected, with where to get it. So a "partly" row
+    whose coverage is "most ..." (RI's summaries) still says none_for_this_bill for a bill with an empty field.
     by_settings (default: looked): a setting decided this line (see line())."""
     ex = (row.get("exists") or "").lower()
     coll = (row.get("collected_now") or "").lower()
@@ -329,11 +350,11 @@ def status_line(bill, source, row, looked=False, by_settings=None):
         st = "none_for_this_bill"
     else:
         st = "not_collected"
-    if looked and st == "not_collected":
-        st = "none_for_this_bill"
     note = row.get("state_quirk") or None
-    if st == "none_for_this_bill" and row.get("coverage"):
-        note = f"Published for: {row['coverage']}." + (f" {note}" if note else "")
+    coverage = (row.get("coverage") or "").strip()
+    # "unsure" (or n/a) says nothing about which bills have it, so it isn't given as "Published for"
+    if st in ("none_for_this_bill", "not_collected") and coverage.lower() not in ("", "unsure", "n/a"):
+        note = f"Published for: {coverage}." + (f" {note}" if note else "")
     return line(bill, source, row, by_settings=looked if by_settings is None else by_settings, id=f"{source}:status", status=st, state_note=note,
                 not_checked=["not_compared_with_state"] if looked else ["bill_not_checked"],
                 where_to_get_it=(row.get("best_source") or None) if st in ("not_collected", "stopped", "unsure") else None)

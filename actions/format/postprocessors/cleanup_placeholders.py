@@ -126,10 +126,10 @@ def fold_into_bill(ghost: Path, bill: Path, first_seen: Optional[str]) -> Option
         shown = lines[-1]
         match = _find_vote(existing + to_add, shown["vote_event"])
         if match is None:
-            for line in lines:
-                line = dict(line)
-                _unique_id(line, taken, vote_keys(line["vote_event"]))
-                to_add.append(line)
+            # One id for the vote and its corrections: readers take the last line per id.
+            first = dict(lines[0])
+            _unique_id(first, taken, vote_keys(first["vote_event"]))
+            to_add += [{**line, "id": first["id"]} for line in lines]
             stats["votes_moved"] += 1
             continue
         at = max(i for i, l in enumerate(existing + to_add) if l.get("id") == match["id"])
@@ -147,12 +147,13 @@ def fold_into_bill(ghost: Path, bill: Path, first_seen: Optional[str]) -> Option
     if retimed:
         # Rewrite only the lines this run wrote (their first_seen is this run's);
         # every other line stays byte for byte.
-        raw = [r for r in path.read_bytes().decode("utf-8").splitlines(keepends=True) if r.strip()]
+        # Split as bytes: str.splitlines() also splits on U+2028 and others inside a vote.
+        raw = [r for r in path.read_bytes().splitlines(keepends=True) if r.strip()]
         assert len(raw) == len(existing)
         for at, seen in retimed.items():
             assert existing[at].get("first_seen") == first_seen
-            raw[at] = dumps({**existing[at], "first_seen": seen}) + "\n"
-        path.write_text("".join(raw), encoding="utf-8")
+            raw[at] = (dumps({**existing[at], "first_seen": seen}) + "\n").encode("utf-8")
+        path.write_bytes(b"".join(raw))
         stats["first_seen_kept"] = len(retimed)
     _append(path, to_add, "vote_event", keep_order=True)
     shutil.rmtree(ghost)
