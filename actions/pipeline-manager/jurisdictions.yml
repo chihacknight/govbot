@@ -668,6 +668,9 @@ states:
         fix_commit: '45ae27a505a64bd79915af5b95b06ee75fc5692e'
         base_upstream: '1945e4427f2e85d610bc7dc9e74adac886e61002'
         since: '2026-12-31'
+        checked: '2027-01-01'
+        checked_commit: '45ae27a505a64bd79915af5b95b06ee75fc5692e'
+        checked_notes: claude-chats/patched-scrapers/nj-222-checked-2027-01-01.md
     old_repos:
       status: history
       data: govbot-history/nj-legislation-pre-fresh-2026-12-12
