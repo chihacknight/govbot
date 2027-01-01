@@ -3,7 +3,7 @@
 One-time relabel of renamed vote keys in a formatted data repo.
 
     python3 relabel_vote_keys.py <data repo> [--scrape <folder> | --seed-from <scraper clone> [--night <first_seen>]...]
-                                 [--show-extra] [--rules <opt-in rules>] [--keep <pairs.jsonl>] [--decide <decisions.jsonl>]
+                                 [--show-extra] [--rules <opt-in rules>] [--keep <pairs.jsonl>] [--decide <decisions.jsonl>] [--relabel-again]
                                  [--report <file.json>] [--apply [--auditor-ready]]
 
 No --apply on any repo until #689 (the auditor's declined handling), #690 (the conflict guard), the
@@ -44,6 +44,26 @@ relabelled night is never seeded, so that night's pairs would stay doubled. Seed
 --decide is how a person settles an old key that named more than one real roll call (below). Declined lines wait on the
 state auditor reading them as a person's to decide (#689), like every --apply (the gate above). One manifest per repo per UTC day: their names then
 sort by time, for this tool and the auditor, which both read a pair's latest decline by name.
+
+Returns (#699): after the relabel, the nightly logs each old key the scraper sends again in
+.windycivi/vote_key_returns.jsonl. A return is open until a manifest line for its (path, old_key, new_key) with
+"settles_return": true and a night at or after the return's settles it; the relabel's own lines never do. This tool
+reads the open ones as pending pairs (rule "returned") and settles each old key K in one of two ways:
+- relabelled again: every line under K gets K's key now (the new key, or the end of its chain, as the nightly
+  reads the manifests) and that key's id, so each becomes a later version of it; only dedupe_key and id change.
+  Checked first: K's lines all come after the key's first line, the key's lines are under one id, and with the
+  current scrape, K isn't in it and the key is; and the readers' count drops by one per returned vote. One
+  "relabelled" line with "settles_return": true, rule "returned" and the return's night for each open return of
+  K (when the new key was renamed on while a return was open, K has two, and one relabel settles both);
+- kept (--keep names the return's triple): K is a roll call of its own, and the nightly stops flagging it. Only
+  manifest lines ("kept", "settles_return": true, the return's night) for each open return of K; no log edit.
+A return that can't be settled stays open with no manifest line (the state auditor shows it); the summary says
+why. A returns file line that doesn't read makes --apply refuse.
+
+One relabel commit per repo: that is Tamara's exception to never-edited logs. A later run that would edit a repo's
+vote logs again (settling returns, or a --decide after the relabel) refuses unless --relabel-again is given, and
+that flag needs her own typed OK for that repo. Keeping (--keep, or a decision's keep alone) writes only manifest
+lines and needs no flag.
 
 A person's decisions (--decide): one line per old key K that named two (or more) real roll calls, one of
 its lines the two glued together, as checked at the source: {"path", "old_key": K, "relabel_to": D,
@@ -152,6 +172,7 @@ from typing import Any, Optional
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from utils import log_jsonl as L  # noqa: E402
 from utils import bill_guards as G  # noqa: E402
+from utils import bill_guards as G  # noqa: E402
 from utils.path_utils import BillFolders, build_bill_path  # noqa: E402
 import backfill_logs as BL  # noqa: E402
 
@@ -159,6 +180,7 @@ APPLIED_RULES = ("added_day", "added_part")
 EXTRA_RULES = ("nc_roll_call_number", "motion_classification_only")
 MANIFEST_DIR = Path(".windycivi") / "relabels"
 RENAMES = Path(".windycivi") / "vote_key_renames.jsonl"
+RETURNS = Path(".windycivi") / "vote_key_returns.jsonl"  # the nightly's relabelled old keys that came back (#699)
 REASONS = {
     "extra_rule": "an opt-in rule: not relabelled unless --rules enables it",
     "ambiguous": "two or more new keys could be the old vote; a person decides",
@@ -176,6 +198,8 @@ REASONS = {
     "readers_count": "the bill's readers' count wouldn't drop by exactly one per pair",
     "no_such_bill": "no such bill in the repo",
     "no_round_trip": "a line to change doesn't round-trip through the writer's serializer, or the file's lines don't read one to one",
+    "return_before_new_key": "the returned old key has a line before the new key's first line",
+    "new_key_two_ids": "the new key's lines are under more than one id",
 }
 KEEP_REASON = "person_separate"  # a person's --keep: not a rename; the new key stays its own roll call
 CODE = re.compile(r"[a-z_]{1,40}")
@@ -548,6 +572,86 @@ def read_renames(repo: Path) -> tuple[list[dict[str, Any]], int]:
         else:
             bad += 1
     return out, bad
+
+
+def read_returns(repo: Path) -> tuple[list[dict[str, Any]], int]:
+    """(the returns file's lines that read as a return, the number that don't), split on "\n" only."""
+    try:
+        text = (repo / RETURNS).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], 0
+    out, bad = [], 0
+    for raw in text.split("\n"):
+        if not raw.strip():
+            continue
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            e = None
+        if isinstance(e, dict) and all(isinstance(e.get(k), str) and e.get(k) for k in ("path", "old_key", "new_key")) \
+                and _instant(e.get("night")) is not None:
+            out.append(e)
+        else:
+            bad += 1
+    return out, bad
+
+
+def unsettled_returns(repo: Path, returns: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The returns no manifest settles yet, one per (path, old_key, new_key), with its latest night. A return is
+    settled only by a relabelled or kept manifest line for its triple with "settles_return": true and a night at
+    or after the return's, as the state auditor reads it: the relabel's own lines never settle one (a return's
+    night is a scrape's commit time, which needn't come after the rename night)."""
+    settled: dict = {}
+    for e in manifest_lines_of(repo):
+        when = _instant(e.get("night"))
+        if e["action"] in ("relabelled", "kept") and e.get("settles_return") is True and when is not None:
+            settled[_triple(e)] = max(when, settled.get(_triple(e), when))
+    latest: dict = {}
+    for r in returns:
+        t, when = _triple(r), _instant(r["night"])
+        if t in settled and settled[t] >= when:
+            continue
+        if t not in latest or when > _instant(latest[t]["night"]):
+            latest[t] = r
+    return list(latest.values())
+
+
+def check_return(lines: list[dict[str, Any]], r: dict[str, Any], keys: Optional[set]) -> Optional[str]:
+    """The REASONS code why old key K (`r`'s old_key), back after a relabel, can't be relabelled again into `r`'s
+    new_key (K's key now), or None."""
+    k, n = r["old_key"], r["new_key"]
+    key_of = [L._dedupe_key(line.get("vote_event") or {}) for line in lines]
+    ks, ns = [i for i, x in enumerate(key_of) if x == k], [i for i, x in enumerate(key_of) if x == n]
+    if not ks or not ns:
+        return "key_missing"
+    if min(ks) < min(ns):
+        return "return_before_new_key"
+    if len({lines[i].get("id") for i in ns}) != 1:
+        return "new_key_two_ids"
+    if keys is not None:
+        if k in keys:
+            return "old_key_still_scraped"
+        if n not in keys:
+            return "new_key_not_scraped"
+    return None
+
+
+def returned_back(lines: list[dict[str, Any]], r: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """`lines` with return `r` relabelled again: every line under the old key gets the new key and the new key's
+    id, so each becomes a later version of it (readers show the newest); line order and first_seen stay, and only
+    dedupe_key and id change."""
+    k, n = r["old_key"], r["new_key"]
+    key_of = [L._dedupe_key(line.get("vote_event") or {}) for line in lines]
+    new_id = next(lines[i].get("id") for i in range(len(lines)) if key_of[i] == n)
+    out, changed, reided = [], [], []
+    for i, line in enumerate(lines):
+        if key_of[i] == k:
+            changed.append(i + 1)
+            if line.get("id") != new_id:
+                reided.append({"line": i + 1, "old_id": line.get("id")})
+            line = {**line, "id": new_id, "vote_event": {**line["vote_event"], "dedupe_key": n}}
+        out.append(line)
+    return out, {"id": new_id, "relabelled_lines": changed, "reided_lines": reided}
 
 
 def renames_file(repo: Path) -> list[dict[str, Any]]:
@@ -1073,7 +1177,7 @@ APPLY_GATE = (f"not applied (nothing written): no --apply on any repo until {GAT
 def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = False,
         seed_from: Optional[Path] = None, nights: Optional[list[str]] = None,
         auditor_ready: bool = False, keep: Optional[Path] = None, rules: tuple = (),
-        now: Optional[datetime] = None, decide: Optional[Path] = None) -> dict[str, Any]:
+        now: Optional[datetime] = None, decide: Optional[Path] = None, relabel_again: bool = False) -> dict[str, Any]:
     repo = repo.resolve()
     state = repo_state(repo)
     unknown = [r for r in rules if r not in EXTRA_RULES]
@@ -1099,6 +1203,7 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     # The cross-check: what the nightly rules find in the log alone.
     from_log = [{**p, "path": b} for b, (_, lines) in all_lines.items() for p in log_pairs(lines)]
     noted_lines, report["renames_unreadable"] = read_renames(repo)
+    returns_read, report["returns_unreadable"] = read_returns(repo)
     known = {_triple(e) for e in noted_lines} | done_triples(repo)
     seeded: list[dict[str, Any]] = []
     keys, unreadable, files = None, [], 1
@@ -1152,9 +1257,10 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     report["checked_against"] = {
         "scrape_head": _git(clone, "rev-parse", "HEAD") if clone is not None else None,
         "last_processed_sha": marker.read_text(encoding="utf-8").strip() if marker.exists() else None}
-    if apply and (report["scrape_problems"] or report["renames_unreadable"]):
+    if apply and (report["scrape_problems"] or report["renames_unreadable"] or report["returns_unreadable"]):
         bad = report["scrape_problems"] + ([f"{report['renames_unreadable']} line(s) of {RENAMES} don't read"]
-                                           if report["renames_unreadable"] else [])
+                                           if report["renames_unreadable"] else []) + (
+            [f"{report['returns_unreadable']} line(s) of {RETURNS} don't read"] if report["returns_unreadable"] else [])
         raise SystemExit("not applied: " + "; ".join(bad))
     noted = known | {_triple(e) for e in seeded}
     report["log_only_not_noted"] = [p for p in from_log if _triple(p) not in noted]
@@ -1171,8 +1277,23 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
                          f"seed them in this run (--seed-from, with --night for each) first. An apply marks nights "
                          f"relabelled, and a relabelled night is never seeded, so their pairs would stay doubled.")
     todo = pending(repo, seeded, tuple(rules))
+    # An old key that came back after its relabel (the nightly's returns file) is pending again, to relabel into the
+    # new key again or for a person to keep (--keep).
+    report["returns"] = unsettled_returns(repo, returns_read)
+    for r in report["returns"]:
+        todo.setdefault(r["path"], []).append({**r, "rule": "returned", "returned": True})
     report["pending"] = sum(len(v) for v in todo.values())
     report["kept"] = take_kept(todo, wanted, kept_before(repo))
+    returned = {bill: [p for p in ps if p.get("returned")] for bill, ps in todo.items()}
+    todo = {bill: [p for p in ps if not p.get("returned")] for bill, ps in todo.items()}
+    # A kept return keeps the old key as a roll call of its own: its other open returns (the new key was renamed
+    # on while one was open) are kept with it.
+    for p in [p for p in report["kept"] if p.get("returned")]:
+        for q in [q for q in returned.get(p["path"], []) if q["old_key"] == p["old_key"]]:
+            report["kept"].append({**q, "reason": p["reason"], "note": f"kept with {p['old_key']} -> {p['new_key']}"})
+        returned[p["path"]] = [q for q in returned.get(p["path"], []) if q["old_key"] != p["old_key"]]
+    # Each old key is relabelled again into its key now, as the nightly reads the manifests (a chain's last key).
+    now_keys = G.read_relabelled(repo / MANIFEST_DIR) if any(returned.values()) else {}
     # A person's decisions: checked before anything is edited; any failure refuses the whole run.
     settled = [e for e in manifest_lines_of(repo) if e["action"] in ("relabelled", "kept")]
     report["decided"], report["already_decided"], by_bill = [], [], {}
@@ -1204,6 +1325,10 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         todo[bill] = [p for p in todo.get(bill, []) if p["old_key"] not in olds]
     report["declined"] += [{**p, "code": "no_such_bill", "reason": REASONS["no_such_bill"]}
                            for b, ps in todo.items() if b not in all_lines for p in ps]
+    # A return left open gets no manifest line: the state auditor shows it as open until one settles it.
+    report["returns_declined"] = [{**p, "into": p["new_key"], "code": "no_such_bill", "reason": REASONS["no_such_bill"]}
+                                  for b, ps in returned.items() if b not in all_lines for p in ps]
+    report["settled_returns"] = []
     edits = []
     for bill, (path, lines) in all_lines.items():
         report["bills"] += 1
@@ -1214,14 +1339,46 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         report["declined"] += [{"path": bill, **p} for p in declined]
         data = None
         ds = by_bill.get(bill, [])
-        if accepted or ds:
+        rs, dropped = [], 0
+        groups: dict = {}
+        for r in returned.get(bill, []):
+            groups.setdefault(r["old_key"], []).append(r)
+        for k, open_ in groups.items():
+            latest = max(open_, key=lambda r: _instant(r["night"]))
+            target = now_keys.get(bill, {}).get(k) or latest["new_key"]
+            why = check_return(lines, {"old_key": k, "new_key": target}, keys)
+            if why:
+                report["returns_declined"] = report.get("returns_declined", []) + [
+                    {"path": bill, **r, "into": target, "code": why, "reason": REASONS[why]} for r in open_]
+                continue
+            key_of = [L._dedupe_key(line.get("vote_event") or {}) for line in lines]
+            target_id = next(lines[i].get("id") for i, x in enumerate(key_of) if x == target)
+            dropped += len({lines[i].get("id") for i, x in enumerate(key_of) if x == k} - {target_id})
+            rs.append({"old_key": k, "new_key": target, "open": open_})
+        if accepted or ds or rs:
             # Every edit is checked here, in a dry run too, so nothing is written unless all of them will be.
             after, changes = relabelled(lines, accepted) if accepted else (lines, {})
             done = []
             for d in ds:
                 after, change = decided(after, d)
                 done.append({**d, **change})
+            backs = []
+            for r in rs:
+                after, change = returned_back(after, r)
+                backs.append({**r, **change})
             data = _planned(path, lines, after)
+            if rs and (data is None or before - len(L.read_votes_of(after)) != len(accepted) + len(ds) + dropped):
+                raise SystemExit(f"not applied (nothing written): {bill}: relabelling its returned old key(s) again "
+                                 f"doesn't round-trip or doesn't drop readers by one per returned vote")
+            for b in backs:
+                for r in b["open"]:  # every open return of the old key is settled by the one relabel
+                    same = r["new_key"] == b["new_key"]
+                    report["settled_returns"].append({
+                        "path": bill, **{k: r.get(k) for k in ("old_key", "new_key", "vote", "night")}, "id": b["id"],
+                        "relabelled_lines": b["relabelled_lines"] if same else [],
+                        "reided_lines": b["reided_lines"] if same else [],
+                        **({} if same else {"note": f"{r['new_key']} is {b['new_key']} now: the old key's lines went "
+                                                    f"to {b['new_key']}"})})
             if ds and data is None and accepted:
                 # A plain pair that can't be rewritten exactly is declined, and the decisions go on alone.
                 alone, done_alone = lines, []
@@ -1276,9 +1433,13 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     tail = lambda p: {k: p.get(k) for k in ("rule", "vote", "night")}
     written = declined_before(repo)
     report["manifest_lines"] = (
-        [{**first(p, "relabelled"), **({"note": p["decided"]} if p.get("decided") else {}),
+        [{**first(p, "relabelled"), "settles_return": True, **({"note": p["note"]} if p.get("note") else {}),
+          "rule": "returned", **{k: p.get(k) for k in ("id", "vote", "night", "relabelled_lines", "reided_lines")}}
+         for p in report["settled_returns"]]
+        + [{**first(p, "relabelled"), **({"note": p["decided"]} if p.get("decided") else {}),
           **{k: p.get(k) for k in ("id", "rule", "vote", "night", "relabelled_lines", "reided_lines")}} for p in report["accepted"]]
-        + [{**first(p, "kept"), "reason": p["reason"], **({"note": p["note"]} if p.get("note") else {}), **tail(p)}
+        + [{**first(p, "kept"), "reason": p["reason"], **({"note": p["note"]} if p.get("note") else {}), **tail(p),
+            **({"settles_return": True} if p.get("returned") else {})}
            for p in report["kept"]]
         + [{**first(p, "declined"), "reason": p["code"],
             "note": p["reason"] + (f" (a person kept the other candidate(s) ({', '.join(p['others'])}); this one "
@@ -1292,6 +1453,11 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     today = manifest_name("0000000", now)[:10]
     same_day = sorted(m.name for m in (repo / MANIFEST_DIR).glob(f"{today}-vote-keys-*.jsonl") if MANIFEST_NAME.match(m.name))
     report["same_day_manifest"] = same_day[0] if same_day and report["manifest_lines"] else None
+    # Tamara's exception to never-edited logs is one relabel commit per repo. Another commit that edits a log here
+    # (settling returns, or a --decide after the relabel) needs her own typed OK for this repo.
+    report["relabelled_before"] = any(e["action"] == "relabelled" for e in manifest_lines_of(repo))
+    if apply and edits and report["relabelled_before"] and not relabel_again:
+        raise SystemExit(AGAIN_GATE)
     if apply and report["same_day_manifest"]:
         raise SystemExit(f"not applied: {MANIFEST_DIR / same_day[0]} was written today (UTC). One manifest per day keeps "
                          f"their names in time order for the state auditor: run again after 00:00 UTC.")
@@ -1313,13 +1479,17 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         _git(repo, "add", "--", *paths)
         n, k = len(report["accepted"]), sum(1 for line in report["manifest_lines"] if line["action"] == "kept")
         m = len(report["decided"])
+        s = len({(p["path"], p["old_key"]) for p in report["settled_returns"]})
+        again = f"Relabel {s:,} returned old vote key(s) again" if s else ""
         seeded_note = (f" {len(to_add)} pair(s) seeded from the rename night's own scrape were added to {RENAMES}"
                        f" (\"source\": \"seed\")." if to_add else "")
         listed = (f" The old keys, the lines changed, the kept pairs and the declined ones with their reasons are in "
                   f"{manifest.relative_to(repo)}." if manifest else "")
         extras = ([f"{k:,} kept as their own roll calls by a person"] if k else []) + (
             [f"{declined_lines:,} declined for a person"] if declined_lines else [])
-        subject = ((f"Relabel {n:,} renamed vote key(s)" + (f" and {m:,} old key(s) a person decided" if m else "") + ", one time"
+        subject = ((again + (f" and record vote-key decisions" if n or m or k else "")) + (f" ({'; '.join(extras)})" if extras else "")
+                   if s and manifest else
+                   (f"Relabel {n:,} renamed vote key(s)" + (f" and {m:,} old key(s) a person decided" if m else "") + ", one time"
                     if n else f"Relabel {m:,} old key(s) a person decided, one time" if m
                     else "Record vote-key decisions, one time (nothing relabelled)")
                    + (f" ({'; '.join(extras)})" if extras else "") if manifest else
@@ -1332,6 +1502,12 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         report["commit"] = _git(repo, "rev-parse", "HEAD")
         report["manifest"] = str(manifest.relative_to(repo)) if manifest else None
     return report
+
+
+AGAIN_GATE = ("not applied (nothing written): this repo already has a relabel commit (a manifest with a relabelled "
+              "line), and this run would edit its vote logs again. The exception to never-edited logs is one "
+              "commit per repo: a second one needs Tamara's own typed OK for this repo, then --relabel-again. "
+              "Keeping a returned key (--keep) writes only a manifest line and needs no flag.")
 
 
 def _night_of(lines: list[dict[str, Any]], key: str) -> Optional[str]:
@@ -1398,6 +1574,19 @@ def summary(report: dict[str, Any]) -> str:
     left = report.get("log_only_not_noted") or []
     out.append(f"  found by the log-only replay but not noted (cross-check): {len(left):,}"
                + "".join(f"\n    {k}: {v:,}" for k, v in sorted(Counter(p["rule"] + ", " + p["vote"] for p in left).items())))
+    for r in report.get("settled_returns") or []:
+        out.append(f"  return relabelled again: {r['path'].rsplit('/', 1)[-1]} {r['old_key']} -> {r['new_key']} "
+                   f"(lines {r['relabelled_lines']}, under {r['id']}; returned {r['night']})")
+    for r in report.get("returns_declined") or []:
+        out.append(f"  return left open: {r['path'].rsplit('/', 1)[-1]} {r['old_key']} -> {r['new_key']} (into "
+                   f"{r['into']}): {r['reason']}")
+    if report.get("returns"):
+        settled = {_triple(s) for s in report.get("settled_returns") or []}
+        kept = {_triple(k) for k in report.get("kept") or [] if k.get("returned")}
+        out.append(f"  returns: {len(report['returns']):,} unsettled; {len(settled):,} relabelled again, {len(kept):,} "
+                   f"kept, {len(report['returns']) - len(settled) - len(kept):,} left open")
+    if report.get("returns_unreadable"):
+        out.append(f"  {RETURNS}: {report['returns_unreadable']:,} line(s) don't read (--apply refuses)")
     if report.get("renames_unreadable"):
         out.append(f"  {RENAMES}: {report['renames_unreadable']:,} line(s) don't read (--apply refuses)")
     for why in report.get("scrape_problems") or []:
@@ -1442,11 +1631,15 @@ def main() -> None:
                     "motion_classification_only): only on an OK after checking them at the source")
     ap.add_argument("--keep", type=Path, help="a person's pairs that are not renames (JSONL of path, old_key, new_key; "
                     "optional reason and note): written as \"kept\"; keeping all but one candidate of an ambiguous group decides it")
+    ap.add_argument("--relabel-again", action="store_true",
+                    help="allow a second log-editing relabel commit on a repo that already has one (settling returned "
+                         "old keys, or a --decide after the relabel): only on Tamara's own typed OK for that repo")
     ap.add_argument("--decide", type=Path, help="a person's decisions for an old key that named more than one roll call "
                     "(JSONL of path, old_key, relabel_to, keep, superseded, reason, note, checked)")
     args = ap.parse_args()
     report = run(args.repo, args.scrape, args.show_extra, args.apply, args.seed_from, args.night, args.auditor_ready,
-                 args.keep, tuple(r for r in args.rules.split(",") if r), decide=args.decide)
+                 args.keep, tuple(r for r in args.rules.split(",") if r), decide=args.decide,
+                 relabel_again=args.relabel_again)
     print(summary(report))
     if args.report:
         args.report.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

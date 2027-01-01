@@ -463,7 +463,7 @@ After the relabel, an old key the scraper sends again would be read as a vote of
 the writer reads the manifests in `.windycivi/relabels/` (files named as the tool names them, in name order, so by
 date): a `relabelled` line (K → N) maps K to N, every key that mapped to K then maps to N, and N is live again (a
 chain K → N, then N → M gives K and N the final key M; K → N, then N → K leaves N → K); a later `kept` line (K, X)
-drops K while K maps to X (a person kept it as a roll call of its own). A line it logs tonight under a mapped old
+drops K while K maps to X (a person kept it as a roll call of its own); a `relabelled` line with `"settles_return": true` (a returned K relabelled again) maps K to its new key's key now, so a stale return's line (K → N after N → M) doesn't make N live again. A line it logs tonight under a mapped old
 key (a new vote or a correction), unless its id is one of the new key's lines' (readers read those as one vote),
 is a `relabelled_key_returned` finding in `vote_key_changes.json` and one line in
 `.windycivi/vote_key_returns.jsonl` (`path`, `bill`, `session`, `state`, `old_key`, `new_key`, `night` = the
@@ -475,7 +475,7 @@ old key relabelled into the new key again) or `kept` (a person kept it). A retur
 settled (a rebuild re-formats an older scrape, and the old key's lines come back) gets `after_settle`: the file
 name of the latest manifest that settled it. It is open again until a settling line with `"settles_after"` equal
 to that name (exact, no name ordering); a return without `after_settle` is settled only by a line without
-`settles_after`. The returns file's lines are unique by (`path`, `old_key`, `new_key`, `night`, `after_settle`). The relabel's own lines never settle a
+`settles_after`. The returns file's lines are unique by (`path`, `old_key`, `new_key`, `night`, `after_settle`). The relabel tool writes those lines (relabelling a returned old key again needs `--relabel-again`, a second relabel commit on the repo; keeping needs no flag), one per open return of the old key. The relabel's own lines never settle a
 return: a return's night is a scrape's commit time, which needn't come after the rename night (a re-format of
 an older scrape, or commit times out of order). A manifest, a manifest line, or a returns-file line that doesn't
 read is skipped with a `::warning::`, never fatal: the night's data still gets committed.

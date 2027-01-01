@@ -830,6 +830,15 @@ class RelabelledKeyReturns(Nights):
         finally:
             other.tearDown()
 
+    def test_a_settle_line_maps_the_old_key_to_its_key_now_and_keeps_the_chain(self):
+        # K -> N, then N -> M; a settle line for the stale return (K, N) mustn't make N live again.
+        M = self.N + "_2"
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(old=self.N, new=M), name="2026-12-02-vote-keys-bbbbbbb.jsonl")
+        self.manifest(dict(self.relabelled(), settles_return=True), dict(self.relabelled(new=M), settles_return=True),
+                      name="2026-12-03-vote-keys-ccccccc.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: M, self.N: M}})
+
     def test_only_manifest_named_files_are_read(self):
         self.manifest(self.relabelled(), name="hand-fix.jsonl")
         self.assertEqual(G.read_relabelled(self.folder()), {})
