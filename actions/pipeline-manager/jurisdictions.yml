@@ -218,9 +218,15 @@ states:
     - working
     sessions:
     - id: 38th
+      schedule: manual
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/gu-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
+      # Manual from 2027-01-01, was daily: OpenStates' GU bills scraper always reads
+      # guamlegislature.gov/bills/ (the site's current term) and stamps every bill with the session
+      # it's given. Once the site moves to the 39th Guam Legislature (early January 2027), a 38th
+      # scrape would save 39th bills as 38th. The last 38th scrape runs by hand, while the site
+      # still shows the 38th, before the session is archived.
     old_repos:
       status: history
       data: govbot-history/gu-legislation-pre-fresh-2026-12-12
