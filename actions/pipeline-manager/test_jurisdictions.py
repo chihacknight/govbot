@@ -647,12 +647,14 @@ class Patches(unittest.TestCase):
                       "(https://github.com/tamara-builds/openstates-scrapers/commit/1a2b3c4d5)", text)
         self.assertIn("/openstates-scrapers/tree/fix/nj-codification-citations)", text)
 
-    def test_a_manual_sessions_notice_says_since_when(self):
+    def test_a_manual_sessions_notice_leaves_the_dates_to_provenance(self):
         # Reviews of #676: a manual session with a patch runs our image only by hand (nj 221's last scrape, or a
-        # finished session set to manual), so no "goes back to" sentence; the notice says since when.
+        # finished session set to manual), so no "goes back to" sentence. No date: `since` is the stage's date,
+        # which moves with the stage, not the first day on our image.
         manual = self.readme(self.pair(self.tx(self.entry(), schedule="manual")))
-        self.assertIn("**Scrapes of this session since 2027-01-02 run govbot's fix of the OpenStates scraper**", manual)
-        self.assertIn("Where the data from earlier scrapes came from is in PROVENANCE.md.", manual)
+        self.assertIn("**This session's later scrapes use govbot's fix of the OpenStates scraper**", manual)
+        self.assertIn("Which scrapes used which image is in PROVENANCE.md.", manual)
+        self.assertNotIn("2027-01-02", manual)
         self.assertIn("**At OpenStates:** not sent yet.\n", manual)
         self.assertNotIn("goes back to", manual)
         daily = self.readme(self.pair(self.tx(self.entry())))
@@ -671,7 +673,8 @@ class Patches(unittest.TestCase):
                         our_issue="openstates/issues#1469", our_pr="openstates/openstates-scrapers#6138",
                         since="2026-12-12")
         text = self.readme(self.pair(self.tx(ma, schedule="manual")))
-        self.assertIn("**Scrapes of this session since 2026-12-12 run govbot's fix", text)
+        self.assertIn("**This session's later scrapes use govbot's fix", text)
+        self.assertNotIn("2026-12-12", text)
         self.assertNotIn("The last scrape", text)
         self.assertNotIn("goes back to", text)
         self.assertIn("[openstates/openstates-scrapers#6138](https://github.com/openstates/openstates-scrapers/pull/6138)", text)
