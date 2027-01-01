@@ -36,7 +36,11 @@ Rebuilds come after the normal work: the loop only collects them, and the new an
 so a rebuild can't hold them up. If the builder fails on a batch of rebuilds, its bills are built again one at a
 time; a bill that still fails keeps its old substance.jsonl and is marked with the token
 (_processing.substance_rebuild_failed): it's an error the night it fails, and isn't tried again until the token
-changes or the bill does (a normal extract that builds it clears the mark).
+changes or the bill does (a normal extract that builds it clears the mark). A bill is marked only when others of its
+batch build: a failure that isn't the bill's fault (out of memory, a full disk, a mistake in the new settings) must
+not mark every bill. So extract stops with an error, and marks nothing of the batch, when the builder is killed by a
+signal (an OOM kill, or the job's stop reaching it first), when STOP_AFTER_FAILURES one-by-one builds fail in a row,
+or when none of the batch builds alone; the next run tries those bills again.
 
 A rebuild downloads nothing, but it may find versions in the bill's metadata that `files` holds no copy of (a
 version the scraper added, or a corrected URL, with no new action). Those bills are marked in the flush (a stamp,
@@ -77,6 +81,8 @@ REBUILD_FAILED_KEY = "substance_rebuild_failed"  # ...and the token a rebuild of
 # fetches them (text_extraction.should_skip_bill_for_text_extraction)
 VERSIONS_NOT_HELD = "versions-not-held"
 UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files a flush has stamped, until it ends
+# rebuilding one bill at a time: this many failures in a row is the builder or its settings, not the bills
+STOP_AFTER_FAILURES = 3
 BILL_RE = re.compile(r"^country:us/state:([^/]+)/sessions/([^/]+)/bills/([^/]+)$")
 
 
@@ -130,7 +136,8 @@ class StepFailed(Exception):
 
 
 class BuildFailed(StepFailed):
-    """The substance builder failed (exited non-zero) on a batch of bills."""
+    """The substance builder failed (exited non-zero) on a batch of bills. Killed by a signal, it's a plain
+    StepFailed: that's never the bills' fault."""
 
 
 def mark_versions_not_held(metadata_file: Path):
@@ -242,7 +249,8 @@ class TwoBranch:
 
     def flush(self):
         """Build, commit and copy in the bills handled since the last flush. Rebuilding (isolate), a batch the
-        builder fails on is built again one bill at a time, and a bill that still fails is left out and marked."""
+        builder fails on is built again one bill at a time, and a bill that still fails is left out; it's marked
+        only if others of the batch build (see the module's docstring: otherwise extract stops, marking nothing)."""
         if not self.touched:
             return
         try:
@@ -252,19 +260,38 @@ class TwoBranch:
                 raise
             bills, self.touched = self.touched, []
             print(f"   ⚠️ The substance builder failed on {len(bills)} rebuild(s); building them one at a time: {e}")
-            for bill in bills:
+            failed, built, in_a_row = [], 0, 0
+            for i, bill in enumerate(bills):
                 self.touched = [bill]
                 try:
-                    self._flush_touched()
+                    self._flush_touched()  # a builder killed by a signal raises StepFailed: it stops extract here
                 except BuildFailed as one:
-                    print(f"   ❌ {bill}: its rebuild failed; its old substance.jsonl stays, and it isn't rebuilt "
-                          f"again for this token: {one}")
+                    print(f"   ⚠️ {bill}: the builder failed on it alone too: {one}")
                     self.stamps.pop(bill, None)
                     self.view.release(bill, self.scratch)
                     self.touched = []
-                    _set_processing(self.workspace / bill / "metadata.json",
-                                    **{REBUILD_FAILED_KEY: self.token_for(self.workspace / bill / "metadata.json")})
-                    self.rebuild_failed.append((bill, str(one)))
+                    failed.append((bill, str(one)))
+                    in_a_row += 1
+                    if in_a_row >= STOP_AFTER_FAILURES:
+                        self.touched = bills[i + 1:]
+                        raise StepFailed(
+                            f"the substance builder failed on {in_a_row} rebuilds in a row, one bill at a time: "
+                            "that's the builder or its settings, not the bills, so none is marked and the next run "
+                            f"tries them again. The last error: {one}") from None
+                else:
+                    built += 1
+                    in_a_row = 0
+            if not built:
+                raise StepFailed(
+                    f"the substance builder failed on every rebuild of its batch ({len(bills)}), one bill at a time: "
+                    "none is marked, and the next run tries them again. The last error: "
+                    f"{failed[-1][1]}") from None
+            for bill, why in failed:  # others of the batch built: these bills are the problem
+                metadata_file = self.workspace / bill / "metadata.json"
+                print(f"   ❌ {bill}: its rebuild failed; its old substance.jsonl stays, and it isn't rebuilt "
+                      "again for this token")
+                _set_processing(metadata_file, **{REBUILD_FAILED_KEY: self.token_for(metadata_file)})
+                self.rebuild_failed.append((bill, why))
 
     def _flush_touched(self):
         groups = collections.defaultdict(list)
@@ -316,6 +343,10 @@ class TwoBranch:
             cmd += ["--made-by", self.made_by]
         r = subprocess.run(cmd, capture_output=True, text=True)
         print(r.stdout.rstrip())
+        if r.returncode < 0:  # killed: out of memory, or the run is being stopped. Never the bills' fault
+            raise StepFailed(f"the substance builder was killed by signal {-r.returncode} for {st} {sess} "
+                             f"({len(names)} bills): out of memory, or the run was stopped. Nothing of these bills "
+                             "was committed, and none is marked")
         if r.returncode:
             raise BuildFailed(f"the substance builder failed for {st} {sess} ({len(names)} bills); nothing of these "
                              f"bills was committed: {r.stderr.strip()[-3000:]}")

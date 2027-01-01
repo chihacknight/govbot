@@ -802,11 +802,14 @@ class EndToEnd(unittest.TestCase):
         git(self.ws, "push", "-q", "origin", "main")
         rc, out, last = self.extract(SUBSTANCE_PYTHON=self.fails_on("HB1"), **self.tokens(fl="t1"))
         self.assertNotEqual(rc, 0, out)  # HB1's rebuild failed
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
         self.assertLess(out.index("HB2: No extraction timestamp - processing"), out.index("🔁 Rebuilding 1 bill(s)"))
         hb2 = self.processing("HB2")
         self.assertIn("text_extraction_latest_update", hb2)  # HB2's work is saved
         self.assertEqual(hb2["substance_rebuild"], "fl:t1")  # extracted under the new token: no rebuild needed
-        self.assertEqual(self.processing("HB1")["substance_rebuild_failed"], "fl:t1")
+        # HB1 was its batch's only rebuild: nothing else built, so it isn't marked (review of #645, 10)
+        self.assertIn("failed on every rebuild of its batch (1)", out)
+        self.assertNotIn("substance_rebuild_failed", self.processing("HB1"))
 
     def test_an_unavailable_bill_is_rebuilt_without_retrying_its_download(self):
         self.ok(self.extract(**self.tokens()))
@@ -882,6 +885,77 @@ class EndToEnd(unittest.TestCase):
         self.assertNotIn("not downloaded yet", out)
         self.assertEqual(self.site.asked[asked:], ["/HB1-v2.xml"])
         self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+
+    # Review of #645, 10: a failure that isn't the bill's fault must not mark bills "don't try again"
+
+    def assert_nothing_marked_and_the_next_night_rebuilds_both(self, env):
+        for b in ("HB1", "HB2"):
+            got = self.processing(b)
+            self.assertNotIn("substance_rebuild_failed", got)
+            self.assertNotIn("substance_rebuild", got)
+        out = self.ok(self.extract(**env))  # the builder works again: both rebuilt
+        self.assertEqual(out.count("rebuilding its substance only"), 2, out)
+        self.assertEqual({self.processing(b)["substance_rebuild"] for b in ("HB1", "HB2")}, {"fl:t1"})
+
+    def test_a_builder_killed_by_a_signal_stops_extract_and_marks_nothing(self):
+        self.ok(self.extract(**self.tokens()))
+        killed = self.builder("builder-killed", "kill -KILL $$")  # as an out-of-memory kill
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=killed, **env)
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("::error::Extraction stopped: the substance builder was killed by signal 9", out)
+        self.assertNotIn("building them one at a time", out)
+        self.assert_nothing_marked_and_the_next_night_rebuilds_both(env)
+
+    def test_a_builder_that_fails_on_every_rebuild_stops_extract_and_marks_nothing(self):
+        self.ok(self.extract(**self.tokens()))
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=self.builder("builder-fails", "exit 1"), **env)
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("building them one at a time", out)
+        self.assertIn("::error::Extraction stopped: the substance builder failed on every rebuild of its batch (2)", out)
+        self.assertNotIn("its rebuild failed", out)
+        self.assert_nothing_marked_and_the_next_night_rebuilds_both(env)
+
+    def test_a_rebuild_whose_bill_cant_be_read_is_an_error_and_the_rest_are_rebuilt(self):
+        # review of #645, 11: one bill's error stopped every rebuild after it, every night
+        self.ok(self.extract(**self.tokens()))
+        md = self.ws / BILLS / "HB1" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"][0]["note"] = None
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB1: a version with a null note")
+        git(self.ws, "push", "-q", "origin", "main")
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(**env)
+        self.assertNotEqual(rc, 0, out)  # an error tonight, named
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("HB1 (rebuild)", out)
+        self.assertEqual(self.processing("HB2")["substance_rebuild"], "fl:t1")  # the rest go on
+        hb1 = self.processing("HB1")
+        self.assertNotIn("substance_rebuild", hb1)
+        self.assertNotIn("substance_rebuild_failed", hb1)  # not the builder's failure: tried again next run
+        self.assertIn("Rebuilt for new settings (substance only, nothing downloaded): 1", out)
+        rc, out, last = self.extract(**env)
+        self.assertIn("HB1: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertNotIn("HB2: substance settings changed", out)
+
+    def test_a_bill_whose_rebuild_fails_isnt_counted_as_having_versions_to_fetch(self):
+        # organiser's review of #645, 12
+        self.ok(self.extract(**self.tokens()))
+        self.add_version_without_a_stamp("HB1")
+        rc, out, last = self.extract(SUBSTANCE_PYTHON=self.fails_on("HB1"), **self.tokens(fl="t1"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("HB1: 1 version(s) not downloaded yet", out)  # found, then its rebuild failed
+        self.assertIn("HB1: its rebuild failed", out)  # HB2 built, so HB1 is marked
+        self.assertIn("Rebuilt for new settings (substance only, nothing downloaded): 1", out)
+        self.assertNotIn("of those, with versions not downloaded yet", out)
+        hb1 = self.processing("HB1")
+        self.assertEqual(hb1["substance_rebuild_failed"], "fl:t1")
+        self.assertNotEqual(hb1.get("text_extraction_from_content_update"), "versions-not-held")
 
     def test_a_rebuild_leaves_an_unavailable_bill_to_its_own_recheck(self):
         self.ok(self.extract(**self.tokens()))
@@ -1028,6 +1102,71 @@ class SkipCheck(unittest.TestCase):
             got = json.loads(md.read_text())["_processing"]
             # two-branch mode clears it; the old layout is left as it was
             self.assertEqual("text_extraction_unavailable" in got, not two_branch)
+
+
+class RebuildOneByOne(unittest.TestCase):
+    """TwoBranch.flush rebuilding a failed batch one bill at a time (review of #645, 10), with a stand-in build."""
+
+    def flush(self, fails, n=5):
+        from utils import two_branch as tb
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ws = Path(tmp.name)
+        bills = [f"{BILLS}/HB{i}" for i in range(1, n + 1)]
+        for b in bills:
+            write(ws / b / "metadata.json", json.dumps({"_processing": {}}))
+        tried = []
+
+        class Stub(tb.TwoBranch):
+            def __init__(self):  # no view, no builder: only what flush uses
+                self.workspace, self.scratch, self.isolate = ws, ws / "scratch", True
+                self.touched, self.stamps, self.rebuild_failed = list(bills), {}, []
+                self.view = type("View", (), {"release": lambda *a: None})()
+
+            def token_for(self, metadata_file):
+                return "fl:t1"
+
+            def _flush_touched(self):
+                if len(self.touched) > 1:
+                    raise tb.BuildFailed("the batch failed")
+                tried.append(self.touched[0].rsplit("/", 1)[1])
+                if tried[-1] in fails:
+                    raise tb.BuildFailed(f"{tried[-1]} failed")
+                self.touched = []
+
+        tw = Stub()
+        try:
+            tw.flush()
+            stopped = None
+        except tb.StepFailed as e:
+            self.assertNotIsInstance(e, tb.BuildFailed)
+            stopped = str(e)
+        marked = [b.rsplit("/", 1)[1] for b in bills
+                  if "substance_rebuild_failed" in json.loads((ws / b / "metadata.json").read_text())["_processing"]]
+        return stopped, tried, marked, [b.rsplit("/", 1)[1] for b, _ in tw.rebuild_failed]
+
+    def test_three_failures_in_a_row_stop_and_mark_nothing(self):
+        stopped, tried, marked, failed = self.flush({"HB1", "HB2", "HB3"})
+        self.assertIn("failed on 3 rebuilds in a row", stopped)
+        self.assertEqual(tried, ["HB1", "HB2", "HB3"])  # HB4 and HB5 left for the next run
+        self.assertEqual((marked, failed), ([], []))
+
+    def test_a_run_of_three_after_a_build_still_stops_and_marks_nothing(self):
+        stopped, tried, marked, failed = self.flush({"HB2", "HB3", "HB4"})
+        self.assertIn("failed on 3 rebuilds in a row", stopped)
+        self.assertEqual((marked, failed), ([], []))  # not even HB2, the first of the run
+
+    def test_bills_are_marked_when_others_of_their_batch_build(self):
+        stopped, tried, marked, failed = self.flush({"HB2", "HB4", "HB5"})
+        self.assertIsNone(stopped)
+        self.assertEqual(tried, ["HB1", "HB2", "HB3", "HB4", "HB5"])
+        self.assertEqual(marked, ["HB2", "HB4", "HB5"])
+        self.assertEqual(failed, ["HB2", "HB4", "HB5"])
+
+    def test_a_batch_where_nothing_builds_stops_and_marks_nothing(self):
+        stopped, tried, marked, failed = self.flush({"HB1", "HB2"}, n=2)
+        self.assertIn("failed on every rebuild of its batch (2)", stopped)
+        self.assertEqual((marked, failed), ([], []))
 
 
 class RebuildTokens(unittest.TestCase):

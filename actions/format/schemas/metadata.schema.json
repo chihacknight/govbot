@@ -170,7 +170,7 @@
         },
         "substance_rebuild_failed": {
           "type": "string",
-          "description": "Two-branch repos: the token a rebuild of this bill failed under (the builder failed on it alone); its substance.jsonl is the one before, and extract doesn't rebuild it again for that token. Removed when the bill is next built"
+          "description": "Two-branch repos: the token a rebuild of this bill failed under (the builder failed on it alone, while others of its batch built); its substance.jsonl is the one before, and extract doesn't rebuild it again for that token. Removed when the bill is next built"
         },
         "text_extraction_unavailable": {
           "type": "object",

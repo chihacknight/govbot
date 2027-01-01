@@ -698,8 +698,9 @@ All processed data includes `_processing` fields to track when updates occurred.
   the session (`nj/222:<token>`) and rebuilds those sessions only; a map without `"*"` is refused. Rebuilds run
   after the run's new and changed bills. Absent while no token is set
 - **substance_rebuild_failed** (two-branch repos, written by extract): the token a rebuild of this bill failed
-  under (the builder failed on the bill alone). Its `substance.jsonl` stays the one from before; it's an error the
-  night it fails and isn't rebuilt again for that token. Removed when the bill is next built
+  under (the builder failed on the bill alone, while others of its batch built). Its `substance.jsonl` stays the
+  one from before; it's an error the night it fails and isn't rebuilt again for that token. Removed when the bill
+  is next built
 - **text_extraction_from_content_update** (two-branch repos, written by extract): the `content_latest_update` of
   the version last extracted (`""` if it had none). `versions-not-held` instead means a rebuild found versions in
   the bill's metadata that `files` holds no copy of: the next normal extract takes the bill down the full path

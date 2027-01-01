@@ -614,8 +614,10 @@ def process_bills_in_batch(
     skipped_count = 0
     rebuilt_count = 0  # two-branch mode: rebuilt only, for a changed rebuild token (utils/two_branch.py)
     not_held_count = 0  # of those, bills with versions files doesn't hold: marked for the next extract
+    not_held_bills = set()  # ...which, so a bill whose rebuild then fails isn't counted
     rebuilds = []  # ...collected in the loop and rebuilt after it, so they can't hold up new and changed bills
     rebuild_failed_before = []  # bills whose rebuild failed under this token on an earlier run (not tried again)
+    failed_bills_rebuild = []  # bills a rebuild couldn't read (an error tonight; tried again next run)
     unavailable_count = 0
     unavailable_bills = []
 
@@ -728,21 +730,33 @@ def process_bills_in_batch(
         two_branch.isolate = True
         print(f"\n🔁 Rebuilding {len(rebuilds)} bill(s) for new substance settings (nothing downloaded)")
         for metadata_file in rebuilds:
-            print(f"   🔁 {metadata_file.parent.name}: substance settings changed "
-                  f"({two_branch.token_for(metadata_file) or 'no token'}) - rebuilding its substance only")
-            files_dir = two_branch.files_dir(metadata_file)
-            stamp = None
-            if not unavailable(metadata_file):  # an unavailable bill has its own recheck
-                missing = versions_not_held(metadata_file, files_dir)
-                if missing:
-                    print(f"   📌 {metadata_file.parent.name}: {len(missing)} version(s) not downloaded yet "
-                          f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}) - "
-                          "the next extract tries once to fetch them")
-                    stamp = lambda mf=metadata_file: mark_versions_not_held(mf)
-                    not_held_count += 1
-            two_branch.done(metadata_file, stamp=stamp)
-            rebuilt_count += 1
-            processed_count += 1
+            try:
+                print(f"   🔁 {metadata_file.parent.name}: substance settings changed "
+                      f"({two_branch.token_for(metadata_file) or 'no token'}) - rebuilding its substance only")
+                files_dir = two_branch.files_dir(metadata_file)
+                stamp = None
+                if not unavailable(metadata_file):  # an unavailable bill has its own recheck
+                    missing = versions_not_held(metadata_file, files_dir)
+                    if missing:
+                        print(f"   📌 {metadata_file.parent.name}: {len(missing)} version(s) not downloaded yet "
+                              f"({', '.join(missing[:3])}{', ...' if len(missing) > 3 else ''}) - "
+                              "the next extract tries once to fetch them")
+                        stamp = lambda mf=metadata_file: mark_versions_not_held(mf)
+                        not_held_bills.add(two_branch.rel(metadata_file))
+                two_branch.done(metadata_file, stamp=stamp)
+                rebuilt_count += 1
+                processed_count += 1
+            except Exception as e:
+                if isinstance(e, two_branch_errors()):
+                    raise  # the builder, a save or refs/govbot/files failed: stop
+                # one bill that can't be read: an error tonight, nothing of it recorded, and the rest go on
+                two_branch.dropped(metadata_file)
+                print(f"❌ Error rebuilding {metadata_file}: {e}")
+                error_count += 1
+                processed_count += 1
+                failed_bills_rebuild.append({"bill_id": metadata_file.parent.name, "error_type": "rebuild",
+                                             "error_message": f"{type(e).__name__}: {e}"[-500:]})
+        not_held_count = len(not_held_bills)
         print(f"✅ Rebuilt for new settings: {rebuilt_count}"
               + (f" ({not_held_count} with versions to fetch next run)" if not_held_count else ""))
 
@@ -755,10 +769,13 @@ def process_bills_in_batch(
         for category in ("failed_downloads", "failed_parsing", "failed_saves")
         for r in failed_summary[category]
     ]
+    failed_bills += failed_bills_rebuild
     for bill, why in (two_branch.rebuild_failed if two_branch is not None else []):
         # an error tonight; marked, so not tried again for this token (it shows as "rebuild failed earlier" after)
         error_count += 1
         rebuilt_count -= 1
+        if bill in not_held_bills:  # its not-held mark went with its stamp: not counted
+            not_held_count -= 1
         failed_bills.append({"bill_id": bill.rsplit("/", 1)[-1], "error_type": "rebuild", "error_message": why[-500:]})
 
     return {
