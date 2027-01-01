@@ -19,7 +19,7 @@ git clone --single-branch --depth 1 https://github.com/govbot-data/hi-2025.git
 
 Everything under `country:us/` is the dataset: each bill's data and its action and vote logs, and, in a fresh repo, its `substance.jsonl` (what the bill says, part by part, and where each part came from). `git pull` keeps it current. Leave out `--depth 1` to get the full history.
 
-The bill texts (versions) as the state sent them, and the text read from them, are in each bill's `files/` folder. Documents a bill only links to, such as committee reports and vote PDFs, aren't saved yet. Where that folder lives depends on the repo:
+The bill texts (versions) as the jurisdiction sent them, and the text read from them, are in each bill's `files/` folder. Documents a bill only links to (committee reports, vote PDFs and the like) aren't saved yet. Where that folder lives depends on the repo:
 
 - **A fresh repo** (its `.windycivi/layout` says `two_branch`) keeps them in `refs/govbot/files`, never on `main`. That isn't a branch, so no clone downloads it, which keeps the copy small; you need it only to check a line against its source.
   - One file: `https://raw.githubusercontent.com/govbot-data/hi-2025/refs/govbot/files/<path>`, where `<path>` is the `original.path` of a line in `substance.jsonl`. For a permanent link, put the commit in place of `refs/govbot/files`: the one `git ls-remote https://github.com/govbot-data/hi-2025 refs/govbot/files` prints. A commit link always gives the same bytes, and it's the form GitHub documents.
@@ -143,7 +143,7 @@ Each bill directory contains:
 - `vote_event_logs.jsonl` – every roll call, one per line; a correction repeats the vote's `id` on a later line
 - (a repo not yet converted to this layout has a `logs/` folder with one file per action or vote instead)
 - `substance.jsonl` – in a fresh repo: what the bill says, part by part, each line naming the original it came from
-- `files/` – the bill versions as the state sent them, and the text read from them (in a fresh repo, in `refs/govbot/files` rather than on `main`)
+- `files/` – the bill versions as the jurisdiction sent them, and the text read from them (in a fresh repo, in `refs/govbot/files` rather than on `main`)
 
 **Example `metadata.json` structure:**
 
@@ -171,7 +171,7 @@ Each bill directory contains:
 
 When text extraction runs, each bill directory also gets these, in `refs/govbot/files` in a fresh repo and on `main` in an older one:
 
-- `files/` – the bill versions as the state sent them, and the text read from them
+- `files/` – the bill versions as the jurisdiction sent them, and the text read from them
   - `*.pdf` – Original PDF documents
   - `*.xml` – Original XML bill text
   - `*.html` – Original HTML documents
