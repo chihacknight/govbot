@@ -384,7 +384,7 @@
    {
     "match": "^Prepared by ",
     "source": "amendment_text",
-    "label_note": "an amendment Legislative Council staff prepared for the committee or chamber named; it may not have been adopted"
+    "label_note": "an amendment Legislative Council staff prepared for the committee, chamber or legislator named; it may not have been adopted"
    },
    {
     "match": " with (House|Senate|Conference Committee) Amendments$",
