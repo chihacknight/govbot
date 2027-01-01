@@ -643,6 +643,7 @@ def process_bills_in_batch(
                         continue
                     if two_branch is not None and two_branch.rebuild_failed_before(metadata_file):
                         rebuild_failed_before.append(metadata_file.parent.name)
+                        two_branch.marked_before(metadata_file)  # counts towards the marks a token may have
                     skipped_count += 1
                     processed_count += 1
                     continue
