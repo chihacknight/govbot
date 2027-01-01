@@ -57,7 +57,7 @@ PATCH_STAGES = ("test", "running-patched", "upstream", "watching", "back")
 PATCH_ON_OUR_IMAGE = {"running-patched", "upstream", "watching"}  # published from our pinned image
 PATCH_FIELDS = {"stage", "fixes", "fork_branch", "fix_commit", "base_upstream", "our_issue", "our_pr", "since",
                 "checked", "checked_commit", "checked_notes"}
-# "Checked" (rules.md, Tamara 2027-01-01): judged by hand, recorded as these three together. Ready for upstream once
+# "Checked" (README.md, "Checked"; Tamara 2027-01-01): judged by hand, recorded as these three together. Ready for upstream once
 # checked_commit is the entry's fix_commit (the state auditor reads it).
 PATCH_CHECKED = ("checked", "checked_commit", "checked_notes")
 PATCH_REQUIRED = {"stage", "fixes", "fork_branch", "fix_commit", "base_upstream", "since"}

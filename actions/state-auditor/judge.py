@@ -740,7 +740,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
-        if items[k].get("repo") in unreadable:
+        # A patch's ready-for-upstream item is judged from its entry alone, even on such a day (_patched)
+        if items[k].get("repo") in unreadable and not (k.startswith("patch:") and k.endswith(":upstream")):
             candidates.setdefault(k, {kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
     for k, c in sorted(candidates.items()):
         if k in items:
@@ -947,7 +948,7 @@ PATCH_ITEM_FACTS = {"pr_closed": ("pr",), "back": ("pr", "latest"), "rebase": ("
 
 
 def checked_state(p):
-    """Whether a patch entry records its fix as checked (rules.md, Tamara 2027-01-01, replacing 3 clean days): it ran in
+    """Whether a patch entry records its fix as checked (actions/pipeline-manager/README.md, "Checked"; Tamara 2027-01-01, replacing 3 clean days): it ran in
     the live pipeline (scheduled or started by hand) and the case it fixes occurred, the output matched a written
     expectation, and a second run changed nothing new. The auditor can't judge that, so it's judged by hand and recorded in the entry (`checked`,
     `checked_commit`, `checked_notes`). "yes" while checked_commit is the entry's fix_commit (either may be
@@ -957,6 +958,12 @@ def checked_state(p):
         return "no"
     a, b = p["checked_commit"], p["fix_commit"]
     return "yes" if a.startswith(b) or b.startswith(a) else "stale"
+
+
+def checked_notes(p):
+    """checked_notes as shown: a URL as it is, a path with the repo it's in."""
+    n = p["checked_notes"]
+    return n if n.startswith("https://") else f"govbot-notes: {n}"
 
 
 def _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report):
@@ -977,14 +984,30 @@ def _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, 
         row = {"name": name, "stage": p["stage"], "since": p["since"], "days": days, "patch": p, "facts": f,
                "checked": checked_state(p)}
         report["patched"].append(row)
-        if key in unreadable:  # its run history wasn't read: its items stay as they are (the general rule)
-            continue
         base = f"patch:{key}"
 
         def item(kind, **kw):
             candidate(f"{base}:{kind}", repo=key, name=name, kind=f"patch_{kind}", count=1, **kw)
 
+        # From the entry alone, so judged even on a day the run history wasn't read (left out of the carry-over).
         stage = p["stage"]
+        if stage == "running-patched" and row["checked"] == "yes":
+            item("upstream", since=f"{p['checked']}T00:00:00Z",
+                 what=f"{name}: ready for upstream: checked {p['checked']} on our fix {p['fix_commit'][:9]} "
+                      f"(notes: {checked_notes(p)})",
+                 evidence=(p["checked_notes"] if p["checked_notes"].startswith("https://") else
+                           f"https://github.com/{p['fork_branch'].split(':')[0]}/commit/{p['fix_commit']}"),
+                 # Tamara, 01-01: nothing goes to OpenStates until the fix is checked
+                 # (actions/pipeline-manager/README.md, "Checked")
+                 check="open our own issue (tamara-builds) with the test and running-patched results from the notes, "
+                       "then the PR; then `stage: upstream` (and `since`) in jurisdictions.yml")
+        if stage == "running-patched" and row["checked"] == "stale":  # why ready for upstream cleared, or never opened
+            report["heads_up"].append(f"{name}: checked {p['checked']} on {p['checked_commit'][:9]}, but fix_commit is now "
+                                      f"{p['fix_commit'][:9]}: not ready for upstream until it's checked again (or "
+                                      "`checked_commit` moves, if the fix's code is the same)")
+        if key in unreadable:  # its run history wasn't read: its other items stay as they are (the general rule)
+            continue
+
         # A read that failed is named in the daily log too, not only in Sunday's section (review #629, 1).
         if f:
             report["unreadable"] += [f"{name}: patch {fact}: {e}" for fact, e in sorted((f.get("errors") or {}).items())]
@@ -999,15 +1022,6 @@ def _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, 
             if k in items and unread & set(needs):
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
 
-        if stage == "running-patched" and row["checked"] == "yes":
-            item("upstream", since=f"{p['checked']}T00:00:00Z",
-                 what=f"{name}: ready for upstream: checked {p['checked']} on our fix {p['fix_commit'][:9]} "
-                      f"(notes: {p['checked_notes']})",
-                 evidence=(p["checked_notes"] if p["checked_notes"].startswith("https://") else
-                           f"https://github.com/{p['fork_branch'].split(':')[0]}/commit/{p['fix_commit']}"),
-                 # Tamara, 01-01: nothing goes to OpenStates until the fix is checked (rules.md, Data rules)
-                 check="open our own issue (tamara-builds) with the test and running-patched results from the notes, "
-                       "then the PR; then `stage: upstream` (and `since`) in jurisdictions.yml")
         if stage == "back" and days > cfg["patch_back_days"]:
             item("back_stage", since=f"{p['since']}T00:00:00Z",
                  what=f"{name}: at stage back for {days} days (on OpenStates' image again since {p['since']})",

@@ -43,9 +43,6 @@ RUNNER_GROUP = {"github": "runner-github", "proxy": "runner-proxy", "self-hosted
 META_KEYS = {"why", "groups", "sessions"}
 
 
-MINIMUM = {}  # a setting's lowest allowed value, where 0 would be wrong
-
-
 def _type_ok(name, value):
     default = KNOWN_SETTINGS[name][0]
     if default is None:
@@ -53,7 +50,7 @@ def _type_ok(name, value):
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, int):
-        return isinstance(value, int) and not isinstance(value, bool) and value >= MINIMUM.get(name, 0)
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
     return isinstance(value, type(default))
 
 

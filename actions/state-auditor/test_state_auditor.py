@@ -1735,12 +1735,12 @@ class PatchedScrapers(unittest.TestCase):
         self.assertEqual(self.kinds(rep), ["patch_upstream"])
         it = rep["new_items"][0]
         self.assertEqual(it["what"], "MA 194th: ready for upstream: checked 2026-12-13 on our fix effc29091 "
-                                     "(notes: claude-chats/patched-scrapers/ma-checked.md)")
+                                     "(notes: govbot-notes: claude-chats/patched-scrapers/ma-checked.md)")
         self.assertEqual(it["since"], "2026-12-13T00:00:00Z")
         self.assertEqual(it["evidence"], f"https://github.com/tamara-builds/openstates-scrapers/commit/{self.FIX}")
         self.assertTrue(it["check"].startswith("open our own issue (tamara-builds)"))
         self.assertIn("running-patched, day 1 (since 2026-12-12); checked 2026-12-13 on effc29091 "
-                      "(claude-chats/patched-scrapers/ma-checked.md);", render.weekly(rep))
+                      "(govbot-notes: claude-chats/patched-scrapers/ma-checked.md);", render.weekly(rep))
         # An abbreviated checked_commit is the same commit; a URL for the notes is the evidence
         notes = "https://github.com/x/y/blob/main/n.md"
         _, rep = audit([self.ma(self.entry(checked_commit=self.FIX[:9], **{**self.CHECKED, "checked_notes": notes}),
@@ -1762,6 +1762,8 @@ class PatchedScrapers(unittest.TestCase):
                        now=self.SUN + dt.timedelta(days=1), state=state)
         self.assertEqual(self.kinds(rep), [])
         self.assertEqual([c["kind"] for c in rep["cleared_today"]], ["patch_upstream"])
+        self.assertIn("MA 194th: checked 2026-12-13 on effc29091, but fix_commit is now eb7fcdccb: not ready for "
+                      "upstream until it's checked again", render.daily_log(rep))  # the reason, the day it clears
         _, rep = audit([self.ma(self.entry(fix_commit=self.HEAD, checked_commit=self.FIX, **self.CHECKED), self.facts())],
                        now=self.SUN)  # the weekly section is Sunday's
         self.assertIn("⚠️ checked 2026-12-13 on effc29091, but the fix is now eb7fcdccb: check it again, or move "
@@ -1770,8 +1772,13 @@ class PatchedScrapers(unittest.TestCase):
     def test_the_check_is_shown_when_the_run_history_wasnt_read(self):
         r = self.ma(self.entry(checked_commit=self.FIX, **self.CHECKED), self.facts())
         r["errors"] = ["run history: 502"]
-        _, rep = audit([r], now=self.SUN)
+        state, rep = audit([r], now=self.SUN)
         self.assertIn("checked 2026-12-13 on effc29091", render.weekly(rep))
+        self.assertEqual(self.kinds(rep), ["patch_upstream"])  # judged from the entry alone: opens that day
+        r = self.ma(self.entry(fix_commit=self.HEAD, checked_commit=self.FIX, **self.CHECKED), self.facts())
+        r["errors"] = ["run history: 502"]
+        _, rep = audit([r], now=self.SUN + dt.timedelta(days=1), state=state)
+        self.assertEqual([c["kind"] for c in rep["cleared_today"]], ["patch_upstream"])  # and clears, not carried over
 
     def test_each_action_is_one_item(self):
         cases = [(self.facts(pr="closed"), ["patch_pr_closed"]),

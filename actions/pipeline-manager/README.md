@@ -80,7 +80,9 @@ PR, once it ran in the live pipeline (scheduled or started by hand) and the case
 written expectation (what should change, what shouldn't), and a second run changed nothing new. That's
 judged by hand and recorded with the three `checked` fields. It follows the fix's code, not the image: after a re-pin
 or rebase that leaves the fix's code as it was, move `checked_commit` to the new `fix_commit`; after a change to the
-fix, check it again. The state auditor shows ready for upstream only while `checked_commit` is `fix_commit`.
+fix, check it again. `checked` covers every fix in `fix_commit`: when the commit carries more than one, record it only
+once all of them are checked (one that goes upstream sooner goes as its own issue and PR, tracked by hand in its
+notes). The state auditor shows ready for upstream only while `checked_commit` is `fix_commit`.
 
 | Stage | Image (`docker_image`) | Published | README notice |
 |---|---|---|---|

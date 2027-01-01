@@ -4,7 +4,7 @@ the evidence, what to check first. Facts only: never the scrape summary's guesse
 session"), never line counts (insertions/deletions count changed lines, not bills).
 """
 from fetch import patch_fetched
-from judge import LIMIT_LINE
+from judge import LIMIT_LINE, checked_notes
 
 
 def _list(names):
@@ -263,9 +263,9 @@ def _patched_line(row):
     """One patched session in the weekly section: stage, days, and what the auditor read (⚠️ where it needs a look)."""
     p, f = row["patch"], row["facts"]
     bits = [f"{row['stage']}, day {row['days']} (since {row['since']})"]
-    if row["stage"] == "running-patched":  # "checked" is judged by hand and recorded in the entry (rules.md)
+    if row["stage"] == "running-patched":  # judged by hand, recorded in the entry (actions/pipeline-manager/README.md, "Checked")
         c = row["checked"]
-        bits.append(f"checked {p['checked']} on {p['fix_commit'][:9]} ({p['checked_notes']})" if c == "yes" else
+        bits.append(f"checked {p['checked']} on {p['fix_commit'][:9]} ({checked_notes(p)})" if c == "yes" else
                     f"⚠️ checked {p['checked']} on {p['checked_commit'][:9]}, but the fix is now {p['fix_commit'][:9]}: "
                     "check it again, or move `checked_commit` if the fix's code is the same" if c == "stale" else
                     "not checked yet (recorded by hand: `checked`, `checked_commit`, `checked_notes`)")
