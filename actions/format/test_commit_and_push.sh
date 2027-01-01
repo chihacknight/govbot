@@ -93,6 +93,7 @@ expect "no commit with markers" "$(marker_commits)" 0
 expect "merge aborted" "$(merging)" clean
 expect "the run's commit is left as it was" "$(git -C "$R" log -1 --format=%s)" "Automated OpenStates data update for usa"
 expect "::error:: names the log" "$(grep -c "^::error::  $VLOG\$" "$D/out")" 1
+expect "called an unresolved conflict, not markers" "$(grep -c '^::error::Unresolved conflict in 1 file(s)' "$D/out")" 1
 
 echo "a vote-log conflict in the push-retry loop: the same"
 setup vlog-retry; fake_push_race
@@ -202,5 +203,85 @@ run_script
 expect "exit 1" "$rc" 1
 expect "origin untouched" "$(origin_head)" "$before"
 expect "::error:: names the file" "$(grep -c "^::error::  $BILL2/metadata.json\$" "$D/out")" 1
+
+seed_more() {  # <message>: commit what the test added to the seed, push it, and bring both clones up to date
+  git -C "$D/seed" add -A && git -C "$D/seed" commit -qm "$1" && git -C "$D/seed" push -q origin HEAD:main 2>/dev/null
+  git -C "$R" pull -q --no-rebase origin main >/dev/null 2>&1; git -C "$O" pull -q --no-rebase origin main >/dev/null 2>&1
+}
+
+echo "a .windycivi/ file ours deleted and theirs changed: our delete wins (format removed it)"
+setup ours-deleted
+mkdir -p "$D/seed/.windycivi/errors"
+echo '{"hr1": ["title"]}' > "$D/seed/.windycivi/errors/kept_empty_fields.json"
+seed_more "kept empty"
+echo '{"hr1": ["title", "abstract"]}' > "$O/.windycivi/errors/kept_empty_fields.json"
+echo other-sha > "$O/.windycivi/last-processed-sha"
+other_push "other run"
+git -C "$R" rm -q .windycivi/errors/kept_empty_fields.json   # format's _write_or_remove: nothing kept empty
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script SCRAPER_DATA_SHA=run-sha
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "our delete kept" "$(git -C "$ORIGIN" cat-file -e main:.windycivi/errors/kept_empty_fields.json 2>/dev/null && echo there || echo gone)" gone
+expect "the rest of .windycivi/ keeps ours" "$(git -C "$ORIGIN" show main:.windycivi/last-processed-sha)" run-sha
+expect "no commit with markers" "$(marker_commits)" 0
+
+echo "a files/ conflict keeps extraction's side (the old \"**/files/\" matched no path)"
+setup files-conflict
+mkdir -p "$D/seed/$BILL/files"; echo "seed text" > "$D/seed/$BILL/files/hr1.txt"
+seed_more files
+echo "extraction's text" > "$O/$BILL/files/hr1.txt"; other_push extraction
+echo "run's text" > "$R/$BILL/files/hr1.txt"
+run_script
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "extraction's side" "$(git -C "$ORIGIN" show "main:$BILL/files/hr1.txt")" "extraction's text"
+
+echo "a path with a non-ASCII character is named as it is, and checked"
+ULOG="country:us/state:usa/sessions/119/bills/hr1-año/logs/vote_event_logs.jsonl"
+setup non-ascii
+mkdir -p "$D/seed/$(dirname "$ULOG")"; echo '{"motion": "seed"}' > "$D/seed/$ULOG"
+seed_more año
+echo '{"motion": "other"}' >> "$O/$ULOG"; other_push extraction
+echo '{"motion": "run"}' >> "$R/$ULOG"
+run_script
+expect "a conflict: exit 1" "$rc" 1
+expect "::error:: names the path unquoted" "$(grep -c "^::error::  $ULOG\$" "$D/out")" 1
+expect "no commit with markers" "$(marker_commits)" 0
+setup non-ascii-staged
+mkdir -p "$R/$(dirname "$ULOG")"; printf '{"motion": "a"}\n<<<<<<< HEAD\n' > "$R/$ULOG"
+before="$(origin_head)"
+run_script
+expect "a staged marker: exit 1" "$rc" 1
+expect "::error:: names it" "$(grep -c "^::error::  $ULOG\$" "$D/out")" 1
+expect "origin untouched" "$(origin_head)" "$before"
+
+echo "the scraper's clone in the workspace is never committed"
+setup scraper-data
+git init -q -b main "$R/scraper-data"; echo x > "$R/scraper-data/f"
+git -C "$R/scraper-data" add -A && git -C "$R/scraper-data" commit -qm scrape
+echo '{"title": "v1", "_processing": {"logs_latest_update": "s1", "text_extraction_latest_update": "E1"}}' > "$O/$BILL/metadata.json"
+other_push extraction
+echo '{"title": "v2", "_processing": {"logs_latest_update": "s2"}}' > "$R/$BILL/metadata.json"
+run_script
+expect "exit 0 (a conflict: the merge's git add -A ran)" "$rc" 0
+expect "the auto-merge commit" "$(git -C "$ORIGIN" log -1 --format=%s main)" "🔄 Auto-merge: kept scraper data + extraction metadata + files"
+expect "no scraper-data on origin" "$(git -C "$ORIGIN" ls-tree main scraper-data | wc -l | tr -d ' ')" 0
+
+echo "markers already on origin/main: the error says so"
+setup old-damage-touched
+printf '{"motion": "a"}\n<<<<<<< HEAD\n{"motion": "b"}\n>>>>>>> abc\n' > "$D/seed/$BILL2/vote_event_logs.jsonl"
+seed_more damage
+before="$(origin_head)"
+echo '{"motion": "run"}' >> "$R/$BILL2/vote_event_logs.jsonl"
+run_script
+expect "exit 1" "$rc" 1
+expect "origin untouched" "$(origin_head)" "$before"
+expect "says it was already there" "$(grep -c "1 of them already had markers on origin/main before tonight's commit" "$D/out")" 1
+setup new-damage
+printf '<<<<<<< HEAD\n' >> "$R/$BILL2/metadata.json"; git -C "$R" commit -qam "damaged before the run"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script
+expect "new damage: exit 1, no old-damage note" "$rc $(grep -c 'already had markers on origin/main' "$D/out")" "1 0"
 
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi

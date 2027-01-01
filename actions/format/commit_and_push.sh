@@ -18,6 +18,31 @@ set -euo pipefail
 : "${STATE:?STATE is required}"
 FORCE_UPDATE="${FORCE_UPDATE:-false}"
 
+# Every git here lists paths unquoted (core.quotePath=false), so a path with a non-ASCII character is
+# the same name in `git diff --name-only` as on disk and in a pathspec. Added to the config git takes
+# from the environment (git 2.31+), after any entries already there.
+_n="${GIT_CONFIG_COUNT:-0}"
+export "GIT_CONFIG_KEY_${_n}=core.quotePath" "GIT_CONFIG_VALUE_${_n}=false" "GIT_CONFIG_COUNT=$((_n + 1))"
+unset _n
+
+# The scraper repo's clone (the action's first step) sits in the workspace; `git add -A` would stage it
+# as a gitlink (as in pa-2025-2026). Every `git add -A` here leaves it out.
+NOT_SCRAPER=(-- . ':!scraper-data')
+
+# .windycivi/ keeps ours, and a path ours deleted stays deleted (format removes e.g.
+# .windycivi/errors/kept_empty_fields.json when it's empty). `git checkout --ours .windycivi/` can't
+# do that (the path has no "ours"), and one such path fails the checkout for every path under it,
+# so those are removed first.
+keep_our_deletes_in_windycivi() {
+  local f
+  git diff --name-only --diff-filter=U -- .windycivi/ | while IFS= read -r f; do
+    if ! git rev-parse -q --verify ":2:$f" >/dev/null && git rev-parse -q --verify ":3:$f" >/dev/null; then
+      git rm -q --cached -- "$f" && rm -f -- "$f"
+      echo "  Kept our delete of $f"
+    fi
+  done
+}
+
 # A line git writes for a conflict: 7 or more < or >, then a space (as in actions/scrape/merge_keep_scrape.sh).
 MARKER_RE='^(<{7,}|>{7,}) '
 
@@ -29,7 +54,7 @@ unresolved_paths() {
     case "$f" in
       *metadata.json*)  # ours plus extraction's stamp: settled if it parses as JSON (a marker line can't)
         jq empty "$f" >/dev/null 2>&1 && continue ;;
-      .windycivi/*)  # ours
+      .windycivi/*)  # ours (a path ours deleted is no longer unmerged: keep_our_deletes_in_windycivi)
         [ -f "$f" ] && [ "$(git hash-object -- "$f")" = "$(git rev-parse -q --verify ":2:$f" || true)" ] && continue ;;
       */files/*)  # extraction's (theirs)
         [ -f "$f" ] && [ "$(git hash-object -- "$f")" = "$(git rev-parse -q --verify ":3:$f" || true)" ] && continue ;;
@@ -52,7 +77,7 @@ guard_unresolved() {
   local left
   left="$(unresolved_paths)"
   if [ -n "$left" ]; then
-    fail_merge "Merge conflict in $(printf '%s\n' "$left" | wc -l | tr -d ' ') file(s) with no known resolution; aborting the merge rather than committing conflict markers" "$left"
+    fail_merge "Unresolved conflict in $(printf '%s\n' "$left" | wc -l | tr -d ' ') file(s), with no known resolution; merge aborted, nothing committed" "$left"
   fi
 }
 
@@ -72,6 +97,15 @@ marker_files() {
   [ -z "$out" ] || printf '%s\n' "$out" | sed "s|^$where:||"
 }
 
+# For an error about <paths>: which of them already had markers on origin/main before tonight's commit
+# (old damage, not this run's doing: tonight only touched the file). Empty when none, or no origin/main.
+old_damage_note() {
+  local base before
+  base="$(git rev-parse -q --verify refs/remotes/origin/main)" || return 0
+  before="$(printf '%s\n' "$1" | marker_files "$base")" || return 0
+  [ -z "$before" ] || echo " $(printf '%s\n' "$before" | wc -l | tr -d ' ') of them already had markers on origin/main before tonight's commit (old damage: clean it up on main): $(printf '%s\n' "$before" | tr '\n' ' ')"
+}
+
 # Before a commit: no staged file may hold a conflict-marker line. In a merge, only the files
 # the merge wrote (differing from both sides) are checked: a marker file already on the
 # remote isn't this run's doing, and checking it would stop every night until it's cleaned.
@@ -85,7 +119,7 @@ guard_markers_staged() {
   fi
   found="$(printf '%s\n' "$names" | marker_files --cached)" || fail_merge "Couldn't check the staged files for conflict markers; not committing" ""
   if [ -n "$found" ]; then
-    fail_merge "Conflict markers in file(s) about to be committed; not committing" "$found"
+    fail_merge "Conflict markers in file(s) about to be committed; not committing.$(old_damage_note "$found")" "$found"
   fi
 }
 
@@ -95,7 +129,7 @@ guard_markers_pushed() {
   base="$(git rev-parse -q --verify refs/remotes/origin/main || git rev-parse -q --verify HEAD~1 || git hash-object -t tree /dev/null)"
   found="$(git diff --name-only --diff-filter=d "$base" HEAD | marker_files HEAD)" || fail_merge "Couldn't check the files to push for conflict markers; not pushing" ""
   if [ -n "$found" ]; then
-    fail_merge "Conflict markers in file(s) this push would send; not pushing" "$found"
+    fail_merge "Conflict markers in file(s) this push would send; not pushing.$(old_damage_note "$found")" "$found"
   fi
 }
 
@@ -154,16 +188,18 @@ else
       fi
     done
 
-    # Keep extraction's files/ directories (they own extracted text content)
-    git checkout --theirs "**/files/" 2>/dev/null || true
+    # Keep extraction's files/ directories (they own extracted text content). '*/files/*', not the old
+    # "**/files/", which matched no path, so files/ conflicts were never resolved.
+    git checkout --theirs -- '*/files/*' 2>/dev/null || true
 
-    # Keep our .windycivi/ metadata (scraper owns pipeline metadata)
+    # Keep our .windycivi/ metadata (scraper owns pipeline metadata), our deletes included
+    keep_our_deletes_in_windycivi
     git checkout --ours .windycivi/ 2>/dev/null || true
 
     # Anything else still conflicted (a vote or action log both sides appended to): abort, push nothing
     guard_unresolved
 
-    git add -A
+    git add -A "${NOT_SCRAPER[@]}"
     guard_markers_staged
     git commit --no-edit -m "🔄 Auto-merge: kept scraper data + extraction metadata + files"
     echo "✅ Conflicts resolved intelligently"
@@ -197,11 +233,12 @@ else
             jq --argjson proc "$THEIR_PROCESSING" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild, .substance_rebuild_failed)) + $proc)' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
           fi
         done
-        git checkout --theirs "**/files/" 2>/dev/null || true
+        git checkout --theirs -- '*/files/*' 2>/dev/null || true
+        keep_our_deletes_in_windycivi
         git checkout --ours .windycivi/ 2>/dev/null || true
         # Anything else still conflicted: abort, push nothing (as after the first pull)
         guard_unresolved
-        git add -A 2>/dev/null || true
+        git add -A "${NOT_SCRAPER[@]}" 2>/dev/null || true
         guard_markers_staged
         git commit --no-edit -m "🔄 Auto-merge: kept scraper data + extraction metadata + files" 2>/dev/null || true
       fi
