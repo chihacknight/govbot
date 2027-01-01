@@ -795,6 +795,15 @@ class BuiltRepoSettings(RepoCase):
         write(f"{d}/metadata.json", json.dumps(md))
         return d
 
+    def saved_version(self, d, url, note, media_type, fname, original, words):
+        """A bill's only version, with its original and extracted text held (as the extract step saves them)."""
+        md = json.load(open(f"{d}/metadata.json"))
+        md["versions"] = [{"note": note, "date": "", "links": [{"url": url, "media_type": media_type}]}]
+        write(f"{d}/metadata.json", json.dumps(md))
+        write(f"{d}/files/{fname}", original)
+        stem, tool = fname.rsplit(".", 1)[0], "BeautifulSoup html.parser"
+        write(f"{d}/files/{stem}_extracted.txt", f"Extracted With: {tool}\n\n" + "=" * 80 + "\n\n" + words)
+
     def sorted_lines(self, st, sess):
         r = self.build(st)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -816,17 +825,13 @@ class BuiltRepoSettings(RepoCase):
 
     def test_sc_long_title_is_a_title_not_a_summary_and_page_words_are_named(self):
         self.assertEqual(json.load(open(f"{HERE}/states.json"))["sc"]["checked_on"], "2027-2028")
-        d = self.one_bill("sc", "2027-2028", title="Homestead Exemption",
+        d = self.one_bill("sc", "2027-2028", title="Homestead Exemption", subject=["Taxation"],
                           abstracts=[{"note": "description", "abstract": "A BILL TO AMEND THE SOUTH CAROLINA CODE OF LAWS ..."}])
-        md = json.load(open(f"{d}/metadata.json"))
-        url = "https://www.scstatehouse.gov/sess127_2027-2028/prever/3257_20261210.htm"
-        md["versions"] = [{"note": "12/10/2026", "date": "", "links": [{"url": url, "media_type": "text/html"}]}]
-        write(f"{d}/metadata.json", json.dumps(md))
-        # every SC page has the strike style and legend, so the builder's check fires (the note says so)
-        write(f"{d}/files/3257_20261210_12102026.htm", "<style>span.scstrike {text-decoration:line-through;}</style>"
-              "<p><s>Indicates Matter Stricken</s></p><p>A bill TO AMEND ...</p>")
-        write(f"{d}/files/3257_20261210_12102026_extracted.txt", "Extracted With: BeautifulSoup html.parser\n\n" + "=" * 80
-              + "\n\nSouth Carolina General Assembly127th Session, 2027-2028 STATUS INFORMATION ... " + "A bill TO AMEND words. " * 20)
+        # every SC page has the legend (and many the strike style), so the builder's check fires (the note says so)
+        self.saved_version(d, "https://www.scstatehouse.gov/sess127_2027-2028/prever/3257_20261210.htm", "12/10/2026", "text/html",
+                           "3257_20261210_12102026.htm", "<style>span.scstrike {text-decoration:line-through;}</style>"
+                           "<p><s>Indicates Matter Stricken</s></p><p>A bill TO AMEND ...</p>",
+                           "South Carolina General Assembly127th Session, 2027-2028 STATUS INFORMATION ... " + "A bill TO AMEND words. " * 20)
         commit_all(self.repo)
         ls = self.sorted_lines("sc", "2027-2028")
         titles = [(l["label"], l["text"]) for l in ls if l["source"] == "state_title"]
@@ -840,6 +845,9 @@ class BuiltRepoSettings(RepoCase):
         self.assertEqual({c["code"] for c in text["caveats"]} & {"page_text_mixed_in", "deleted_words_unmarked"},
                          {"page_text_mixed_in", "deleted_words_unmarked"})
         self.assertIn("class 'scstrike'", text["state_note"])
+        self.assertIn("'scstrikered'", text["state_note"])
+        # a subject is read, if OpenStates ever fills it
+        self.assertEqual([(l["status"], l["items"]) for l in ls if l["source"] == "state_tags"], [("have", ["Taxation"])])
         # amended printed versions are bill text, and reports are journal entries: neither is "none for this bill"
         for src in ("amendment_text", "committee_report"):
             st = next(l for l in ls if l["source"] == src)
@@ -899,6 +907,7 @@ class BuiltRepoSettings(RepoCase):
         inside = [l for l in ls if l["source"] == "committee_report" and l["label"].startswith("the committee's work session")]
         self.assertEqual([(l["status"], l["state_note"]) for l in inside],
                          [("link_only", "inside the document 'AB 5 Work Session Document with Amendments'")])
+        self.assertTrue(inside[0]["label"].endswith("its link needs a sign-in with a free Nevada Legislature account"), inside[0]["label"])
         notes = [l["state_note"] or "" for l in ls if l["label"] in ("AB3 Work Session Document", "AB 5 Work Session Document with Amendments")]
         self.assertTrue(len(notes) == 2 and all("free Nevada Legislature account" in n for n in notes), notes)
 
@@ -926,18 +935,14 @@ class BuiltRepoSettings(RepoCase):
             citations=[{"citation": "53G-8-203", "citation_type": "proposed", "publication": "Utah Code"}])
         cites = [l for l in ls if l["source"] == "state_statutes"]
         self.assertEqual([(l["status"], l["items"]) for l in cites], [("have", ["53G-8-203"])])
+        self.assertIn("leaves out the sections a bill enacts", cites[0]["state_note"])
 
     def test_ut_xml_text_says_deleted_words_run_together(self):
         # Utah's XML marks deletions with ea="erase", which the builder's check doesn't see: the settings say it as a code
         d = self.one_bill("ut", "2027")
-        md = json.load(open(f"{d}/metadata.json"))
-        url = "https://le.utah.gov/Session/2027/bills/static/HB0136.xml"
-        md["versions"] = [{"note": "Substitute #4", "date": "", "links": [{"url": url, "media_type": "text/xml"}]}]
-        write(f"{d}/metadata.json", json.dumps(md))
-        write(f"{d}/files/HB0136_Substitute_4.xml", '<bill><amend anum="0" ea="erase">fifty</amend>'
-              '<amend anum="0" ea="amend">sixty</amend> days</bill>')
-        write(f"{d}/files/HB0136_Substitute_4_extracted.txt", "Extracted With: BeautifulSoup html.parser\n\n" + "=" * 80
-              + "\n\n" + "The board shall act within fifty sixty days. " * 20)
+        self.saved_version(d, "https://le.utah.gov/Session/2027/bills/static/HB0136.xml", "Substitute #4", "text/xml",
+                           "HB0136_Substitute_4.xml", '<bill><amend anum="0" ea="erase">fifty</amend>'
+                           '<amend anum="0" ea="amend">sixty</amend> days</bill>', "The board shall act within fifty sixty days. " * 20)
         commit_all(self.repo)
         ls = self.sorted_lines("ut", "2027")
         text = next(l for l in ls if l["source"] == "state_text")
@@ -945,6 +950,9 @@ class BuiltRepoSettings(RepoCase):
         self.assertEqual([c["code"] for c in text["caveats"]].count("deleted_words_unmarked"), 1)
         self.assertIn('ea="erase"', text["state_note"])
         self.assertNotIn("no caveat", text["state_note"])
+        # no citations: OpenStates leaves out enacted sections, so that's not "none for this bill"
+        cites = next(l for l in ls if l["source"] == "state_statutes")
+        self.assertEqual((cites["status"], cites["where_to_get_it"].split(";")[0]), ("not_collected", "bill JSON sectionAffectedList[].secNo"))
 
 
 if __name__ == "__main__":

@@ -815,7 +815,7 @@
    {
     "document_match": "Work Session Document.*Amendment",
     "source": "committee_report",
-    "label": "the committee's work session document (the same PDF as the amendment summary)"
+    "label": "the committee's work session document (the same PDF as the amendment summary); its link needs a sign-in with a free Nevada Legislature account"
    }
   ]
  },
@@ -893,7 +893,7 @@
     "types": [
      "proposed"
     ],
-    "note": "the Utah Code sections the bill lists. OpenStates stores every one as 'proposed' and drops whether the bill amends, enacts or repeals it."
+    "note": "the Utah Code sections the bill amends or repeals, and a renumbered section's old number. OpenStates leaves out the sections a bill enacts and a renumbered section's new number: the full list is in the bill's text under 'Utah Code Sections Affected'. It also stores every one as 'proposed' and drops whether the bill amends, enacts or repeals it."
    }
   },
   "version_sources": [
