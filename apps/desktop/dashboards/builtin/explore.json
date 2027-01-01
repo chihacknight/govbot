@@ -1,0 +1,13 @@
+{
+  "id": "explore",
+  "name": "Explore",
+  "version": "1.0.0",
+  "author": "Govbot",
+  "description": "Search and browse the legislation on this computer: bills, votes, people and topics.",
+  "icon": "search",
+  "entry": "built-in",
+  "bridge": 1,
+  "catalogs": [
+    { "id": "legislation-*", "required": true }
+  ]
+}

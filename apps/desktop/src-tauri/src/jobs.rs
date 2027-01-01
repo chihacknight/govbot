@@ -101,6 +101,38 @@ pub struct Ctx {
     /// When the current step began (the estimate is measured from here).
     phase: Mutex<Instant>,
     last_emit: Mutex<Instant>,
+    counter: Mutex<Counter>,
+}
+
+/// Keeps a step's counts from going backwards. A CLI that counts in parts with the same words
+/// ("Counting roll calls: 13252/13252", then "Counting roll calls: 1/20757" for Congress) would
+/// look like the work starting over; its parts are added up instead (1/20757 there shows as
+/// 13253/34009).
+#[derive(Default)]
+struct Counter {
+    step: usize,
+    label: String,
+    /// The parts already finished: their counts and totals, added up.
+    base: (u64, u64),
+    /// The last raw count of this part.
+    last: (u64, u64),
+}
+
+impl Counter {
+    /// The counts to show for a raw "done/total" read from a line of the step `step`.
+    fn add(&mut self, step: usize, line: &str, done: u64, total: u64) -> (u64, u64) {
+        // The words of the line, without its numbers: the same words are the same counter.
+        let label = line.chars().filter(|c| c.is_alphabetic() || c.is_whitespace()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+        if step != self.step || label != self.label {
+            *self = Counter { step, label, ..Counter::default() };
+        } else if done < self.last.0 {
+            // The same counter from the start again: the next part.
+            self.base.0 += self.last.1.max(self.last.0);
+            self.base.1 += self.last.1;
+        }
+        self.last = (done, total);
+        (self.base.0 + done, self.base.1 + total)
+    }
 }
 
 struct Rec {
@@ -178,6 +210,12 @@ impl Ctx {
         });
     }
 
+    /// "done of total unit" for the step now running (files unpacked, dashboards read).
+    pub fn counts(&self, done: u64, total: u64, unit: &str) {
+        let unit = unit.to_string();
+        self.change(false, move |j| j.counts = Some(Counts { done, total: Some(total), unit }));
+    }
+
     /// A raw progress line from the CLI: kept, and read for "N/M" counts and a step label.
     pub fn line(&self, line: &str) {
         let line = line.trim();
@@ -192,6 +230,7 @@ impl Ctx {
                 j.counts = None;
             }
             if let Some((done, total)) = counts_in(&line) {
+                let (done, total) = self.counter.lock().unwrap_or_else(|e| e.into_inner()).add(j.step, &line, done, total);
                 j.counts = Some(Counts { done, total: Some(total), unit: unit_in(&line) });
             }
             if let Some(done) = bytes_in(&line) {
@@ -302,6 +341,15 @@ fn announce(id: &str) {
     });
 }
 
+/// A job with no window, for tests of work that runs as one.
+#[cfg(test)]
+pub(crate) fn run_headless<F>(spec: Spec, work: F) -> Result<String, String>
+where
+    F: FnOnce(&Arc<Ctx>) -> Result<String, String>,
+{
+    run_with(None, spec, work)
+}
+
 /// Run `work` as a job, on this (background) thread, and answer with its result. If a job for
 /// the same `key` is already queued or running, wait for that one and answer with its result.
 pub fn run<F>(app: &Host, spec: Spec, work: F) -> Result<String, String>
@@ -346,6 +394,7 @@ where
             children: Mutex::new(Vec::new()),
             phase: Mutex::new(Instant::now()),
             last_emit: Mutex::new(Instant::now()),
+            counter: Mutex::new(Counter::default()),
         });
         let job = Job {
             id,
@@ -405,6 +454,26 @@ where
     if ctx.cancelled() { Err("cancelled".into()) } else { result }
 }
 
+/// Runs `work` as a job on a thread of its own and answers at once with the job's id (or, when
+/// the same work is already running, that job's id). For work the window follows by events
+/// rather than by waiting for an answer (an Improve run takes many minutes).
+pub fn spawn<F>(app: Host, spec: Spec, work: F) -> Result<String, String>
+where
+    F: FnOnce(&Arc<Ctx>) -> Result<String, String> + Send + 'static,
+{
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        ANNOUNCE.with(|a| *a.borrow_mut() = Some(tx));
+        let _ = run(&app, spec, work);
+    });
+    rx.recv_timeout(Duration::from_secs(10)).map_err(|_| "the job didn't start".to_string())
+}
+
+/// Whether work with this key is queued or running now (a request for it would attach).
+pub fn is_running(key: &str) -> bool {
+    reg().jobs.iter().any(|j| j.job.key == key && (j.job.state == "running" || j.job.state == "queued") && !j.ctx.cancelled())
+}
+
 #[tauri::command]
 pub fn jobs_list() -> Vec<Job> {
     let cutoff = now_ms().saturating_sub(3_600_000);
@@ -419,6 +488,32 @@ pub fn job_cancel(id: String) {
     if let Some(ctx) = ctx {
         ctx.cancel();
     }
+}
+
+/// Runs `f`, which starts other jobs (a dashboard's Add installs its catalogs as jobs of their own).
+/// If `parent` is cancelled meanwhile, the cancellable `download` jobs that started after `f` began
+/// are cancelled too, so the cancel does not leave a clone running that the person thinks is
+/// stopped. The jobs already running when `f` began are left alone.
+pub fn cancel_children_with<T>(parent: &Arc<Ctx>, f: impl FnOnce() -> T) -> T {
+    let before: Vec<String> = reg().jobs.iter().map(|r| r.job.id.clone()).collect();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::SeqCst) {
+                if parent.cancelled() {
+                    let ctxs: Vec<Arc<Ctx>> = reg().jobs.iter().filter(|r| r.job.state == "running" && r.job.cancellable && r.job.kind == "download" && !before.contains(&r.job.id)).map(|r| r.ctx.clone()).collect();
+                    for c in ctxs {
+                        c.cancel();
+                    }
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let out = f();
+        done.store(true, Ordering::SeqCst);
+        out
+    })
 }
 
 /// Stops every running job of these kinds (Change and Forget me stop the scoring and audits).
@@ -461,6 +556,35 @@ mod tests {
         Spec { kind: "audit", key: key.into(), title: "t".into(), tab: "home", journey_id: Some("first-run".into()), steps: vec!["One", "Two"], retry: None }
     }
 
+    #[test]
+    fn a_counter_that_starts_again_for_its_next_part_adds_up_instead_of_going_back() {
+        let mut c = Counter::default();
+        assert_eq!(c.add(1, "Counting roll calls: 1/13252 bills (0%)", 1, 13252), (1, 13252));
+        assert_eq!(c.add(1, "Counting roll calls: 13252/13252 bills (100%)", 13252, 13252), (13252, 13252));
+        // Congress: the same words from 1 again.
+        assert_eq!(c.add(1, "Counting roll calls: 1/20757 bills (0%)", 1, 20757), (13253, 34009));
+        // A part that ended short of its total still moves the next one past all of it.
+        assert_eq!(c.add(1, "Counting roll calls: 19790/20757 bills (95%)", 19790, 20757), (33042, 34009));
+        assert_eq!(c.add(1, "Counting roll calls: 1/26244 bills (0%)", 1, 26244), (34010, 60253));
+        // Other words, or another step: a new counter.
+        assert_eq!(c.add(1, "Resolving deltas: 3/40", 3, 40), (3, 40));
+        assert_eq!(c.add(2, "Resolving deltas: 1/40", 1, 40), (1, 40));
+    }
+
+    #[test]
+    fn a_job_counting_in_parts_never_shows_a_smaller_count() {
+        let mut seen = Vec::new();
+        run_with(None, spec("test:parts"), |ctx| {
+            for line in ["Two: 5/10", "Two: 10/10", "Two: 2/10", "Two: 9/10"] {
+                ctx.line(line);
+                seen.push(state_of("test:parts").counts.unwrap().done);
+            }
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(seen, vec![5, 10, 12, 19]);
+    }
+
     fn state_of(id_key: &str) -> Job {
         jobs_list().into_iter().find(|j| j.key == id_key).unwrap()
     }
@@ -486,6 +610,42 @@ mod tests {
         assert_eq!(RAN.load(Ordering::SeqCst), 1);
         let j = state_of("test:attach");
         assert_eq!((j.state.as_str(), j.step, j.journey_id.as_deref()), ("done", 2, Some("first-run")));
+    }
+
+    #[test]
+    fn cancelling_a_job_cancels_the_downloads_it_started_but_not_others() {
+        let other = std::thread::spawn(|| {
+            let mut sp = spec("test:other-download");
+            sp.kind = "download";
+            run_with(None, sp, |ctx| {
+                let t = Instant::now();
+                while !ctx.cancelled() && t.elapsed() < Duration::from_millis(1500) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(if ctx.cancelled() { "was cancelled" } else { "ran on" }.into())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let parent = std::thread::spawn(|| {
+            run_with(None, spec("test:parent"), |ctx| {
+                cancel_children_with(ctx, || {
+                    let mut sp = spec("test:child");
+                    sp.kind = "download";
+                    run_with(None, sp, |child| {
+                        let t = Instant::now();
+                        while !child.cancelled() && t.elapsed() < Duration::from_millis(3000) {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                        Ok(if child.cancelled() { "child cancelled" } else { "child ran on" }.into())
+                    })
+                })
+            })
+        });
+        std::thread::sleep(Duration::from_millis(400));
+        job_cancel(state_of("test:parent").id);
+        assert_eq!(parent.join().unwrap(), Err("cancelled".to_string()));
+        assert_eq!(state_of("test:child").state, "cancelled", "the child stopped with its parent");
+        assert_eq!(other.join().unwrap(), Ok("ran on".to_string()), "a download that was already running is not touched");
     }
 
     #[test]

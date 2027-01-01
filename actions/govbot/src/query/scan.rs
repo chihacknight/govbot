@@ -31,7 +31,7 @@ use super::names::{repair_split_rows, RawVoteRow};
 use super::ocd::Jurisdiction;
 
 /// Where a fact came from, precise enough to check by hand.
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Citation {
     pub repo: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -270,7 +270,8 @@ impl Sponsorship {
 }
 
 /// One roll call, from a bill's `vote_event_logs.jsonl` (or an old `logs/*vote_event*.json`).
-#[derive(Debug, Clone)]
+/// Saved as is in the votes index (`index::votes`).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct VoteEventRecord {
     pub bill_identifier: String,
     pub motion_text: String,

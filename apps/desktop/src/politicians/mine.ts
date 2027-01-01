@@ -133,6 +133,12 @@ export function saveBlocker(a: {
   return "";
 }
 
+/** Why a place can't be kept yet (no state, the seat list loading or failed, a district still to
+ *  pick), or "" when it can: the place half of `saveBlocker`, for Settings > You and the wizard. */
+export function placeBlocker(a: { stateName: string; state: string; rosterBusy: boolean; rosterReady: boolean; rosterError: boolean; seats: { lower: number; upper: number; cd: number }; picked: { lower: boolean; upper: boolean; cd: boolean } }): string {
+  return saveBlocker({ ...a, editing: false, changed: true, issues: 1 });
+}
+
 /** The `presets` fingerprint in an answer from `govbot issues --add` (via my_tag / my_issues). */
 export function presetsOf(answer: unknown): string | undefined {
   const p = (answer as { presets?: unknown } | null)?.presets;

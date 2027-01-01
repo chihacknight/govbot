@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Starter</title>
+  <link rel="stylesheet" href="govbot.css">
+</head>
+<body>
+  <main>
+    <h1>Housing bills in Illinois</h1>
+    <p>A starting point. It counts the downloaded Illinois bills with "housing" in the title and shows where the count comes from.</p>
+
+    <section class="gb-card" aria-labelledby="count-h">
+      <h2 id="count-h">Bills with "housing" in the title</h2>
+      <div class="gb-number">
+        <span class="gb-figure" id="count" data-label="Illinois bills with housing in the title"></span>
+        <span class="gb-label" id="count-note" role="status">Loading...</span>
+      </div>
+    </section>
+
+    <section class="gb-card" aria-labelledby="list-h">
+      <h2 id="list-h">The bills</h2>
+      <table class="gb-table">
+        <caption>Bills counted above, with the first five listed</caption>
+        <thead><tr><th scope="col">Bill</th><th scope="col">Title</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+
+    <p class="gb-note" id="gaps">This only covers bills you have downloaded. A session that is not downloaded is not counted.</p>
+  </main>
+
+  <script src="govbot.js"></script>
+  <script>
+    (function () {
+      var count = document.getElementById("count");
+      var note = document.getElementById("count-note");
+      var tbody = document.getElementById("rows");
+
+      function row(bill) {
+        var tr = document.createElement("tr");
+        var head = document.createElement("th");
+        head.scope = "row";
+        var name = document.createElement("span");
+        head.appendChild(name);
+        tr.appendChild(head);
+        var title = document.createElement("td");
+        title.textContent = bill.title == null ? "" : String(bill.title);
+        tr.appendChild(title);
+        // each bill number is a point too: its source is the bill's own row
+        govbot.show(name, bill.bill == null ? "" : bill.bill, [bill], "Bill " + bill.bill);
+        return tr;
+      }
+
+      function say(text) { note.textContent = text; }
+
+      govbot.query("legislation-il", { type: "bills", filter: { title: { contains: "housing" } }, limit: 1000 })
+        .then(function (result) {
+          var rows = result.rows;
+          // The query hands over at most 1000 rows. When there are more, the number says so
+          // ("at least"), so it never claims more than its sources list.
+          var capped = result.total > rows.length;
+          var value = capped ? "at least " + rows.length : rows.length;
+          govbot.show(count, value, rows, "Illinois bills with housing in the title: " + value);
+          var when = result.catalog.fetched_at || result.catalog.modified;
+          var holds = result.catalog.coverage && result.catalog.coverage.holds;
+          say("Data from " + (when ? when : "an unknown date") + "." + (holds ? " " + holds : "") +
+            (capped ? " More than " + rows.length + " bills match, so this shows the first " + rows.length + ". Narrow the filter for an exact count." : ""));
+          rows.slice(0, 5).forEach(function (b) { tbody.appendChild(row(b)); });
+          govbot.resize().catch(function () {}); // a missing host must not undo a loaded number
+        })
+        .catch(function (e) {
+          count.textContent = "";
+          say(e.code === "not-installed"
+            ? "Illinois bills are not downloaded yet. Download them from the Data tab."
+            : "Could not load the data (" + e.code + ").");
+        });
+
+      govbot.on("theme", function () { govbot.resize().catch(function () {}); });
+    })();
+  </script>
+</body>
+</html>

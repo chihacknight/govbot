@@ -133,3 +133,11 @@ test("the save button says why it is off, first reason first", () => {
   assert.equal(why({ editing: true, changed: true, placeSaved: true, rosterReady: false, rosterError: true, issues: 0 }), "Choose at least one issue.");
   assert.match(why({ editing: true, changed: true, placeSaved: false, rosterReady: false, rosterError: true }), /Couldn't load/, "a new place still needs it");
 });
+
+test("a place alone says what it still needs, never an issue", async () => {
+  const { placeBlocker } = await import("../src/politicians/mine.ts");
+  const ok = { stateName: "Illinois", state: "il", rosterBusy: false, rosterReady: true, rosterError: false, seats: { lower: 118, upper: 59, cd: 17 }, picked: { lower: true, upper: true, cd: true } };
+  assert.equal(placeBlocker(ok), "");
+  assert.equal(placeBlocker({ ...ok, state: "" }), "Choose where you live.");
+  assert.equal(placeBlocker({ ...ok, picked: { lower: true, upper: true, cd: false } }), "Pick your U.S. House district.");
+});

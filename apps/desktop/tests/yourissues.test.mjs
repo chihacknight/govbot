@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { issueView, splitKeywords, savedIssues } from "../src/settings/yourIssues.ts";
+import { issueView, splitKeywords } from "../src/settings/yourIssues.ts";
 
 const preset = { slug: "housing", label: "Housing", description: "Rent and homes", include_keywords: ["rent", "tenant"], exclude_keywords: ["bonds"], threshold: 0.4 };
 
@@ -29,10 +29,4 @@ test("long keyword lists fold, short ones don't", () => {
   assert.equal(splitKeywords(list).head.length, 25);
   assert.equal(splitKeywords(list).rest.length, 15);
   assert.equal(splitKeywords(list.slice(0, 28)).rest.length, 0);
-});
-
-test("saved issues come from the saved setup", () => {
-  assert.equal(savedIssues(null), null);
-  const s = savedIssues(JSON.stringify({ state: "il", issues: ["housing", "renter-protections"], own: { "renter-protections": "renters" } }));
-  assert.deepEqual([s.state, s.issues, s.own], ["il", ["housing", "renter-protections"], { "renter-protections": "renters" }]);
 });

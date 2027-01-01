@@ -1,0 +1,8 @@
+{
+  "@context": "https://project-open-data.cio.gov/v1.1/schema/catalog.jsonld",
+  "conformsTo": "https://project-open-data.cio.gov/v1.1/schema",
+  "dataset": [
+    { "identifier": "legislation-il", "title": "Illinois legislation", "x-govbot": { "kind": "git", "types": ["bills", "votes"] } },
+    { "identifier": "fec-donors", "title": "FEC donors", "x-govbot": { "kind": "live", "types": ["totals"], "needs_key": "fec" } }
+  ]
+}

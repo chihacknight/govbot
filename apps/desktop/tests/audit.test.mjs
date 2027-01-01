@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { billRef, day, sourceLine, byOffice, coverageLine, initials, matchNote, readAudit } from "../src/politicians/audit.ts";
+import { billRef, countedLine, day, sourceLine, byOffice, coverageLine, initials, matchNote, readAudit } from "../src/politicians/audit.ts";
 
 const text = readFileSync(new URL("./fixtures/audit/audit.il.json", import.meta.url), "utf8");
 
@@ -89,4 +89,14 @@ test("gaps explain seats a place doesn't have instead of calling the card missin
   ]);
   const illinoisNoHouse = { ...a, politicians: a.politicians.filter((p) => p.politician.office !== "state_house") };
   assert.match(gaps(illinoisNoHouse, "Illinois", { state_house: true })[0], /card is missing/);
+});
+
+test("a kept look says when it was counted", () => {
+  const now = new Date(2026, 11, 16, 15, 30);
+  const at = (...a) => new Date(...a).toISOString();
+  assert.equal(countedLine(at(2026, 11, 16, 8, 5), now), "Up to date · counted today at 8:05 AM");
+  assert.equal(countedLine(at(2026, 11, 15, 23, 59), now), "Up to date · counted yesterday at 11:59 PM");
+  assert.equal(countedLine(at(2026, 11, 3, 12, 0), now), "Up to date · counted Dec 3 at 12:00 PM");
+  assert.equal(countedLine(at(2025, 0, 9, 0, 7), now), "Up to date · counted Jan 9, 2025 at 12:07 AM");
+  assert.equal(countedLine("not a time", now), "Up to date");
 });

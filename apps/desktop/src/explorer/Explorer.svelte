@@ -10,6 +10,7 @@
   import PeopleView from "./PeopleView.svelte";
   import MapView from "./MapView.svelte";
   import TopicsView from "./TopicsView.svelte";
+  import { you } from "../settings/you.svelte.ts";
   import { topicSort } from "./topicSort.svelte.ts";
   import type { Jurisdiction } from "./map.ts";
   import { resetRosters } from "./rosterStore.ts";
@@ -161,12 +162,14 @@
   });
   // Recent follows the Jurisdiction box, as the table does.
   const recentPlaces = $derived(placesFor(places, code, ALL));
-  // Keep `code` on a downloaded jurisdiction: the last one looked at, else the first.
+  // Keep `code` on a downloaded jurisdiction: the last one looked at, else the person's own state
+  // (Settings > You), else the first.
   $effect(() => {
-    const ok = (c: string | null) => (c === ALL ? places.length > 1 : places.some((p) => p.code === c));
+    const ok = (c: string | null | undefined) => (c === ALL ? places.length > 1 : places.some((p) => p.code === c));
     if (ok(code)) return;
     const saved = localStorage.getItem(LAST_KEY);
-    code = ok(saved) ? saved! : (places[0]?.code ?? "");
+    const home = you.mine?.state;
+    code = ok(saved) ? saved! : ok(home) ? home! : (places[0]?.code ?? "");
   });
   // The table's catalog, read only when Bills is showing: behind the map it would read a
   // big state's every row for nothing (the map's counts come from explorer_overview).

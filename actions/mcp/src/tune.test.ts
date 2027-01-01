@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { brief, cacheDir, keywordTable, measure, NO_SCRIPTS, parseScores, pickSample, preview, previewTopicDefinition, sampleTopicBills, toJudge, type ScoredBill, type Verdict } from "./tune.js";
+import { brief, cacheDir, keywordTable, measure, NO_SCRIPTS, parseScores, pickSample, preview, previewTopicDefinition, sampleTopicBills, toJudge, wholeState, type ScoredBill, type Verdict } from "./tune.js";
 
 const v = (score: number, match: boolean, excluded_by: string[] = []) => ({ score, match, keywords: match ? ["rent"] : [], excluded_by });
 
@@ -74,6 +74,17 @@ test("precision and recall come from the labels, with the bills that change", ()
   const partial = measure(judged, [{ id: "both", about_topic: true }]);
   assert.deepEqual(partial.not_judged, ["fp", "found", "lost"]);
   assert.equal(measure(judged, []).current.precision, null);
+});
+
+test("whole-state counts cover every bill, train and held-out, for both definitions", () => {
+  const rows = [
+    bill("a", "train", [0.9, true], [0.9, true]),
+    bill("b", "heldout", [0.8, true], [0.1, false]),
+    bill("c", "heldout", [0.1, false], [0.8, true]),
+    bill("d", "train", [0.1, false], [0.8, true]),
+    bill("e", "train", [0.1, false]),
+  ];
+  assert.deepEqual(wholeState(rows), { bills: 5, matched_now: 2, matched_proposed: 3 });
 });
 
 test("the CLI's score lines parse", () => {

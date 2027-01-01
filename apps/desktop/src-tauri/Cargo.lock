@@ -1384,11 +1384,13 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "objc2",
  "regex",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-deep-link",
@@ -1398,6 +1400,8 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
+ "webkit2gtk",
+ "windows-registry",
  "zip",
 ]
 
@@ -4256,6 +4260,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "windows-sys 0.61.2",
 ]

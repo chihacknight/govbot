@@ -15,6 +15,9 @@ export type FecState = {
   limitedUntil: number | null;
   /** A fetch has finished at least once this window (fecRun.gen > 0) and none runs now. */
   settled: boolean;
+  /** The first fetch of this window is reading the saved copies and no FEC job runs (a moment,
+   *  when everything was saved lately): the row waits rather than flashing up as next. */
+  checking?: boolean;
 };
 
 /** null: no row (we don't know the person's politicians yet). `at`: a time in words for a Unix time. */
@@ -23,6 +26,7 @@ export function fecStep(s: FecState, at: (secs: number) => string): StepDef | nu
   const base = { id: "money", label: `Downloading ${FEC_DATA}`, doneLabel: `Downloaded ${FEC_DATA}`, match: (k: string) => k.startsWith("fec:") } as const;
   if (!s.congress) return { ...base, skip: "not needed: none of your politicians are in Congress" };
   if (s.limitedUntil) return { ...base, skip: `paused: the FEC's hourly limit was reached; trying again at ${at(s.limitedUntil)}` };
+  if (s.checking) return { ...base, skip: "checking the saved donor data" };
   return {
     ...base,
     // Without their own key the shared demo key is used: slow, and the FEC may stop it for the hour.

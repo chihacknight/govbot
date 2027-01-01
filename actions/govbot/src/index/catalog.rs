@@ -146,7 +146,8 @@ fn jurisdiction_rows(
     let mut reports = Vec::new();
     for (repo, root) in scan::cloned_roots(repos_dir, jurisdiction) {
         let repo_dir = repos_dir.join(&repo);
-        let commit_id = scan::head_commit_id(&repo_dir);
+        // Not cached unless the files are all HEAD's (`files_commit`).
+        let commit_id = super::files_commit(&repo_dir);
         let sessions: Vec<String> = scan::session_ids(&root)
             .into_iter()
             .filter(|session| !shadowed.contains(&root.join(session)))
@@ -171,8 +172,10 @@ fn jurisdiction_rows(
                     root: &root,
                 };
                 let mut catalog = build_repo(&scope, &shadowed, today)?;
+                // A pull that began while these files were read: not saved.
+                let unchanged = commit_id.is_some() && super::files_commit(&repo_dir) == commit_id;
                 let cache = match (key, &commit_id) {
-                    (Some(key), Some(id)) => {
+                    (Some(key), Some(id)) if unchanged => {
                         catalog.key = key;
                         catalog.commit = id.clone();
                         match write_cache(&cache_path, &catalog) {

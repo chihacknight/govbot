@@ -9,6 +9,11 @@ const job = (over) => ({ id: "f", key: "fec:K000391,A000001", kind: "fec", title
 
 test("no row until the politicians are known", () => assert.equal(fecStep(st({ congress: null }), at), null));
 
+test("while the first fetch only reads the saved copies, the row waits instead of showing as next", () => {
+  assert.equal(stepFromJobs(fecStep(st({ checking: true }), at), []).state, "skipped");
+  assert.equal(stepFromJobs(fecStep(st({ checking: false }), at), []).state, "next");
+});
+
 test("it names the FEC download and shows real counts while it runs", () => {
   const d = fecStep(st(), at);
   assert.equal(d.label, "Downloading election donor data (FEC)");

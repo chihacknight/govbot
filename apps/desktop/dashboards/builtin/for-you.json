@@ -1,0 +1,18 @@
+{
+  "id": "for-you",
+  "name": "For You",
+  "version": "1.0.0",
+  "author": "Govbot",
+  "description": "Audit your politicians: scorecards with sources, campaign money, executive orders and the Chicago City Council.",
+  "icon": "person",
+  "entry": "built-in",
+  "bridge": 1,
+  "catalogs": [
+    { "id": "legislation-*", "required": true, "of": "location" },
+    { "id": "legislation-usa", "required": true },
+    { "id": "chi-council", "required": false },
+    { "id": "federal-executive-orders", "required": false },
+    { "id": "fec-donors", "required": false }
+  ],
+  "listens": ["location", "issues"]
+}

@@ -1,0 +1,12 @@
+{
+  "id": "clean",
+  "name": "Clean",
+  "version": "0.1.0",
+  "author": "Test",
+  "description": "A passing dashboard: one sourced number.",
+  "icon": "home",
+  "entry": "index.html",
+  "bridge": 1,
+  "catalogs": [{ "id": "legislation-il", "required": true }, { "id": "fec-donors", "required": false }],
+  "listens": ["issues"]
+}

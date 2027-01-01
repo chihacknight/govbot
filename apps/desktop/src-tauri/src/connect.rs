@@ -129,6 +129,12 @@ fn entry_command(entry: &Value) -> String {
     parts.join(" ").trim().to_string()
 }
 
+/// Claude Code has this app's Govbot set up (user scope), from its config alone: no health
+/// check, so it answers at once.
+pub fn claude_code_has_ours() -> bool {
+    claude_code_config().is_ok_and(|c| is_ours(&c["mcpServers"][SERVER_NAME]))
+}
+
 fn is_ours(entry: &Value) -> bool {
     entry["command"].as_str() == Some(installed_mcp().to_string_lossy().as_ref())
 }

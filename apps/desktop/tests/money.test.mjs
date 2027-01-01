@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { SECTION, cycleNote, dollars, employersRead, hasFec, individualShare, isUnavailable, moneySections, openSecretsUrl, pacShare, tieNote } from "../src/home/money.ts";
 const sec = (s, id) => s.find((x) => x.id === id);
 
-// Shaped like donors/<bioguide>.json (src-tauri/src/donors.rs), with real FEC names.
+// Shaped like donors/<bioguide>.json (src-tauri/src/catalogs/donors.rs), with real FEC names.
 const d = {
   schema: 1,
   shape: 3,

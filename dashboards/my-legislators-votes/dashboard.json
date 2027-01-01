@@ -1,0 +1,14 @@
+{
+  "id": "my-legislators-votes",
+  "name": "My legislators' votes",
+  "version": "0.1.1",
+  "author": "Govbot",
+  "description": "How my Illinois state representative and senator voted on my issues, with the roll call behind every number.",
+  "icon": "vote",
+  "entry": "index.html",
+  "bridge": 1,
+  "catalogs": [
+    { "id": "legislation-il", "required": true }
+  ],
+  "listens": ["location", "issues"]
+}

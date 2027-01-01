@@ -92,7 +92,7 @@ macro_rules! plain_reply {
         }
     )*};
 }
-plain_reply!((), bool, Vec<crate::jobs::Job>, crate::Folder, crate::Status, crate::Versions, crate::index_job::IndexStatus);
+plain_reply!((), bool, Vec<crate::jobs::Job>, Vec<crate::improve_run::Run>, crate::Folder, crate::Status, crate::Versions, crate::index_job::IndexStatus, crate::dashboards::Listing);
 
 // ---------------------------------------------------------------------------------------------
 // Configuration: flags, then environment, then defaults.
@@ -396,7 +396,7 @@ pub fn broadcast<S: Serialize>(event: &str, payload: &S) {
         return;
     }
     let Ok(data) = serde_json::to_string(payload) else { return };
-    let frame = Bytes::from(format!("event: {event}\ndata: {}\n\n", crate::donors::redact_saved_key(&data)));
+    let frame = Bytes::from(format!("event: {event}\ndata: {}\n\n", crate::catalogs::donors::redact_saved_key(&data)));
     l.retain(|tx| tx.send(frame.clone()).is_ok());
 }
 
@@ -443,7 +443,7 @@ fn plain(status: StatusCode, msg: &str) -> Response<Body> {
 }
 
 fn json_answer(status: StatusCode, v: &Value) -> Response<Body> {
-    let text = crate::donors::redact_saved_key(&v.to_string());
+    let text = crate::catalogs::donors::redact_saved_key(&v.to_string());
     let mut r = Response::new(Full::new(Bytes::from(text)).boxed());
     *r.status_mut() = status;
     r.headers_mut().insert("content-type", HeaderValue::from_static("application/json"));
@@ -711,15 +711,48 @@ pub fn run_headless(launch: Launch, version: String, assets: SharedAssets) {
     // Starting the server needs the async runtime's context.
     let started = tauri::async_runtime::block_on(async { start(&config, Host::Headless, assets) });
     match started {
-        Ok(url) => println!("Govbot web view (headless): {url}"),
+        Ok(url) => {
+            println!("Govbot web view (headless): {url}");
+            // Dashboard tabs reload when their folder changes, as in the window.
+            crate::dashboards::watch(Host::Headless);
+        }
         Err(e) => {
             eprintln!("Govbot web view: {e}");
             std::process::exit(1);
         }
     }
-    loop {
-        std::thread::park();
+    // Runs until Ctrl-C or SIGTERM (a container's stop), then stops what it started that would
+    // outlive it: Improve runs lead process groups of their own (improve_run.rs).
+    stopped();
+    crate::improve_run::stop_all();
+    crate::index_job::kill();
+    std::process::exit(0);
+}
+
+/// Waits for Ctrl-C, or on Mac and Linux also SIGTERM: whichever comes first. If neither can be
+/// listened for, waits for ever (as before).
+fn stopped() {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let ctrl_c = tx.clone();
+    tauri::async_runtime::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            let _ = ctrl_c.send(());
+        }
+    });
+    #[cfg(unix)]
+    {
+        let term = tx.clone();
+        tauri::async_runtime::spawn(async move {
+            use tokio::signal::unix::{signal, SignalKind};
+            if let Ok(mut s) = signal(SignalKind::terminate()) {
+                s.recv().await;
+                let _ = term.send(());
+            }
+        });
     }
+    // `tx` stays alive here, so a listener that couldn't start never ends the wait.
+    let _ = rx.recv();
+    drop(tx);
 }
 
 // ---------------------------------------------------------------------------------------------

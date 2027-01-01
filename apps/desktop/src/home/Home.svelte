@@ -1,10 +1,9 @@
 <script lang="ts">
   // Home: "Audit your politicians". The shell other pieces mount into, top to bottom:
-  // the Connect banner, where you live, your issues, your politicians' scorecards, the executive
-  // branch (no grades: what the records show they did), recommended
-  // bill updates, executive orders and how your issues are found. Until the address input
-  // (Where) exists, the existing My Politicians flow stands in for the first sections and hands
-  // its audit and issues to the dashboard below.
+  // the Connect banner, a line naming where you live and your issues (chosen in Settings > You),
+  // your politicians' scorecards, the executive branch (no grades: what the records show they
+  // did), recommended bill updates, executive orders and how your issues are found. The My
+  // Politicians flow does the setup's work and hands its audit and issues to the dashboard below.
   import Credit from "../credits/Credit.svelte";
   import { improveIssue } from "./improve.ts";
   import { billsPlace } from "./improveTagging.ts";
@@ -46,12 +45,16 @@
 
   type Props = {
     jurisdictions: { code: string; name: string; have: boolean }[];
+    /** The Data list has been read (or failed): `jurisdictions` says what is downloaded. */
+    listed?: boolean;
     download: (code: string) => Promise<string>;
     progress: (code: string) => string | undefined;
     claude: boolean;
     onconnect: () => void;
+    /** Open Settings > You, where the place and issues are chosen. */
+    toSettings: () => void;
   };
-  let { jurisdictions, download, progress, claude, onconnect }: Props = $props();
+  let { jurisdictions, listed = true, download, progress, claude, onconnect, toSettings }: Props = $props();
 
   /** A card's issue rows hand their tagging to Claude for the bills the card counts. */
   function improveFor(audit: Audit, office: string) {
@@ -62,8 +65,8 @@
 
 <ConnectBanner connected={claude} {onconnect} />
 
-<!-- Stands in for "Where do you live?", the issue chips and the dashboard until they are built here. -->
-<MyPoliticians {jurisdictions} {download} {progress} {claude}>
+<!-- The setup's work and the dashboard; where you live and your issues are chosen in Settings > You. -->
+<MyPoliticians {jurisdictions} {listed} {download} {progress} {claude} {toSettings}>
   {#snippet dashboard(audit: Audit, issues: string[], open: (b: BillRef) => void)}
     <!-- startRanking only queues work (in a microtask), so reading it here is safe; an unread
          {@const} would never run. -->

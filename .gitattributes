@@ -5,3 +5,7 @@
 # Mark all files in snapshot directories as generated for linguist, but do not hide diffs
 **/snapshots/** linguist-generated=true linguist-detectable=true
 **/__snapshots__/** linguist-generated=true linguist-detectable=true
+# Dashboard files are downloaded byte for byte and checked by SHA-256 (dashboards/registry.json),
+# so no checkout may change their line endings.
+dashboards/** -text
+apps/desktop/dashboards/sdk/** -text

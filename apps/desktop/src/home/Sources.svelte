@@ -19,6 +19,7 @@
     version = "",
     label = "(sources)",
     credit,
+    onclosed,
   }: {
     /** What the drawer is about, e.g. "Margaret Croke's scorecard". */
     title: string;
@@ -28,6 +29,8 @@
     label?: string;
     /** Who gathered the data behind these numbers: a quiet "Powered by" line at the foot. */
     credit?: CreditKind;
+    /** Called when the drawer closes (the dashboard host backs off on it). */
+    onclosed?: () => void;
   } = $props();
 
   const FEW = 25;
@@ -74,6 +77,10 @@
     open = false;
     opener?.focus();
     opener = null;
+    onclosed?.();
+  }
+  export function isOpen(): boolean {
+    return open;
   }
   // A click on the dimmed backdrop lands on the dialog itself, outside its box: close.
   function backdrop(e: MouseEvent) {

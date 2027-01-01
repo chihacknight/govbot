@@ -13,7 +13,7 @@ export type Job = {
   key: string;
   kind: "download" | "remove" | "tag" | "audit" | "chamber_audit" | "exec_orders" | "fec" | "chicago" | string;
   title: string;
-  tab: "home" | "explore" | "settings";
+  tab: "home" | "explore" | "settings" | "add";
   journey_id: string | null;
   state: JobState;
   steps: string[];
@@ -35,6 +35,17 @@ export const live = (j: Job) => j.state === "queued" || j.state === "running";
 /** Newest first, live ones before ended ones. */
 export function ordered(jobs: Job[]): Job[] {
   return [...jobs].sort((a, b) => Number(live(b)) - Number(live(a)) || b.started - a.started);
+}
+
+/** Whether `next` is an older view of the job than `had`: a jobs list read while events kept
+ *  coming (the web view's reconnect) can land after a newer event. A job never goes back to
+ *  running once ended, nor to an earlier step, and the app keeps a step's count from going down. */
+export function isStale(had: Job | undefined, next: Job): boolean {
+  if (!had || had.id !== next.id) return false;
+  if (!live(had)) return live(next);
+  if (!live(next)) return false;
+  if (next.step !== had.step) return next.step < had.step;
+  return (next.counts?.done ?? 0) < (had.counts?.done ?? 0);
 }
 
 /** The newest job for each key (a retry makes a new job with the same key). */

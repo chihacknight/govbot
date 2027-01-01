@@ -26,20 +26,23 @@ use std::sync::{Arc, OnceLock};
 use crate::host::Host;
 use tauri::Manager;
 
-mod chi_data;
+mod audit_cache;
+mod catalogs;
 #[cfg(test)]
 mod cli_contract;
 mod connect;
 mod csv_export;
-mod exec_orders;
+mod dash_registry;
+mod dashboards;
+/// Public for `tests/dash_ipc.rs`, the frame IPC regression test.
+pub mod dash_frame;
 mod improve_tagging;
-mod donors;
+mod improve_run;
 mod folder;
 mod index_job;
 mod jobs;
 mod overview;
 mod politicians;
-mod sources;
 mod people;
 mod query_bill;
 mod host;
@@ -609,6 +612,13 @@ fn log_app_event(event: String, detail: Value) {
     connect::log("app", &event, detail);
 }
 
+/// `mcpServers.govbot`: Claude Desktop's config entry, and Build with Claude Code's
+/// `--mcp-config` (dashboards.rs).
+fn mcp_server_entry() -> Value {
+    let env: Map<String, Value> = server_env().into_iter().map(|(k, v)| (k, Value::String(v))).collect();
+    json!({ "command": installed_mcp(), "args": [], "env": env })
+}
+
 fn server_env() -> [(String, String); 2] {
     [
         ("GOVBOT_WORKSPACE".into(), workspace().display().to_string()),
@@ -704,14 +714,7 @@ fn edit_desktop_config(add: bool) -> Result<String, String> {
         return Err("Claude Desktop's mcpServers setting isn't an object, so it was left alone.".into());
     };
     if add {
-        let env: Map<String, Value> = server_env()
-            .into_iter()
-            .map(|(k, v)| (k, Value::String(v)))
-            .collect();
-        servers.insert(
-            SERVER_NAME.into(),
-            json!({ "command": installed_mcp(), "args": [], "env": env }),
-        );
+        servers.insert(SERVER_NAME.into(), mcp_server_entry());
     } else {
         servers.remove(SERVER_NAME);
     }
@@ -777,10 +780,29 @@ struct Part {
     /// "Earlier sessions".
     label: String,
     repos: Vec<String>,
+    /// Some of its repos are cloned.
     cloned: bool,
+    /// Which of them (a catalog is installed only with all it names: catalogs.rs).
+    #[serde(skip)]
+    cloned_repos: Vec<String>,
     size_bytes: u64,
     /// When it was last synced (Unix seconds), if downloaded.
     updated: Option<i64>,
+}
+
+#[cfg(test)]
+impl Part {
+    fn for_test(part: &str, repos: &[&str], cloned: &[&str]) -> Self {
+        let own = |l: &[&str]| l.iter().map(|r| r.to_string()).collect::<Vec<_>>();
+        Part { part: part.into(), label: part.into(), repos: own(repos), cloned: !cloned.is_empty(), cloned_repos: own(cloned), size_bytes: 0, updated: None }
+    }
+}
+
+#[cfg(test)]
+impl Jurisdiction {
+    fn for_test(code: &str, parts: Vec<Part>) -> Self {
+        Jurisdiction { code: code.into(), name: code.into(), kind: "state".into(), parts }
+    }
 }
 
 #[derive(Serialize)]
@@ -882,6 +904,7 @@ fn library_inner(sizes: bool) -> Result<Vec<Jurisdiction>, String> {
                 part: part.into(),
                 label: part_label(part, &mine),
                 cloned: !here.is_empty(),
+                cloned_repos: here.iter().filter_map(|l| l["repo"].as_str()).map(String::from).collect(),
                 size_bytes: here.iter().filter_map(|l| l["size_bytes"].as_u64()).sum(),
                 updated: here
                     .iter()
@@ -1038,7 +1061,13 @@ fn spec(code: &str, part: &str) -> Result<String, String> {
 /// read of a state builds the CLI's index, which takes a few seconds; later reads are fast.
 #[tauri::command]
 async fn explorer_catalog(codes: Vec<String>) -> Result<String, String> {
-    blocking(move || read_catalog(&codes)).await
+    blocking(move || {
+        for c in &codes {
+            catalogs::reads_code(&[catalogs::EXPLORE], c)?;
+        }
+        read_catalog(&codes)
+    })
+    .await
 }
 
 /// `govbot query catalog` for these jurisdictions, as text. Shared by the bill list and the
@@ -1100,9 +1129,9 @@ async fn download(app: Host, code: String, part: String, journey_id: Option<Stri
 }
 
 pub(crate) fn download_job(app: &Host, code: &str, part: &str, journey: Option<String>) -> Result<String, String> {
-    // Chicago's council is one release file, not a git repo (chi_data.rs).
+    // Chicago's council is one release file, not a git repo (catalogs/chi_data.rs).
     if code == "chi" && part == "current" {
-        return chi_data::download_job(app, journey);
+        return catalogs::chi_data::download_job(app, journey);
     }
     let spec = spec(code, part)?;
     let name = catalog_name(code);
@@ -1126,6 +1155,7 @@ pub(crate) fn download_job(app: &Host, code: &str, part: &str, journey: Option<S
             // Make its text searchable, in the background (see index_job.rs).
             index_job::start(app);
         }
+        catalogs::forget_all();
         done
     })
 }
@@ -1187,7 +1217,11 @@ pub(crate) fn remove_job(app: &Host, code: &str, part: &str, journey: Option<Str
     // that state, and would write its index back: stop it for the delete (safe, see index_job.rs)
     // and start it again after, when it carries on with the others.
     index_job::kill();
-    let done = jobs::run(app, job, |ctx| run_with_progress(app, &["delete"], &spec, &spec, Some(ctx)));
+    let done = jobs::run(app, job, |ctx| {
+        let done = run_with_progress(app, &["delete"], &spec, &spec, Some(ctx));
+        catalogs::forget_all();
+        done
+    });
     index_job::start(app);
     done
 }
@@ -1299,23 +1333,40 @@ commands! {
         async plain people::fetch_roster(code: String),
         async plain politicians::locate_address(address: String),
         async plain politicians::locate_ward(state: String, lower: String, upper: String, cd: String, lat: f64, lon: f64),
-        async host politicians::my_audit(state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>),
-        async host politicians::my_chamber_audit(state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>),
+        async host politicians::my_audit(state: String, lower: String, upper: String, cd: String, ward: Option<String>, tags: Vec<String>, journey_id: Option<String>, kept_only: Option<bool>),
+        async host politicians::my_chamber_audit(state: String, chamber: String, tags: Vec<String>, journey_id: Option<String>, kept_only: Option<bool>),
         sync plain politicians::my_chamber_cancel(),
         async host politicians::my_tag(code: String, tags: Vec<String>, own: std::collections::HashMap<String, String>, journey_id: Option<String>),
         async plain politicians::my_issues(tags: Vec<String>, own: std::collections::HashMap<String, String>),
         async plain politicians::my_definitions(tags: Vec<String>),
         sync plain politicians::my_cancel(),
         async plain politicians::my_forget(saved: Vec<String>),
-        async host exec_orders::exec_orders(issues: Vec<String>, refresh: bool),
-        async plain sources::data_sources(),
-        async host sources::remove_chicago(),
+        async host catalogs::exec_orders::exec_orders(issues: Vec<String>, refresh: bool),
+        async plain catalogs::catalogs_list(sizes: Option<bool>),
+        async host catalogs::catalog_install(id: String),
+        async host catalogs::catalog_update(id: String),
+        async host catalogs::catalog_remove(id: String),
+        async plain catalogs::catalog_query(dashboard: String, catalog: String, request: Value, issues: Option<Vec<String>>),
+        async plain catalogs::dashboard_needs(dashboard: String, state: Option<String>),
+        async plain dash_registry::dash_browse(),
+        async host dash_registry::dash_add(id: String),
+        async plain dashboards::dashboards_list(),
+        sync plain dash_frame::dashboard_manifest(id: String),
+        sync plain dashboards::dashboard_folder(id: String),
+        async plain dashboards::dashboard_remove(id: String),
+        async plain dashboards::dashboard_check(id: String),
         async plain improve_tagging::issue_presets(),
         async plain improve_tagging::issue_show(slug: String),
-        async host donors::donors(bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>),
-        async host donors::donors_all(members: Vec<donors::Member>),
-        async plain donors::fec_key_status(),
-        async plain donors::fec_key_set(key: String),
+        sync plain improve_run::improve_available(),
+        sync plain improve_run::improve_runs(),
+        sync host improve_run::improve_start(slug: String, state: String, label: String),
+        sync plain improve_run::improve_cancel(id: String),
+        async host improve_run::improve_apply(slug: String, state: String),
+        sync host improve_run::improve_discard(slug: String, state: String),
+        async host catalogs::donors::donors(bioguide: String, chamber: String, state: String, refresh: bool, saved_only: Option<bool>),
+        async host catalogs::donors::donors_all(members: Vec<catalogs::donors::Member>),
+        async plain catalogs::donors::fec_key_status(),
+        async plain catalogs::donors::fec_key_set(key: String),
         async plain index_job::index_status(),
         async host index_job::index_start(),
         async plain index_job::index_stop(),
@@ -1328,6 +1379,11 @@ commands! {
         // The web view's own switch: only the person at the window turns it on or off.
         web::web_view_status,
         web::web_view_set,
+        // A dashboard's page loads from the govbot-dash:// scheme into a sandboxed frame, which
+        // only the window serves (dash_frame.rs); the browser shows the tab without its frame.
+        dash_frame::dashboard_frame_url,
+        // Opens a terminal running Claude Code on the computer running the app.
+        dashboards::dashboard_build_with_claude_code,
     ],
 }
 
@@ -1359,19 +1415,32 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // Installed dashboards' files, for their sandboxed frames (dash_frame.rs). Off the main
+        // thread: a read must never stall the window. Desktop only: the web view doesn't serve
+        // this scheme, so a browser shows dashboard tabs without their frames (see web.rs).
+        .plugin(dash_frame::navigation_guard())
+        .plugin(dash_frame::frame_guard())
+        .plugin(dash_frame::engine_guard(dash_frame::DEAD_PROXY.to_string(), tauri::is_dev()))
+        .register_asynchronous_uri_scheme_protocol(dash_frame::SCHEME, |_ctx, req, responder| {
+            std::thread::spawn(move || responder.respond(dash_frame::respond_when_switched(&workspace(), &req, cfg!(windows))));
+        })
         .invoke_handler(invoke_handler())
         .setup(move |app| {
+            dash_frame::engine_switches(app);
             register_link_scheme(app);
             fit_to_screen(app);
+            dashboards::watch(Host::App(app.handle().clone()));
             web::at_launch(app.handle(), assets, &launch);
             Ok(())
         })
         .build(context)
         .expect("error while building Govbot Desktop")
         .run(|_app, event| {
-            // Quitting stops the search index job; the next launch carries on (index_job.rs).
+            // Quitting stops the search index job (the next launch carries on, index_job.rs) and
+            // any Improve run Claude Code is doing (improve_run.rs).
             if let tauri::RunEvent::Exit = event {
                 index_job::kill();
+                improve_run::stop_all();
             }
         });
 }
@@ -1766,9 +1835,11 @@ mod tests {
             let find = |c: &str| lib.iter().find(|j| j.code == c).unwrap();
             let parts = |c: &str| find(c).parts.iter().map(|p| p.part.clone()).collect::<Vec<_>>();
             assert_eq!(parts("il"), ["current", "archive"]);
-            assert_eq!(parts("dc"), ["current"]);
-            assert_eq!(parts("ak"), ["archive"]);
-            assert_eq!(find("dc").parts[0].label, "All sessions, kept up to date");
+            // DC became a session pair (#495): its current session, and the history copy it moved from.
+            assert_eq!(parts("dc"), ["current", "archive"]);
+            // A state between sessions (only finished ones published).
+            assert_eq!(parts("de"), ["archive"]);
+            assert_eq!(find("dc").parts[0].label, "26");
             assert_eq!(find("il").parts[1].label, "Earlier sessions");
             assert!(lib.iter().all(|j| j.parts.iter().all(|p| !p.cloned)));
         }

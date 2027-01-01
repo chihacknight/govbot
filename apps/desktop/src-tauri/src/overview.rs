@@ -11,7 +11,25 @@ use super::{blocking, read_catalog};
 
 #[tauri::command]
 pub async fn explorer_overview(codes: Vec<String>) -> Result<Value, String> {
-    blocking(move || Ok(overview_each(&codes, read_catalog))).await
+    blocking(move || Ok(overview_gated(&codes, |c| crate::catalogs::reads_code(&[crate::catalogs::EXPLORE], c), read_catalog))).await
+}
+
+/// `overview_each` for the codes Explore may read; a state it may not (on disk but not in the
+/// catalog list, or removed) is one more `failed` entry, not the whole map.
+fn overview_gated(codes: &[String], may: impl Fn(&str) -> Result<(), String>, read: impl Fn(&[String]) -> Result<String, String>) -> Value {
+    let mut ok = Vec::new();
+    let mut refused = Vec::new();
+    for c in codes {
+        match may(c) {
+            Ok(()) => ok.push(c.clone()),
+            Err(error) => refused.push(json!({ "code": c, "error": error })),
+        }
+    }
+    let mut v = if ok.is_empty() { json!({ "states": [], "failed": [] }) } else { overview_each(&ok, read) };
+    if let Some(failed) = v["failed"].as_array_mut() {
+        failed.extend(refused);
+    }
+    v
 }
 
 /// `{ states: [{ code, bills }], failed: [{ code, error }] }` from `read` (read_catalog, or a
@@ -84,6 +102,22 @@ mod tests {
         assert_eq!(failed, ["wy", "ma"]);
         assert_eq!(o["failed"][1]["error"], "ma is broken");
         assert!(o["failed"][0]["error"].as_str().unwrap().starts_with("reading govbot's bill list"));
+    }
+
+    #[test]
+    fn a_state_explore_may_not_read_is_one_failure_not_the_map() {
+        let may = |c: &str| if c == "zz" { Err("not in the catalog list".to_string()) } else { Ok(()) };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let read = |c: &[String]| {
+            asked.borrow_mut().push(c.to_vec());
+            Ok(catalog(&[("il", "HB1")]))
+        };
+        let o = overview_gated(&codes(&["zz", "il"]), may, read);
+        assert_eq!(o["states"], json!([{ "code": "il", "bills": 1 }]));
+        assert_eq!(o["failed"], json!([{ "code": "zz", "error": "not in the catalog list" }]));
+        assert_eq!(*asked.borrow(), vec![codes(&["il"])], "the refused code is never read");
+        let none = overview_gated(&codes(&["zz"]), may, |_| -> Result<String, String> { panic!("nothing to read") });
+        assert_eq!(none, json!({ "states": [], "failed": [{ "code": "zz", "error": "not in the catalog list" }] }));
     }
 
     #[test]

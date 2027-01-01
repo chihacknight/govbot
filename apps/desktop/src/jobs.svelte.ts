@@ -3,8 +3,8 @@
 // own flags, so switching tabs loses nothing.
 
 import { invoke } from "./transport.ts";
-import { listen } from "./transport.ts";
-import type { Job } from "./jobs.ts";
+import { listen, STREAM_OPEN } from "./transport.ts";
+import { isStale, type Job } from "./jobs.ts";
 import { smoothLeft, type Sample } from "./home/journey.ts";
 
 /** `left`: each running job's smoothed time left in seconds (null until steady). */
@@ -18,6 +18,7 @@ const samples = new Map<string, Sample[]>();
 const lastLeft = new Map<string, { left: number; at: number }>();
 function take(j: Job) {
   const had = pending.get(j.id) ?? jobs.byId[j.id];
+  if (isStale(had, j)) return;
   pending.set(j.id, j);
   const urgent = !had || had.state !== j.state || had.step !== j.step;
   if (urgent) flush();
@@ -53,14 +54,18 @@ export function startJobs() {
   if (started) return;
   started = true;
   void listen<Job>("job", (e) => take(e.payload));
-  invoke<Job[]>("jobs_list")
-    .then((list) => {
-      for (const j of list) if (!jobs.byId[j.id] || jobs.byId[j.id].started <= j.started) jobs.byId[j.id] = j;
-    })
-    .catch(() => {
-      // An app without the job runner yet: the store stays empty.
-    })
-    .finally(() => (jobs.ready = true));
+  // The web view's event stream drops (a phone locks, Safari puts the tab away): on reconnect
+  // the running jobs' latest progress, and any that ended meanwhile, are read again.
+  void listen(STREAM_OPEN, () => void loadJobs());
+  void loadJobs().finally(() => (jobs.ready = true));
+}
+
+async function loadJobs() {
+  try {
+    for (const j of await invoke<Job[]>("jobs_list")) take(j);
+  } catch {
+    // An app without the job runner yet: the store stays as it is.
+  }
 }
 
 export const allJobs = () => Object.values(jobs.byId);

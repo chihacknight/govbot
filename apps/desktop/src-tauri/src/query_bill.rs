@@ -87,7 +87,11 @@ fn query_bill_inner(state: &str, session: &str, bill: &str) -> Result<String, St
 /// folder name (a catalog row's `bill`); an empty `session` means the only one it is in.
 #[tauri::command]
 pub async fn query_bill(state: String, session: String, bill: String) -> Result<String, String> {
-    blocking(move || query_bill_inner(&state, &session, &bill)).await
+    blocking(move || {
+        crate::catalogs::reads_code(&[crate::catalogs::FOR_YOU, crate::catalogs::EXPLORE], &state)?;
+        query_bill_inner(&state, &session, &bill)
+    })
+    .await
 }
 
 #[cfg(test)]

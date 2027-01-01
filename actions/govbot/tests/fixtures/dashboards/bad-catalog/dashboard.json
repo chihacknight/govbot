@@ -1,0 +1,2 @@
+{ "id": "bad-catalog", "name": "Bad catalog", "version": "0.1.0", "description": "Names a catalog that does not exist.", "entry": "index.html", "bridge": 1,
+  "catalogs": [{ "id": "legislation-il", "required": true }, { "id": "no-such-catalog", "required": true }] }

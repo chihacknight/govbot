@@ -460,7 +460,7 @@ pub fn is_suspect_fragment(raw: &str) -> bool {
 }
 
 /// One row of a roll call, as it appears in the data.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
 pub struct RawVoteRow {
     pub voter_name: String,
     pub option: String,

@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My legislators' votes</title>
+  <link rel="stylesheet" href="govbot.css">
+  <style>
+    .issue { margin-top: 20px; }
+    .issue h2 { margin-bottom: 4px; }
+    .num { font-variant-numeric: tabular-nums; font-weight: 600; }
+    .gb-table td .gb-source { margin-left: 6px; }
+    .who small { display: block; font-weight: 400; }
+    .quiet { margin: 4px 0 12px; }
+    .gb-source { white-space: nowrap; }
+    #who li .gb-source { margin: 0 4px 0 6px; }
+    .scroll { overflow-x: auto; }
+    .scroll .gb-table { min-width: 560px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>How my legislators voted on my issues</h1>
+    <p>Your Illinois state representative and state senator, and every recorded roll call they took part in on the issues you follow. It counts what they did. It does not say whether a vote was good or bad.</p>
+
+    <p class="gb-note" id="status" role="status">Loading...</p>
+    <section id="who" aria-label="Your legislators" hidden></section>
+    <div id="issues"></div>
+
+    <p class="gb-note" id="gaps" hidden>
+      This only covers roll calls in the Illinois sessions you have downloaded. A voice vote leaves no record of who voted, so it is not counted.
+      Votes are matched to a legislator by the names the list of officials gives for them, and a bill is sorted into an issue by Govbot's tagging of its text, which can miss a bill or include one that is only close.
+      Open a Source button to read the roll call itself.
+    </p>
+  </main>
+
+  <script src="govbot.js"></script>
+  <script>
+    (function () {
+      var LIMIT = 200;
+      var ROLL_CALLS_SHOWN = 5;
+      var $ = function (id) { return document.getElementById(id); };
+      var statusEl = $("status");
+
+      function say(text) { statusEl.textContent = text; }
+      function el(tag, text, cls) {
+        var e = document.createElement(tag);
+        if (text != null) e.textContent = text;
+        if (cls) e.className = cls;
+        return e;
+      }
+      function done() { govbot.resize().catch(function () {}); }
+      function fail(e) {
+        if (e && e.code === "not-installed") return say("Illinois bills are not downloaded yet. Download them from Settings, then Data.");
+        say("Could not load the data (" + (e && e.code ? e.code : "unknown") + ").");
+      }
+
+      // "ocd-division/country:us/state:il/sldl:12" -> "12"
+      function districtOf(settings, kind) {
+        var list = (settings.location && settings.location.districts) || [];
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].kind === kind) return String(list[i].ocd).split(":").pop();
+        }
+        return null;
+      }
+
+      function optionOf(row) {
+        var o = row.person_vote && row.person_vote.option ? String(row.person_vote.option).toLowerCase() : "";
+        return o === "yes" ? "yes" : o === "no" ? "no" : "other";
+      }
+
+      function readOne(person, issue) {
+        return govbot.query("legislation-il", {
+          type: "votes",
+          // The roster's id when there is one: govbot then tries every name the roster gives them.
+          filter: { person: idOf(person), tag: issue.slug },
+          limit: LIMIT
+        });
+      }
+
+      function personName(p) { return p.name == null ? "" : String(p.name); }
+      function idOf(p) { return typeof p.ocd_person === "string" && p.ocd_person.indexOf("ocd-person/") === 0 ? p.ocd_person : personName(p); }
+      function seat(p) { return (p.chamber === "upper" ? "State senator" : "State representative") + ", district " + p.district; }
+
+      function showWho(people) {
+        var box = $("who");
+        box.hidden = false;
+        box.textContent = "";
+        box.appendChild(el("h2", "Your legislators"));
+        var ul = el("ul");
+        people.forEach(function (p) {
+          var li = el("li");
+          var name = el("span", "");
+          li.appendChild(name);
+          ul.appendChild(li);
+          govbot.show(name, personName(p), [p], personName(p));
+          var more = [seat(p)];
+          if (p.party) more.push(String(p.party));
+          li.appendChild(document.createTextNode(", " + more.join(", ")));
+        });
+        box.appendChild(ul);
+      }
+
+      // A table wider than a narrow window scrolls on its own, and the keyboard can reach it.
+      function scrolling(table, label) {
+        var box = el("div", null, "scroll");
+        box.setAttribute("role", "region");
+        box.setAttribute("aria-label", label);
+        box.tabIndex = 0;
+        box.appendChild(table);
+        return box;
+      }
+
+      function issueCard(issue, people, results) {
+        var sec = el("section", null, "gb-card issue");
+        var h = el("h2", issue.label);
+        h.id = "h-" + issue.slug;
+        sec.setAttribute("aria-labelledby", h.id);
+        sec.appendChild(h);
+
+        var table = el("table", null, "gb-table");
+        var cap = el("caption", "Roll calls on " + issue.label + ", by what each legislator did");
+        table.appendChild(cap);
+        var head = el("thead");
+        var hr = el("tr");
+        ["Legislator", "Voted yes", "Voted no", "Other", "Roll calls"].forEach(function (t) {
+          var th = el("th", t);
+          th.scope = "col";
+          hr.appendChild(th);
+        });
+        head.appendChild(hr);
+        table.appendChild(head);
+        var body = el("tbody");
+        var notes = [];
+        var recent = [];
+
+        people.forEach(function (p, i) {
+          var res = results[i];
+          var rows = res.rows;
+          var by = { yes: [], no: [], other: [] };
+          rows.forEach(function (r) { by[optionOf(r)].push(r); recent.push({ who: p, row: r }); });
+          var capped = res.total > rows.length;
+          var tr = el("tr");
+          var th = el("th");
+          th.scope = "row";
+          th.className = "who";
+          th.appendChild(document.createTextNode(personName(p)));
+          th.appendChild(el("small", seat(p)));
+          tr.appendChild(th);
+          // Not found in the records is not the same as no roll calls: say so instead of 0.
+          if (res.person && res.person.matched === false) {
+            var miss = el("td", "Not matched in the roll calls");
+            miss.colSpan = 4;
+            tr.appendChild(miss);
+            body.appendChild(tr);
+            notes.push("Govbot could not find " + personName(p) + " in the downloaded roll calls under any name it has for them, so their votes are not counted here. This is a gap in matching names, not a sign they did not vote.");
+            return;
+          }
+          [["yes", "Voted yes"], ["no", "Voted no"], ["other", "Other"]].forEach(function (k) {
+            var td = el("td");
+            var n = el("span", "", "num");
+            td.appendChild(n);
+            tr.appendChild(td);
+            var v = by[k[0]].length;
+            govbot.show(n, capped ? "at least " + v : v, by[k[0]], personName(p) + ", " + issue.label + ", " + k[1].toLowerCase());
+          });
+          var all = el("td");
+          var total = el("span", "", "num");
+          all.appendChild(total);
+          tr.appendChild(all);
+          govbot.show(total, capped ? "at least " + rows.length : rows.length, rows, personName(p) + ", roll calls on " + issue.label);
+          body.appendChild(tr);
+          if (capped) notes.push({ who: personName(p), total: res.total, shown: rows.length, rows: rows, label: issue.label });
+          if (!rows.length) notes.push("No recorded roll call was found for " + personName(p) + " on this issue in the downloaded sessions.");
+        });
+        table.appendChild(body);
+        sec.appendChild(scrolling(table, "Roll calls on " + issue.label));
+        notes.forEach(function (t) {
+          if (typeof t === "string") { sec.appendChild(el("p", t, "gb-note quiet")); return; }
+          // The full count is a number too: it opens the same rows, the first ones the data returned.
+          var p = el("p", "", "gb-note quiet");
+          var n = el("span", "", "num");
+          p.appendChild(document.createTextNode(t.who + " has "));
+          p.appendChild(n);
+          p.appendChild(document.createTextNode(" roll calls on this issue. The numbers count the first " + t.shown + "."));
+          sec.appendChild(p);
+          govbot.show(n, t.total, t.rows, t.who + ", all roll calls on " + t.label + " (the first " + t.shown + " are listed)");
+        });
+
+        recent.sort(function (a, b) { return String(b.row.start_date || "").localeCompare(String(a.row.start_date || "")); });
+        if (recent.length) {
+          var t2 = el("table", null, "gb-table");
+          t2.appendChild(el("caption", "Latest roll calls on " + issue.label));
+          var h2 = el("thead");
+          var r2 = el("tr");
+          ["Date", "Legislator", "Bill", "Motion", "Voted"].forEach(function (t) {
+            var th = el("th", t);
+            th.scope = "col";
+            r2.appendChild(th);
+          });
+          h2.appendChild(r2);
+          t2.appendChild(h2);
+          var b2 = el("tbody");
+          recent.slice(0, ROLL_CALLS_SHOWN).forEach(function (x) {
+            var tr = el("tr");
+            tr.appendChild(el("td", String(x.row.start_date || "").slice(0, 10)));
+            tr.appendChild(el("td", personName(x.who)));
+            var bill = el("td");
+            var b = el("span", "");
+            bill.appendChild(b);
+            tr.appendChild(bill);
+            tr.appendChild(el("td", x.row.motion_text == null ? "" : String(x.row.motion_text)));
+            var how = x.row.person_vote && x.row.person_vote.option ? String(x.row.person_vote.option) : "";
+            tr.appendChild(el("td", how));
+            b2.appendChild(tr);
+            govbot.show(b, x.row.bill_identifier == null ? "" : x.row.bill_identifier, [x.row], "Roll call on " + x.row.bill_identifier + " for " + personName(x.who));
+          });
+          t2.appendChild(b2);
+          sec.appendChild(scrolling(t2, "Latest roll calls on " + issue.label));
+        }
+        return sec;
+      }
+
+      // One query at a time: each reads the downloaded bills, and the host answers a few at once.
+      function inOrder(items, fn) {
+        return items.reduce(function (p, item) { return p.then(function (all) { return fn(item).then(function (r) { all.push(r); return all; }); }); }, Promise.resolve([]));
+      }
+
+      function run(settings) {
+        var state = settings.location && settings.location.state;
+        if (!state) return say("Choose your districts in For You, and this page will show your legislators.");
+        if (state !== "il") return say("This page covers Illinois for now. Your state is " + String(state).toUpperCase() + ".");
+        var issues = settings.issues || [];
+        if (!issues.length) return say("Choose the issues you follow in For You, and this page will show how your legislators voted on them.");
+        var lower = districtOf(settings, "sldl");
+        var upper = districtOf(settings, "sldu");
+        if (!lower && !upper) return say("Your state House and Senate districts are not set. Add them in For You.");
+
+        var asks = [];
+        if (lower) asks.push({ chamber: "lower", district: lower });
+        if (upper) asks.push({ chamber: "upper", district: upper });
+        return inOrder(asks, function (f) {
+          return govbot.query("legislation-il", { type: "people", filter: f, limit: 5 });
+        }).then(function (found) {
+          var people = [];
+          var cat = null;
+          found.forEach(function (r) { r.rows.forEach(function (p) { people.push(p); }); cat = r.catalog; });
+          if (!people.length) return say("No legislator was found for your districts. Update Illinois in Settings, then Data, to get the newest list.");
+          showWho(people);
+          $("gaps").hidden = false;
+          var pairs = [];
+          issues.forEach(function (is) { people.forEach(function (p) { pairs.push({ issue: is, person: p }); }); });
+          var n = 0;
+          return inOrder(pairs, function (pair) {
+            say("Reading roll calls: " + (++n) + " of " + pairs.length + ".");
+            return readOne(pair.person, pair.issue);
+          }).then(function (all) {
+            var holder = $("issues");
+            holder.textContent = "";
+            issues.forEach(function (is, i) {
+              holder.appendChild(issueCard(is, people, all.slice(i * people.length, (i + 1) * people.length)));
+            });
+            var last = all.length ? all[all.length - 1].catalog : cat;
+            // A votes answer's `modified` is its newest roll call.
+            var through = all.length && last && last.modified;
+            var when = last && (last.fetched_at || last.modified);
+            var holds = last && last.coverage && last.coverage.holds;
+            say((through ? "Roll calls through " + through : "Data from " + (when ? when : "an unknown date")) + "." + (holds ? " " + holds : ""));
+            done();
+          });
+        });
+      }
+
+      govbot.settings().then(run).catch(fail);
+      govbot.on("settings", function () { $("issues").textContent = ""; $("who").hidden = true; say("Loading..."); govbot.settings().then(run).catch(fail); });
+      govbot.on("theme", done);
+    })();
+  </script>
+</body>
+</html>

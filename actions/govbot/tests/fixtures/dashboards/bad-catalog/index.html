@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Bad catalog</title><link rel="stylesheet" href="govbot.css"></head>
+<body>
+  <h1>Bad catalog</h1>
+  <span id="n"></span>
+  <script src="govbot.js"></script>
+  <script>
+    govbot.query("other-undeclared", { type: "bills" }).then(function (r) {
+      govbot.show(document.getElementById("n"), r.rows.length, r.rows);
+    });
+  </script>
+</body>
+</html>

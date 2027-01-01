@@ -64,7 +64,8 @@ export function stepFromJobs(def: StepDef, all: Job[], left: Record<string, numb
   if (def.skip) return { ...base, state: "skipped", note: def.skip };
   const mine = latestByKey(all.filter((j) => def.match(j.key) && !(def.journey && j.journey_id && j.journey_id !== def.journey)));
   const parts = def.parts ?? 1;
-  const ended = mine.filter((j) => j.state === "done").length;
+  // Never "6 of 4": more finished jobs than parts are earlier runs, not more of this one.
+  const ended = Math.min(mine.filter((j) => j.state === "done").length, parts);
   const part = parts > 1 ? `${ended} of ${parts} ${def.partUnit ?? "parts"}` : undefined;
   const failed = mine.find((j) => j.state === "failed");
   if (failed) return { ...base, state: "failed", error: failed.error ?? "It stopped.", job: failed, part, startedAt: failed.started, finishedAt: failed.ended ?? undefined };

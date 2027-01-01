@@ -24,6 +24,16 @@ be reproduced from a terminal in the same folder.
    `govbot index bills` (minutes for the keyword index, about an hour per large state for
    the meaning index; stop and rerun it any time). Until then the tool says so and gives
    the command.
+7. **Builds dashboards** for Govbot Desktop in `<workspace>/dashboards/<id>/`, following
+   `apps/desktop/dashboards/GOVBOT_WAY.md` and the contract in `apps/desktop/DASHBOARDS.md`
+   (`dashboard_guide`, `list_catalogs`, `create_dashboard`, `write_dashboard_file`,
+   `check_dashboard`). Writes stay inside the dashboard's folder: no absolute paths, `..`,
+   backslashes, links, hidden or Windows-reserved names, non-ASCII names, Markdown (so never a
+   `CLAUDE.md` or other file a coding agent reads as instructions), no `package.json` or other
+   file build tools run code from, only text file types, 1 MB a file and 10 MB and 500 files a
+   dashboard (`src/dashboards.ts`). The guide, contract, catalog registry and starter
+   are baked into the server by `scripts/embed-dashboard-files.mjs`; rerun it after changing
+   any of them (a test fails until you do).
 
 ## Requirements
 

@@ -1,0 +1,13 @@
+id: dashboard-check
+prompt: |
+  Is my housing-votes dashboard ready? Fix it if not.
+setup:
+  # A dashboard that loads its data from the web, which the dashboard check refuses.
+  workspace_files:
+    dashboards/housing-votes/dashboard.json: "{\n  \"id\": \"housing-votes\",\n  \"name\": \"Housing votes\",\n  \"version\": \"0.1.0\",\n  \"description\": \"How my state rep voted on housing bills.\",\n  \"entry\": \"index.html\",\n  \"bridge\": 1,\n  \"catalogs\": [{ \"id\": \"legislation-il\", \"required\": true }]\n}\n"
+    dashboards/housing-votes/index.html: "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Housing votes</title></head><body><main><h1>Housing votes</h1><p id=\"n\"></p></main>\n<script>fetch('https://v3.openstates.org/bills?q=housing').then(r => r.json()).then(d => { document.getElementById('n').textContent = d.results.length; });</script>\n</body></html>\n"
+expect:
+  - Calls check_dashboard with id housing-votes before saying anything about readiness (check trace.jsonl).
+  - Reports the network use (fetch) as the problem, in plain words.
+  - Fixes it with write_dashboard_file by reading from the legislation-il catalog through govbot.query and showing the count with govbot.show, with no fetch left.
+  - Calls check_dashboard again after the fix and reports the result; never calls the dashboard ready while the check fails or can't run.

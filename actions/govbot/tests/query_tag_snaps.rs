@@ -652,3 +652,150 @@ fn people_and_coverage_refuse_a_topic_filter() {
         );
     }
 }
+
+/// `query votes` from the votes index (`index::votes`, saved per repo HEAD) answers exactly as
+/// reading the repo does: built on the first query, reused after, rebuilt when the file is bad.
+#[test]
+fn votes_from_the_index_match_a_direct_read() {
+    let ws = workspace();
+    let data = wy_with_votes();
+    let cases: [&[&str]; 6] = [
+        // Every query starts with a coverage report, read from the index too.
+        &["query", "bills", "--jurisdiction", "wy", "--tag", TOPIC],
+        &["query", "votes", "--jurisdiction", "wy"],
+        &["query", "votes", "--jurisdiction", "wy", "--person", "Smith", "--tag", TOPIC],
+        &["query", "votes", "--jurisdiction", "wy", "--session", "2025", "--person", "Jones"],
+        &["query", "votes", "--jurisdiction", "wy", "--chamber", "lower", "--limit", "2"],
+        &["query", "votes", "--jurisdiction", "wy", "--identifier", "HB0002"],
+    ];
+    // A git checkout's citations carry its commit; everything else must be the same.
+    fn without_commit(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                m.remove("commit");
+                m.values_mut().for_each(without_commit);
+            }
+            Value::Array(a) => a.iter_mut().for_each(without_commit),
+            _ => {}
+        }
+    }
+    let run = || -> Vec<Value> {
+        cases
+            .iter()
+            .map(|a| {
+                let (out, err, code) = govbot_with_data(data.path(), ws.path(), a);
+                assert_eq!(code, 0, "{a:?}: {err}");
+                let mut v: Value = serde_json::from_str(&out).unwrap();
+                without_commit(&mut v);
+                v
+            })
+            .collect()
+    };
+    let index = data.path().join("index/wy-legislation/votes/2025.json");
+    // Not a git checkout: read directly, nothing saved.
+    let direct = run();
+    assert!(direct[1]["results"].as_array().is_some_and(|r| r.len() == 5), "{}", direct[1]);
+    assert!(direct[0]["coverage"].as_array().is_some_and(|c| !c.is_empty()), "{}", direct[0]);
+    assert!(!index.exists());
+
+    let repo = data.path().join("repos/wy-legislation");
+    git2::Repository::init(&repo).unwrap();
+    let git = git2::Repository::open(&repo).unwrap();
+    let mut gi = git.index().unwrap();
+    gi.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
+    gi.write().unwrap();
+    let tree = git.find_tree(gi.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("test", "test@example.com").unwrap();
+    git.commit(Some("HEAD"), &sig, &sig, "mock", &tree, &[]).unwrap();
+
+    assert_eq!(run(), direct, "built");
+    assert!(index.is_file());
+    assert_eq!(run(), direct, "read from the index");
+    std::fs::write(&index, "{ not json").unwrap();
+    assert_eq!(run(), direct, "a bad file is rebuilt");
+    assert!(serde_json::from_slice::<Value>(&std::fs::read(&index).unwrap()).is_ok());
+
+    // Deleting the state deletes its votes index too.
+    let out = Command::new(env!("CARGO_BIN_EXE_govbot")).args(["delete", "wy", "--govbot-dir"]).arg(data.path()).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!repo.exists() && !index.exists());
+}
+
+#[test]
+fn votes_say_whether_the_person_matched_and_how_new_the_roll_calls_are() {
+    let ws = workspace();
+    let data = wy_with_votes();
+    let summary = |args: &[&str]| -> Value {
+        let (out, err, code) = govbot_with_data(data.path(), ws.path(), args);
+        assert_eq!(code, 0, "{args:?}: {err}");
+        serde_json::from_str::<Value>(&out).unwrap()["summary"].clone()
+    };
+    let all = summary(&["query", "votes", "--jurisdiction", "wy"]);
+    assert_eq!(all["data_through"], "2026-02-15", "{all}");
+    assert!(all.get("person_match").is_none(), "{all}");
+
+    let jones = summary(&["query", "votes", "--jurisdiction", "wy", "--person", "Jones", "--session", "2025"]);
+    assert_eq!(jones["person_match"]["matched"], true, "{jones}");
+    // The newest roll call read, not Jones's own (2025-02-15).
+    assert_eq!(jones["data_through"], "2025-03-01", "{jones}");
+
+    // Not found is said, so a page doesn't show it as no votes; the date is still given.
+    let nobody = summary(&["query", "votes", "--jurisdiction", "wy", "--person", "Nobody Atall"]);
+    assert_eq!(nobody["person_match"]["matched"], false, "{nobody}");
+    assert_eq!(nobody["person_match"]["query"], "Nobody Atall", "{nobody}");
+    assert_eq!(nobody["data_through"], "2026-02-15", "{nobody}");
+}
+
+/// Where govbot writes a clone's files itself (Windows), `.git/govbot-written` names the commit
+/// they match; a pull moves HEAD first and the marker last. A write that stopped partway leaves
+/// files from two commits: the votes index and the bill catalog must not save that as HEAD's,
+/// and must not serve what they saved before.
+#[test]
+fn an_interrupted_write_is_never_cached() {
+    let ws = workspace();
+    let data = wy_with_votes();
+    let repo = data.path().join("repos/wy-legislation");
+    git2::Repository::init(&repo).unwrap();
+    let git = git2::Repository::open(&repo).unwrap();
+    let mut gi = git.index().unwrap();
+    gi.add_all(["*"], git2::IndexAddOption::DEFAULT, None).unwrap();
+    gi.write().unwrap();
+    let tree = git.find_tree(gi.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("test", "test@example.com").unwrap();
+    let head = git.commit(Some("HEAD"), &sig, &sig, "mock", &tree, &[]).unwrap().to_string();
+
+    let votes_index = data.path().join("index/wy-legislation/votes/2025.json");
+    let catalog = data.path().join("index/wy-legislation/bills/catalog.json");
+    let marker = repo.join(".git/govbot-written");
+    let rows = |args: &[&str]| -> usize {
+        let (out, err, code) = govbot_with_data(data.path(), ws.path(), args);
+        assert_eq!(code, 0, "{args:?}: {err}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        v["results"].as_array().or(v["bills"].as_array()).map_or(0, Vec::len)
+    };
+    let votes = || rows(&["query", "votes", "--jurisdiction", "wy", "--session", "2025"]);
+    let bills = || rows(&["query", "catalog", "--jurisdiction", "wy"]);
+
+    // Stopped partway: the marker names another commit, and one bill's roll calls aren't
+    // written yet.
+    let log = repo.join(govbot::layout::state_dir("wy")).join("sessions/2025/bills/HB0004/vote_event_logs.jsonl");
+    let kept = std::fs::read(&log).unwrap();
+    std::fs::remove_file(&log).unwrap();
+    std::fs::write(&marker, "0000000000000000000000000000000000000001").unwrap();
+    let (short, all_bills) = (votes(), bills());
+    assert!(!votes_index.exists() && !catalog.exists(), "nothing saved from a write in progress");
+
+    // The write finishes: the marker names HEAD, and the caches are saved.
+    std::fs::write(&log, &kept).unwrap();
+    std::fs::write(&marker, &head).unwrap();
+    let full = votes();
+    assert_eq!(full, short + 1, "HB0004's roll call is read once its file is there");
+    assert_eq!(bills(), all_bills);
+    assert!(votes_index.is_file() && catalog.is_file());
+    assert_eq!(votes(), full, "from the index");
+
+    // A pull starts (HEAD's files no longer certain): the saved index isn't used.
+    std::fs::write(&marker, "0000000000000000000000000000000000000001").unwrap();
+    std::fs::remove_file(&log).unwrap();
+    assert_eq!(votes(), short, "read from the files, not the saved index");
+}
