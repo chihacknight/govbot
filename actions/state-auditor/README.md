@@ -94,13 +94,14 @@ this auditor can detect", never "verified".
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
 - **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
   releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's
-  stage, days in it, clean days, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from
+  stage, days in it, whether it's checked, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from
   `local_reason`. Needs you only when there's something to do (Tamara, 12-30):
-  - **ready for upstream**: stage running-patched with `patch_clean_days` (3) days that had a clean scheduled run
-    after the `since` day (a run earlier that day may predate the switch). A clean run is `updated`: a fresh scrape with failure type `NONE`, whether or not anything was
-    new, so a quiet session still gets there. A fallback, any failure type (the shrink guard's
-    `P1_SHRINKING_OUTPUT` included) or a scrape of 0 bills ends the count; `unknown` neither counts nor ends it;
-    manual runs don't count, and a session on `schedule: manual` is never ready;
+  - **ready for upstream**: stage running-patched whose entry records it as **checked** (Tamara, 2027-01-01; it
+    replaced 3 clean days): `checked` (the date), `checked_commit` and `checked_notes` (the written expectation and
+    the runs). That's judged by hand: it ran in the live pipeline and the case it fixes occurred, the output matched
+    the expectation, and a second run changed nothing new (a live run, scheduled or started by hand). The auditor can't tell, so it only reads the
+    record: ready while `checked_commit` is `fix_commit` (either abbreviated); once `fix_commit` moves on, the section
+    says ⚠️ check it again (or move `checked_commit` if the fix's code is the same), and it isn't ready;
   - **ready to go back**: our PR merged and in `openstates/scrapers:latest`;
   - **rebase**: upstream changed a file under our fix since `base_upstream` (until our PR is merged);
   - **a PR closed without merging** (rework it, or stay on our image without a PR: `stage: upstream`), and **no `PROVENANCE.md`** (the README's
