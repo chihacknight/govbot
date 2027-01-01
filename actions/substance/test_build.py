@@ -380,6 +380,10 @@ def builder():
     return sys.modules["build"]
 
 
+OR_SUMMARY = ("measure summary (not the plain-language Digest, which is a separate line when collected; the text keeps "
+              "Oregon's HTML tags: words inside [<i>...</i>] are deleted, words inside <b>...</b> are new)")
+
+
 class NewRepoSettings(unittest.TestCase):
     """The settings for the jurisdictions whose 2027 repos weren't built yet (ND, VT, GA, ID, OR, MD, WV, AL, LA),
     each rule on a made-up bill, with the real states.json."""
@@ -478,7 +482,22 @@ class NewRepoSettings(unittest.TestCase):
                          ["House Amendments to Introduced", "HJUD Amendment -1", "House Minority Amendments to Introduced",
                           "2026-02-10 Proposed Amendment -2"])
         self.assertEqual([l for _, l in by("pdf_text")], ["Introduced", "Minority Report A-Engrossed"])
-        self.assertEqual([s for s, _ in by("state_summary")], ["have"])
+        # a scrape by upstream's scraper: the summary only, no digest
+        self.assertEqual(by("state_summary"), [("have", OR_SUMMARY)])
+
+    def test_or_digest_is_its_own_summary_line(self):
+        # the patched scraper (fix/or-digest): the cleaned summary first, then the plain-language Digest
+        ls, by = self.run_one(
+            "or", "2026R1", "SJR203", versions=["Introduced"],
+            abstracts=[{"note": "summary", "abstract": "Proposes an amendment to the Oregon Constitution [<i>providing ...</i>]."},
+                       {"note": "digest", "abstract": "Amends the Constitution to say that there is a right to be free "
+                                                      "from enforcement of the law by secret police."}])
+        self.assertEqual(by("state_summary"), [("have", OR_SUMMARY), ("have", "Digest (Oregon's plain-language summary)")])
+        digest = next(l for l in ls if l["id"] == "state_summary:abstracts:1")
+        self.assertTrue(digest["text"].startswith("Amends the Constitution"))
+        self.assertNotIn("state_mislabels", {c["code"] for c in digest["caveats"]})
+        flags = json.load(open(f"{self.out}/or.checks.json"))["flags"]
+        self.assertFalse([f for f in flags if "abstracts with the note" in f], flags)  # 'digest' is named, so it has a line
 
     def test_md_racial_equity_note_fiscal_notes_and_no_committee_report(self):
         ls, by = self.run_one(
