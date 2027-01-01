@@ -27,7 +27,7 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │           ├── bills/{bill_id}/
 │           │   ├── metadata.json            # Bill metadata
 │           │   ├── action_logs.jsonl        # Every action, one per line, append-only
-│           │   ├── vote_event_logs.jsonl    # Every roll call, one per line, append-only
+│           │   ├── vote_event_logs.jsonl    # Every roll call, one per line, append-only (one exception: relabels/)
 │           │   └── files/                   # Bill text
 │           └── events/                      # Committee hearings
 │               └── {timestamp}_{event}_{hash}.json
@@ -39,6 +39,7 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │   │   ├── event_failed/                    # Tonight's events that found their bill but weren't saved
 │   │   └── orphaned_placeholders_tracking.json
 │   ├── vote_key_renames.jsonl               # Likely vote-key renames, kept until relabelled (only if any)
+│   ├── relabels/                            # One manifest per one-time vote-key relabel (only if any)
 │   ├── bill_session_mapping.json            # Bill-to-session mappings
 │   ├── sessions.json                        # Session metadata
 │   └── latest_timestamp_seen.txt            # Last processed timestamp
@@ -294,7 +295,7 @@ Every night's scrape is the whole dataset. These two files, one pair per bill, m
 what is **new**: each action or roll call is appended the first night the pipeline
 sees it, and again only as a correction (a reworded action, a wording the source went
 back to, a changed vote: below). They are **append-only**: lines are never edited, reordered or
-removed. So:
+removed (one exception, below). So:
 
 - `git diff` of a night's commit lists exactly the bills with new activity, and the
   added lines are exactly the new entries.
@@ -303,6 +304,12 @@ removed. So:
 - "What's new since yesterday" = ids whose first line's `first_seen` is after yesterday
   (votes: any line's, since a correction is news). A later line of an action id is a
   rewording or a wording the source went back to, not a new action.
+
+**The one exception: a vote-key relabel.** When a scraper renamed its vote keys, a one-time relabel
+(`actions/format/relabel_vote_keys.py`) edits vote logs only, in one commit per repo, listed in a manifest in
+`.windycivi/relabels/`. It changes `vote_event.dedupe_key` and `id` on the renamed votes' lines and nothing
+else: line order and `first_seen` are unchanged. A reader that diffs a commit for new lines should skip a
+relabel commit (its changed lines are not new activity). Details under the vote logs below.
 
 Written by `actions/format/utils/log_jsonl.py`; line schemas in
 `actions/format/schemas/action_log.schema.json` and `vote_event_log.schema.json`.
@@ -430,7 +437,26 @@ listing every candidate in `new_keys` (otherwise `new_keys` is `[new_key]`); the
 person decides which is the old vote and which a second roll call. The new line is the first line under
 `new_key` whose `first_seen` is that `night`, compared as times (one file can hold both `+00:00` and `Z`
 stamps); `new_id` is only a hint, since main's ids leave the key out and
-a new line's id can equal an old one's (38 of NJ 222's 1,813). Otherwise the same
+a new line's id can equal an old one's (38 of NJ 222's 1,813). The one-time relabel
+(`relabel_vote_keys.py`) fixes a repo's pending pairs in one commit: the old key's lines get the new key, the
+new key's lines the old id (so a consumer keyed on the new id sees it change once), nothing else changes, and
+`.windycivi/relabels/<UTC date>-vote-keys-<first 7 of the commit before>.jsonl` has one line per pair: `path`,
+`old_key`, `new_key`, `action`, with `reason` (a code, `[a-z_]{1,40}`) and `note` (words) where they apply,
+`rule`, `vote`, `night`, `commit_before`, and the scrape it was checked against (`scrape_head`,
+`last_processed_sha`). `action` is `relabelled` (with `id`, `relabelled_lines`, `reided_lines`), `kept` (a
+person said it is not a rename, so the new key stays its own roll call; reason `person_separate` by default)
+or `declined` (the tool couldn't decide, so a person does: `ambiguous`, `old_key_two_ids`, `old_key_returned`,
+`n_has_earlier_lines`, `old_id_third_key`, `chain`, `twins`, and the others in the tool's `REASONS`). Only
+`relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
+pair's latest decline is the one in the last manifest by name. A repo gets at most one manifest per UTC day, so
+names sort by time. When a person decides an ambiguous group, the chosen candidate is relabelled and each other
+one kept. For a rename from before the nightly kept the renames file
+(nj-222, PR), its seed replays the rename night from that night's own scrape commit through the nightly's
+writer, checks it reproduces the logged lines byte for byte, and appends the pairs to the renames file in the
+same commit, each line also marked `"source": "seed"` and `"scrape_commit"` (the scraper commit's sha). The seed
+also writes the pairs of two opt-in rules the nightly doesn't apply (`nc_roll_call_number`,
+`motion_classification_only`); they are relabelled only when the tool's `--rules` names the rule.
+Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
 committee vote and the floor vote one id; the day, not the time, since Congress corrected a
@@ -1023,7 +1049,7 @@ path = ... / f"state:{state_abbr}" / ...
 │   ├── bills/{bill_id}/
 │   │   ├── metadata.json           ← Main bill data
 │   │   ├── action_logs.jsonl       ← Actions (append-only, one per line)
-│   │   ├── vote_event_logs.jsonl   ← Roll calls (append-only, one per line)
+│   │   ├── vote_event_logs.jsonl   ← Roll calls (append-only, one per line; one exception: relabels/)
 │   │   └── files/*                 ← Bill text (PDF, XML, extracted)
 │   └── events/*.json               ← Committee hearings
 │

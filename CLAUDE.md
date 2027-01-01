@@ -191,7 +191,10 @@ Each bill folder holds `metadata.json` plus two append-only JSON Lines logs, wri
 `vote_event_logs.jsonl` (every roll call). Their purpose is "what's new since yesterday":
 the nightly scrape is the whole dataset, and each new entry is appended once, stamped with
 `first_seen` = the raw scrape's **commit time** (not the formatter's run time), so `git diff`
-of a night is exactly the new lines. Lines are never edited or reordered. A vote whose
+of a night is exactly the new lines. Lines are never edited or reordered.
+Exception: vote logs only. The one-time relabel tool (actions/format/relabel_vote_keys.py) may rewrite a
+repo's vote_event_logs.jsonl in one commit per repo, listed in .windycivi/relabels/; line order and
+first_seen stay unchanged, and only dedupe_key and id change. A vote whose
 substance changes later is appended again under the same `id`, so the last line always matches
 the latest scrape: each bill's votes are checked once per scrape, nothing is logged for a vote
 whose last line is in tonight's scrape (some scrapes hold two versions of one vote, which

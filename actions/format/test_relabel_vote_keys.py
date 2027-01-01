@@ -1,0 +1,957 @@
+"""Tests for relabel_vote_keys.py: the one-time relabel of renamed vote keys."""
+import contextlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import relabel_vote_keys as R
+from utils import bill_guards as G
+from utils import log_jsonl as L
+
+NJ = "S1379_upper_Reported_favorably_out_of_committee_SLA"
+NJ_D = NJ + "_2026-02-17"  # the vote's own start day
+PR = "https://public.senado.evotepr.com/api/reports/measures#29083"
+X = [{"option": "yes", "voter_name": "Anderson", "voter_id": "a", "note": ""}]
+Y = [{"option": "yes", "voter_name": "Cole", "voter_id": "c", "note": ""}]
+FIX = [{"option": "yes", "value": 21}, {"option": "no", "value": 10}]
+S1379 = "country:us/state:nj/sessions/222/bills/S1379"
+
+
+def day(n):
+    """Noon UTC on day n of 2027: one manifest per repo per UTC day, so a test that applies twice moves a day on."""
+    return datetime(2027, 1, 1 + n, 12, tzinfo=timezone.utc)
+
+
+def vote(key, rows=X, counts=None, start="2026-02-17T18:10:05+00:00", motion="Reported favorably", classification=None):
+    return {"dedupe_key": key, "identifier": "", "motion_text": motion, "motion_classification": classification or [],
+            "start_date": start, "result": "pass", "organization": '~{"classification": "upper"}',
+            "legislative_session": "222", "bill_identifier": "S1379", "votes": rows,
+            "counts": counts or [{"option": "yes", "value": 20}, {"option": "no", "value": 11}],
+            "sources": [{"url": "https://www.njleg.state.nj.us/x", "note": ""}], "extras": {}}
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+class Repo(unittest.TestCase):
+    """A data repo checkout on main, pushed to a bare origin, with one bill (S1379) or more."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.origin, self.repo, self.scrape = root / "origin.git", root / "repo", root / "scrape"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.origin)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        git(self.repo, "config", "user.name", "test")
+        git(self.repo, "config", "user.email", "test@example.invalid")
+        git(self.repo, "remote", "add", "origin", str(self.origin))
+        self.scrape.mkdir()
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def bill(self, name="S1379"):
+        path = self.repo / "country:us" / "state:nj" / "sessions" / "222" / "bills" / name
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def nights(self, *nights, name="S1379", findings=True):
+        """Each night's scrape for the bill, through the nightly writer: with findings on, as this branch's
+        nightly runs (BillGuards keeps the likely renames in the renames file); off, as main's did."""
+        for i, votes in enumerate(nights):
+            seen = f"2026-12-{10 + i:02d}T10:00:00+00:00"
+            found = [] if findings else None
+            L.append_votes(self.bill(name), [L.vote_event_line(v, seen) for v in votes], "nj", findings=found)
+            if findings:
+                guards = G.BillGuards(self.repo / ".windycivi" / "errors", "nj", seen)
+                guards.vote_keys = found
+                with contextlib.redirect_stdout(io.StringIO()):
+                    guards.finish()
+
+    def renames(self):
+        return R.renames_file(self.repo)
+
+    def publish(self):
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "nightly")
+        git(self.repo, "push", "-q", "origin", "main")
+
+    def scraped(self, *keys):
+        for n, key in enumerate(keys):
+            (self.scrape / f"vote_event_{n}.json").write_text(json.dumps({"dedupe_key": key}), encoding="utf-8")
+
+    def log(self, name="S1379"):
+        return L.read_lines(self.bill(name) / L.VOTE_EVENT_LOG_FILE)
+
+    def votes(self, name="S1379"):
+        return L.read_votes(self.bill(name) / L.VOTE_EVENT_LOG_FILE)
+
+    def reasons(self, report):
+        return [p["reason"] for p in report["declined"]]
+
+
+class Relabel(Repo):
+    def test_every_apply_refuses_without_the_gate_flag_even_with_nothing_declined(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        dry = R.run(self.repo, self.scrape)
+        self.assertEqual((len(dry["accepted"]), dry["declined"]), (1, []))  # 0 declined: the gate still holds
+        before = (self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes()
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True)
+        for pr in ("#689", "#690", "follow-up to #684", "returns reader", "--auditor-ready", "nothing written"):
+            self.assertIn(pr, str(e.exception))
+        self.assertEqual((git(self.repo, "status", "--porcelain"), git(self.repo, "rev-list", "--count", "origin/main..HEAD")), ("", "0"))
+        self.assertEqual((self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes(), before)
+        self.assertFalse((self.repo / R.MANIFEST_DIR).exists())
+        # The CLI too, and its help names the four.
+        cli = subprocess.run([sys.executable, str(Path(R.__file__)), str(self.repo), "--scrape", str(self.scrape), "--apply"],
+                             capture_output=True, text=True)
+        self.assertNotEqual(cli.returncode, 0)
+        self.assertIn("#690", cli.stderr)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        helped = subprocess.run([sys.executable, str(Path(R.__file__)), "--help"], capture_output=True, text=True).stdout
+        self.assertIn("returns reader", " ".join(helped.split()))
+
+    def test_a_dated_rename_becomes_one_vote_under_its_old_id_and_key_the_scraper_sends(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        first_id = self.log()[0]["id"]
+        self.assertEqual(len(self.votes()), 2)  # as main writes it
+        dry = R.run(self.repo, self.scrape)
+        self.assertEqual([(p["rule"], p["vote"], p["old_key"], p["new_key"]) for p in dry["accepted"]],
+                         [("added_day", "identical", NJ, NJ_D)])
+        self.assertEqual((dry["votes_before"], dry["votes_after"]), (2, 1))
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # the dry run wrote nothing
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertEqual([(l["id"], l["vote_event"]["dedupe_key"]) for l in self.log()], [(first_id, NJ_D), (first_id, NJ_D)])
+        self.assertEqual(len(self.votes()), 1)
+        # One commit, not pushed, with the manifest; the old key is kept there.
+        self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..HEAD"), "1")
+        [entry] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((entry["old_key"], entry["new_key"], entry["id"], entry["relabelled_lines"], entry["reided_lines"][0]["line"]),
+                         (NJ, NJ_D, first_id, [1], 2))
+        self.assertEqual(entry["commit_before"], git(self.repo, "rev-parse", "HEAD~1"))
+        # A second run finds nothing.
+        self.assertEqual(R.run(self.repo, self.scrape)["accepted"], [])
+        # The next night, the writer matches the scraper's key by its own rule: nothing new, and a correction
+        # goes under the old id.
+        self.assertEqual(L.append_votes(self.bill(), [L.vote_event_line(vote(NJ_D), "2026-12-20T10:00:00+00:00")]), 0)
+        self.assertEqual(L.append_votes(self.bill(), [L.vote_event_line(vote(NJ_D, counts=FIX), "2026-12-21T10:00:00+00:00")]), 1)
+        self.assertEqual(self.log()[-1]["id"], first_id)
+        self.assertEqual(len(self.votes()), 1)
+
+    def test_a_corrected_dated_rename_is_one_vote_with_the_correction_current(self):
+        # S1270 on nj-222: renamed and corrected in one scrape.
+        self.nights([vote(NJ)], [vote(NJ_D, counts=FIX)])
+        self.publish()
+        self.scraped(NJ_D)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertEqual([(p["rule"], p["vote"]) for p in done["accepted"]], [("added_day", "differs")])
+        [shown] = self.votes()
+        self.assertEqual(shown["counts"], FIX)
+
+    def test_an_added_part_rename_is_relabelled(self):
+        self.nights([vote(PR)], [vote(PR + "-0003")])
+        self.publish()
+        self.scraped(PR + "-0003")
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertEqual([(p["rule"], p["vote"]) for p in done["accepted"]], [("added_part", "identical")])
+        self.assertEqual(len(self.votes()), 1)
+
+    def test_other_lines_and_bills_keep_their_bytes(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.nights([vote("A1_upper_3RDG")], name="A1")
+        self.nights([vote("S2_upper_3RDG"), vote("S2_upper_CONCUR", motion="Concur")], name="S2")
+        self.publish()
+        self.scraped(NJ_D, "A1_upper_3RDG", "S2_upper_3RDG", "S2_upper_CONCUR")
+        before = {p: p.read_bytes() for p in R.bill_logs(self.repo)}
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        changed = git(self.repo, "diff", "--name-only", "HEAD~1", "HEAD").splitlines()
+        self.assertEqual(sorted(changed), sorted([done["manifest"], str((self.bill() / L.VOTE_EVENT_LOG_FILE).relative_to(self.repo))]))
+        for path, raw in before.items():
+            if path.parent.name != "S1379":
+                self.assertEqual(path.read_bytes(), raw)
+        old, new = before[self.bill() / L.VOTE_EVENT_LOG_FILE].split(b"\n"), (self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes().split(b"\n")
+        for a, b in zip(old, new):  # each changed line differs only in dedupe_key or id
+            if a != b:
+                x, y = json.loads(a), json.loads(b)
+                x["vote_event"].pop("dedupe_key"), y["vote_event"].pop("dedupe_key"), x.pop("id"), y.pop("id")
+                self.assertEqual(x, y)
+
+    def test_the_numbered_twin_identical_to_the_old_vote_is_the_rename_and_the_other_stays_a_vote(self):
+        # A6319's shape: the old vote comes back under one key, a new roll call under the other.
+        self.nights([vote(NJ, rows=X)], [vote(NJ_D, rows=Y), vote(NJ_D + "_2", rows=X)])
+        self.publish()
+        self.scraped(NJ_D, NJ_D + "_2")
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertEqual([(p["old_key"], p["new_key"]) for p in done["accepted"]], [(NJ, NJ_D + "_2")])
+        self.assertEqual(sorted(v["votes"][0]["voter_name"] for v in self.votes()), ["Anderson", "Cole"])
+
+
+class Declines(Repo):
+    def test_an_old_key_still_in_the_current_scrape_is_two_roll_calls(self):
+        # The log holds only what changed: a roll call still scraped unchanged never shows up again in it.
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.scraped(NJ, NJ_D)
+        report = R.run(self.repo, self.scrape)
+        self.assertEqual(self.reasons(report), ["the old key is still in the current scrape"])
+        self.assertEqual(report["votes_after"], 2)
+
+    def test_a_new_key_not_in_the_current_scrape_is_declined(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.scraped("S1379_upper_something_else")
+        self.assertEqual(self.reasons(R.run(self.repo, self.scrape)), ["the new key isn't in the current scrape"])
+
+    def test_an_old_key_that_came_back_is_declined(self):
+        self.nights([vote(NJ, rows=X)], [vote(NJ_D, rows=X)], [vote(NJ, rows=Y)])
+        self.scraped(NJ_D)
+        self.assertEqual(self.reasons(R.run(self.repo, self.scrape)), ["the old key came back after the rename (two roll calls)"])
+
+    def test_a_chain_is_declined(self):
+        self.nights([vote(NJ)], [vote(NJ_D)], [vote(NJ_D + "-v2")])
+        self.scraped(NJ_D + "-v2")
+        report = R.run(self.repo, self.scrape)
+        self.assertEqual(report["accepted"], [])
+        self.assertEqual(set(self.reasons(report)), {"chain: the key was renamed again"})
+
+    def test_twins_are_declined(self):
+        lines = [{"id": "a", "vote_event": vote(NJ), "first_seen": "1"}, {"id": "b", "vote_event": vote(NJ_D), "first_seen": "2"},
+                 {"id": "c", "vote_event": vote(NJ + "-x"), "first_seen": "2"}]
+        pairs = [{"old_key": NJ, "new_key": NJ_D, "rule": "added_day", "vote": "identical", "night": "2", "extra": False},
+                 {"old_key": NJ, "new_key": NJ + "-x", "rule": "added_part", "vote": "identical", "night": "2", "extra": False}]
+        accepted, declined = R.check(Path("x"), lines, pairs, None)
+        self.assertEqual((accepted, [d["reason"] for d in declined]), ([], ["twins: another pair has the same old or new key"] * 2))
+
+    def test_an_old_id_that_holds_another_key_is_declined(self):
+        lines = [{"id": "a", "vote_event": vote(NJ), "first_seen": "1"}, {"id": "a", "vote_event": vote("S1379_upper_OTHER"), "first_seen": "1"},
+                 {"id": "b", "vote_event": vote(NJ_D), "first_seen": "2"}]
+        pairs = [{"old_key": NJ, "new_key": NJ_D, "rule": "added_day", "vote": "identical", "night": "2", "extra": False}]
+        self.assertEqual([d["reason"] for d in R.check(Path("x"), lines, pairs, None)[1]], ["the old id also holds a third key"])
+
+    def test_a_new_key_whose_hash_id_another_vote_shares_moves_alone(self):
+        # #685: a new vote can get a taken "~hash" id. Lines are picked by key, so the other vote keeps its id.
+        other = "S1379_upper_MOTION_TAB"
+        lines = [{"id": "a", "vote_event": vote(NJ), "first_seen": "1"},
+                 {"id": "a~1", "vote_event": vote(NJ_D), "first_seen": "2"},
+                 {"id": "a~1", "vote_event": vote(other, rows=Y), "first_seen": "2"}]
+        pairs = [{"old_key": NJ, "new_key": NJ_D, "rule": "added_day", "vote": "identical", "night": "2", "extra": False}]
+        accepted, declined = R.check(Path("x"), lines, pairs, None)
+        self.assertEqual(declined, [])
+        after, _ = R.relabelled(lines, accepted)
+        self.assertEqual([(l["id"], l["vote_event"]["dedupe_key"]) for l in after], [("a", NJ_D), ("a", NJ_D), ("a~1", other)])
+        self.assertEqual(len(L.read_votes_of(after)), 2)
+
+    def test_an_ambiguous_pair_is_left_for_a_person(self):
+        # A4071 upper: the old key became two identical new keys. Both are noted, neither is applied.
+        self.nights([vote(NJ)], [vote(NJ_D), vote(NJ_D + "_2")])
+        self.publish()
+        self.scraped(NJ_D, NJ_D + "_2")
+        self.assertEqual(sorted(e["new_key"] for e in self.renames()), [NJ_D, NJ_D + "_2"])
+        report = R.run(self.repo, self.scrape)
+        self.assertEqual(report["accepted"], [])
+        self.assertEqual(self.reasons(report), ["two or more new keys could be the old vote; a person decides"] * 2)
+        self.assertEqual(report["votes_after"], report["votes_before"])
+
+    def test_the_new_line_is_found_by_key_and_night_not_new_id(self):
+        # new_id is only a hint (it can be an old id): the pair's night must be the new key's first line's, as times.
+        lines = [{"id": "a", "vote_event": vote(NJ), "first_seen": "2026-12-10T10:00:00+00:00"},
+                 {"id": "a", "vote_event": vote(NJ_D), "first_seen": "2026-12-11T10:00:00Z"}]
+        pair = {"old_key": NJ, "new_key": NJ_D, "rule": "added_day", "vote": "identical", "extra": False, "new_id": "a"}
+        self.assertEqual(R.check(Path("x"), lines, [{**pair, "night": "2026-12-11T10:00:00+00:00"}], None)[1], [])
+        self.assertEqual([d["code"] for d in R.check(Path("x"), lines, [{**pair, "night": "2026-12-12T10:00:00Z"}], None)[1]],
+                         ["n_has_earlier_lines"])
+        self.assertEqual([d["code"] for d in R.check(Path("x"), lines, [{**pair, "night": "2026-12-11T09:00:00Z"}], None)[1]],
+                         ["new_key_night_differs"])
+
+    def test_neighbouring_roll_calls_are_never_pairs(self):
+        ri = "https://status.rilegislature.gov/votereport.asp?id="
+        self.nights([vote(ri + "22710")], [vote(ri + "22716")])
+        self.nights([vote(ri + "2271")], [vote(ri + "22710")], name="S2")
+        self.scraped(ri + "22716", ri + "22710")
+        report = R.run(self.repo, self.scrape, extra=True)
+        self.assertEqual((report["accepted"], report["declined"]), ([], []))
+
+
+class Manifest(Repo):
+    # The state auditor reads only names of this pattern, and only path/old_key/new_key from each line.
+    AUDITOR = re.compile(r"^\d{4}-\d{2}-\d{2}-vote-keys-[0-9a-f]{7,40}\.jsonl$")
+
+    def test_the_manifest_name_is_the_auditors_pattern_with_the_utc_date(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        head = git(self.repo, "rev-parse", "HEAD")
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        name = Path(done["manifest"]).name
+        self.assertRegex(name, self.AUDITOR)
+        self.assertEqual(name, f"{datetime.now(timezone.utc).date().isoformat()}-vote-keys-{head[:7]}.jsonl")
+        # 21:00 in Chicago on 01-01 is 01-02 in UTC.
+        chicago = datetime(2027, 1, 1, 21, 0, tzinfo=timezone(timedelta(hours=-6)))
+        self.assertEqual(R.manifest_name("0123456789abcdef", chicago), "2027-01-02-vote-keys-0123456.jsonl")
+        # Its triples are no longer pending. Only a manifest of the auditor's pattern settles a pair.
+        self.assertEqual(R.pending(self.repo), {})
+        other = {"path": S1379, "old_key": "K", "new_key": "N", "rule": "added_day", "vote": "identical", "night": "2026-12-11T10:00:00Z"}
+        with open(self.repo / R.RENAMES, "a", encoding="utf-8") as f:
+            f.write(json.dumps(other) + "\n")
+        (self.repo / R.MANIFEST_DIR / "notes.jsonl").write_text(json.dumps({**other, "action": "relabelled"}) + "\n")
+        self.assertEqual([p["new_key"] for ps in R.pending(self.repo).values() for p in ps], ["N"])
+        (self.repo / R.MANIFEST_DIR / "2027-01-01-vote-keys-abcdef0.jsonl").write_text(json.dumps({**other, "action": "relabelled"}) + "\n")
+        self.assertEqual(R.pending(self.repo), {})
+
+
+class Lines(Repo):
+    """What the state auditor (#687) reads: every renames-file line and every manifest line."""
+    RULE = re.compile(r"^[a-z_]{1,40}$")
+    Z = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+    def assert_renames_lines(self, nights):
+        lines = self.renames()
+        self.assertTrue(lines)
+        for e in lines:
+            for field in ("path", "old_key", "new_key", "rule", "vote", "night"):
+                self.assertIsInstance(e.get(field), str, (field, e))
+                self.assertTrue(e[field], (field, e))
+            self.assertRegex(e["rule"], self.RULE)
+            self.assertIn(e["vote"], ("identical", "differs", "ambiguous"))
+            self.assertRegex(e["night"], self.Z)
+            self.assertIn(e["night"], nights)  # the rename night, never the run's time
+
+    def assert_manifest_lines(self, manifest):
+        lines = L.read_lines(self.repo / manifest)
+        for line in lines:
+            for field in ("path", "old_key", "new_key", "action"):
+                self.assertIsInstance(line.get(field), str, (field, line))
+                self.assertTrue(line[field], (field, line))
+            self.assertIn(line["action"], ("relabelled", "declined"))
+        return lines
+
+    def test_a_relabelled_and_a_declined_pair_each_get_a_manifest_line(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])  # a rename
+        self.nights([vote(NJ, rows=X)], [vote(NJ_D, rows=X), vote(NJ_D + "_2", rows=X)], name="A4071")  # ambiguous
+        self.publish()
+        self.scraped(NJ_D, NJ_D + "_2")
+        self.assert_renames_lines({"2026-12-11T10:00:00Z"})
+        dry = R.run(self.repo, self.scrape)
+        self.assertEqual(sorted(l["action"] for l in dry["manifest_lines"]), ["declined", "declined", "relabelled"])
+        self.assertIn("manifest: 1 relabelled, 0 kept (a person's --keep), 2 declined", R.summary(dry))
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        lines = self.assert_manifest_lines(done["manifest"])
+        by = {(l["action"], l["new_key"]): l for l in lines}
+        self.assertEqual(list(by[("relabelled", NJ_D)])[:4], ["path", "old_key", "new_key", "action"])
+        declined = by[("declined", NJ_D + "_2")]
+        self.assertEqual({k: declined[k] for k in ("path", "old_key", "action", "reason", "rule", "vote")},
+                         {"path": "country:us/state:nj/sessions/222/bills/A4071", "old_key": NJ, "action": "declined",
+                          "reason": "ambiguous", "rule": "added_part", "vote": "ambiguous"})
+        self.assertEqual(list(declined)[:6], ["path", "old_key", "new_key", "action", "reason", "note"])
+        # The declined pairs stay pending, for a person to decide later, but a second run doesn't write them again.
+        self.assertEqual(sorted(p["new_key"] for ps in R.pending(self.repo).values() for p in ps), [NJ_D, NJ_D + "_2"])
+        git(self.repo, "push", "-q", "origin", "main")
+        again = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertEqual((len(again["declined"]), again["manifest_lines"], again.get("commit")), (2, [], None))
+        self.assertEqual(len(R.renames_file(self.repo)), 3)  # the renames file is unchanged
+
+    def test_a_decline_is_written_again_when_its_reason_changes_back(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        reasons = []
+        for n, scraped in enumerate((["S9999_other"], [NJ, NJ_D], ["S9999_other"])):  # A, B (old key still scraped), A again
+            for f in self.scrape.iterdir():
+                f.unlink()
+            self.scraped(*scraped)
+            done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(n))
+            reasons.append([l["reason"] for l in L.read_lines(self.repo / done["manifest"])])
+            git(self.repo, "push", "-q", "origin", "main")
+        self.assertEqual(reasons, [["new_key_not_scraped"], ["old_key_still_scraped"], ["new_key_not_scraped"]])
+        self.assertIsNone(R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(3)).get("commit"))  # A again: nothing new
+
+    def test_a_manifest_line_the_auditor_cant_read_stops_the_run(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        (self.repo / R.MANIFEST_DIR).mkdir(parents=True)
+        (self.repo / R.MANIFEST_DIR / "2027-01-01-vote-keys-abcdef0.jsonl").write_text(
+            json.dumps({"path": S1379, "old_key": NJ, "new_key": NJ_D}) + "\n")  # no action
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape)
+        self.assertIn("line 1 can't be read", str(e.exception))
+
+    def test_a_run_with_only_declined_pairs_writes_them(self):
+        self.nights([vote(NJ, rows=X)], [vote(NJ_D, rows=X), vote(NJ_D + "_2", rows=X)])
+        self.publish()
+        self.scraped(NJ_D, NJ_D + "_2")
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertEqual([l["reason"] for l in self.assert_manifest_lines(done["manifest"])], ["ambiguous", "ambiguous"])
+        self.assertEqual(len(self.votes()), 3)  # no log line changed
+
+    def test_opt_in_extras_are_left_out_of_the_manifest(self):
+        nc_old, nc_new = "[S]-401", "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/S/401"
+        self.nights([vote(nc_old, start="2025-06-25T02:38:00-04:00")], [vote(nc_new, start="2025-06-25T14:38:00-04:00")])
+        self.publish()
+        self.scraped(nc_new)
+        shown = R.run(self.repo, self.scrape, extra=True)
+        self.assertEqual([p["code"] for p in shown["declined"]], ["extra_rule"])
+        self.assertEqual(shown["manifest_lines"], [])
+
+    def test_seeded_lines_carry_the_rename_night_not_the_run_time(self):
+        seed = Seed("test_a_rename_night_is_seeded_and_relabelled_in_one_commit")
+        seed.setUp()
+        try:
+            seed.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+            seed.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28-05:00")  # an offset: the line still says Z
+            seed.publish()
+            done = R.run(seed.repo, None, apply=True, auditor_ready=True, seed_from=seed.scraper)
+            self.repo = seed.repo
+            self.assert_renames_lines({"2026-12-16T05:43:28Z"})
+            self.assertEqual([l["action"] for l in self.assert_manifest_lines(done["manifest"])], ["relabelled"])
+        finally:
+            seed.tearDown()
+
+
+class Keep(Repo):
+    """A person's --keep: pairs that are not renames, written as "kept"; it also decides an ambiguous group."""
+
+    def ambiguous(self):
+        self.nights([vote(NJ, rows=X)], [vote(NJ_D, rows=X), vote(NJ_D + "_2", rows=X)])
+        self.publish()
+        self.scraped(NJ_D, NJ_D + "_2")
+
+    def keep_file(self, *lines):
+        path = Path(self._tmp.name) / "keep.jsonl"
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        return path
+
+    def test_keeping_all_but_one_candidate_decides_an_ambiguous_group(self):
+        self.ambiguous()
+        first_id = self.log()[0]["id"]
+        keep = self.keep_file({"path": S1379, "old_key": NJ, "new_key": NJ_D + "_2", "note": "a second roll call that day"})
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, keep=keep)
+        lines = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual([(l["new_key"], l["action"], l.get("reason")) for l in lines],
+                         [(NJ_D, "relabelled", None), (NJ_D + "_2", "kept", "person_separate")])
+        self.assertEqual(list(lines[1])[:6], ["path", "old_key", "new_key", "action", "reason", "note"])
+        self.assertEqual(lines[1]["note"], "a second roll call that day")
+        self.assertIn(f"a person kept the other candidate(s) ({NJ_D + '_2'}); this one is the only one left", lines[0]["note"])
+        self.assertEqual(len(self.votes()), 2)  # the old vote and the chosen key are one; _2 stays its own
+        self.assertEqual({l["vote_event"]["dedupe_key"] for l in self.log() if l["id"] == first_id}, {NJ_D})
+        self.assertEqual(R.pending(self.repo), {})
+        self.assertEqual(git(self.repo, "log", "-1", "--format=%s"),
+                         "Relabel 1 renamed vote key(s), one time (1 kept as their own roll calls by a person)")
+
+    def test_a_person_keeps_a_pair_that_is_not_a_rename(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        before = (self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes()
+        keep = self.keep_file({"path": S1379, "old_key": NJ, "new_key": NJ_D, "reason": "checked_at_source"})
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, keep=keep)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((line["action"], line["reason"], "note" in line), ("kept", "checked_at_source", False))
+        self.assertEqual((self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes(), before)  # no log line changed
+        self.assertEqual(git(self.repo, "show", "--name-only", "--format=", "HEAD").splitlines(), [done["manifest"]])
+        self.assertEqual(R.pending(self.repo), {})
+
+    def test_a_pair_declined_in_one_run_is_decided_in_a_later_one(self):
+        self.ambiguous()
+        first = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(0))
+        self.assertEqual([l["action"] for l in L.read_lines(self.repo / first["manifest"])], ["declined", "declined"])
+        git(self.repo, "push", "-q", "origin", "main")
+        keep = self.keep_file({"path": S1379, "old_key": NJ, "new_key": NJ_D + "_2"})
+        with self.assertRaises(SystemExit) as e:  # one manifest per UTC day
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True, keep=keep, now=day(0))
+        self.assertIn("was written today (UTC)", str(e.exception))
+        self.assertIn("--apply refuses until 00:00 UTC", R.summary(R.run(self.repo, self.scrape, keep=keep, now=day(0))))
+        later = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, keep=keep, now=day(1))
+        self.assertNotEqual(later["manifest"], first["manifest"])
+        self.assertEqual(sorted(l["action"] for l in L.read_lines(self.repo / later["manifest"])), ["kept", "relabelled"])
+        self.assertEqual(R.pending(self.repo), {})
+
+    def test_a_choice_holds_when_the_chosen_candidate_can_only_be_relabelled_in_a_later_run(self):
+        # The reviewer's repro: run 1 keeps _2 while the chosen key isn't scraped yet, so it is declined that run.
+        self.nights([vote(NJ)], [vote(NJ_D), vote(NJ_D + "_2")])
+        self.publish()
+        self.scraped(NJ_D + "_2")
+        keep = self.keep_file({"path": S1379, "old_key": NJ, "new_key": NJ_D + "_2"})
+        one = R.run(self.repo, self.scrape, apply=True, keep=keep, auditor_ready=True, now=day(0))
+        self.assertEqual([(l["new_key"], l["action"], l.get("reason")) for l in one["manifest_lines"]],
+                         [(NJ_D + "_2", "kept", "person_separate"), (NJ_D, "declined", "new_key_not_scraped")])
+        self.assertEqual(one["manifest_lines"][1]["note"], "the new key isn't in the current scrape (a person kept the "
+                         f"other candidate(s) ({NJ_D + '_2'}); this one stays unrelabelled)")
+        git(self.repo, "push", "-q", "origin", "main")
+        # The data reviewer's order: run again without the keep file, the chosen key still not scraped. No stale
+        # "ambiguous" line: the earlier keep still decides the group, and the same reason isn't written twice.
+        again = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(1))
+        self.assertEqual(([p["code"] for p in again["declined"]], again["manifest_lines"], again.get("commit")),
+                         (["new_key_not_scraped"], [], None))
+        git(self.repo, "push", "-q", "origin", "main")
+        for f in self.scrape.iterdir():
+            f.unlink()
+        self.scraped(NJ_D, NJ_D + "_2")
+        two = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2))  # no keep file: the earlier keep decides the group
+        self.assertEqual([(l["new_key"], l["action"]) for l in two["manifest_lines"]], [(NJ_D, "relabelled")])
+        self.assertEqual(two["manifest_lines"][0]["note"],
+                         f"a person kept the other candidate(s) ({NJ_D + '_2'}); this one is the only one left")
+        self.assertEqual(len(self.votes()), 2)
+        self.assertEqual(R.pending(self.repo), {})
+
+    def test_keep_refuses_a_pair_that_isnt_pending_and_a_reason_that_isnt_a_code(self):
+        self.ambiguous()
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, keep=self.keep_file({"path": S1379, "old_key": NJ, "new_key": "nope"}))
+        self.assertIn("aren't pending", str(e.exception))
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, keep=self.keep_file({"path": S1379, "old_key": NJ, "new_key": NJ_D, "reason": "Not a code"}))
+        self.assertIn("a code", str(e.exception))
+
+
+class Files(Repo):
+    """Every edit is checked before anything is written, and a log's other bytes stay as they are."""
+
+    def test_a_line_that_doesnt_round_trip_is_declined_in_the_dry_run_and_nothing_is_half_written(self):
+        for name in ("A1", "S1379"):
+            k, kd = NJ.replace("S1379", name), NJ_D.replace("S1379", name)
+            self.nights([dict(vote(k), bill_identifier=name)], [dict(vote(kd), bill_identifier=name)], name=name)
+        path = self.bill("S1379") / L.VOTE_EVENT_LOG_FILE
+        raw = path.read_text().splitlines()
+        raw[0] = json.dumps(json.loads(raw[0]), separators=(",", ":"))  # as another serializer spaced it
+        path.write_text("\n".join(raw) + "\n")
+        self.publish()
+        self.scraped(NJ_D, NJ_D.replace("S1379", "A1"))
+        shaped = path.read_bytes()
+        dry = R.run(self.repo, self.scrape)
+        self.assertEqual([p["path"].rsplit("/", 1)[1] for p in dry["accepted"]], ["A1"])
+        self.assertEqual([(p["path"].rsplit("/", 1)[1], p["code"]) for p in dry["declined"]], [("S1379", "no_round_trip")])
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertEqual((git(self.repo, "status", "--porcelain"), git(self.repo, "rev-list", "--count", "origin/main..HEAD")), ("", "1"))
+        self.assertEqual(path.read_bytes(), shaped)
+        self.assertEqual([(l["path"].rsplit("/", 1)[1], l["action"]) for l in L.read_lines(self.repo / done["manifest"])],
+                         [("A1", "relabelled"), ("S1379", "declined")])
+
+    def test_blank_lines_and_a_missing_last_newline_keep_their_bytes(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        path = self.bill() / L.VOTE_EVENT_LOG_FILE
+        path.write_bytes(b"\n" + path.read_bytes().replace(b"\n", b"\n\n", 1).rstrip(b"\n"))
+        self.publish()
+        self.scraped(NJ_D)
+        shaped = path.read_bytes()
+        R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        after = path.read_bytes()
+        self.assertEqual((after.count(b"\n"), after[:1], after[-1:] != b"\n"), (shaped.count(b"\n"), b"\n", True))
+        self.assertEqual(len(self.votes()), 1)
+
+
+class CurrentScrape(Repo):
+    def test_a_vote_file_that_doesnt_read_is_reported_and_apply_refuses(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        (self.scrape / "vote_event_broken.json").write_text('{"dedupe_key": "' + NJ)  # the old key, cut off
+        dry = R.run(self.repo, self.scrape)
+        self.assertIn("1 vote file(s) of the current scrape don't read", " ".join(dry["scrape_problems"]))
+        self.assertIn("(--apply refuses)", R.summary(dry))
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertIn("don't read", str(e.exception))
+        self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..HEAD"), "0")
+
+    def test_only_the_states_data_folder_is_read_not_below_it(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        checkout = Path(self._tmp.name) / "checkout"
+        folder = checkout / "_data" / "nj"
+        (folder / "old").mkdir(parents=True)
+        (folder / "vote_event_0.json").write_text(json.dumps({"dedupe_key": NJ_D}))
+        (folder / "old" / "vote_event_1.json").write_text(json.dumps({"dedupe_key": NJ}))
+        self.assertEqual(R.scrape_keys_of(checkout, "nj"), ({NJ_D}, [], 1))
+        self.assertEqual(len(R.run(self.repo, checkout)["accepted"]), 1)  # the old key below isn't "still scraped"
+
+    def test_a_plain_folder_cant_be_matched_to_the_last_processed_scrape(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        (self.repo / ".windycivi" / "last-processed-sha").write_text("0" * 40 + "\n")
+        self.publish()
+        self.scraped(NJ_D)
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertIn("plain folder", str(e.exception))
+
+
+class CurrentScrapeMore(Repo):
+    def test_a_plain_folder_on_a_repo_without_the_marker_warns_loudly(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        dry = R.run(self.repo, self.scrape)
+        self.assertEqual(dry["scrape_warnings"], [R.PLAIN_NO_MARKER])
+        self.assertIn("WARNING: --scrape is a plain folder", R.summary(dry))
+
+    def test_a_scrape_with_no_vote_files_is_refused(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        dry = R.run(self.repo, self.scrape)
+        self.assertIn("the current scrape has no vote files", " ".join(dry["scrape_problems"]))
+        with self.assertRaises(SystemExit):
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+
+    def test_a_scraper_checkout_is_read_from_its_commit(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        scraper, origin = Path(self._tmp.name) / "scraper", Path(self._tmp.name) / "scraper.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(scraper)], check=True)
+        git(scraper, "config", "user.name", "test")
+        git(scraper, "config", "user.email", "test@example.invalid")
+        (scraper / "_data" / "nj").mkdir(parents=True)
+        (scraper / "_data" / "nj" / "vote_event_0.json").write_text(json.dumps(vote(NJ_D)))
+        git(scraper, "add", "-A")
+        git(scraper, "commit", "-q", "-m", "scrape")
+        git(scraper, "remote", "add", "origin", str(origin))
+        git(scraper, "push", "-q", "origin", "main")
+        (self.repo / ".windycivi" / "last-processed-sha").write_text(git(scraper, "rev-parse", "HEAD") + "\n")
+        self.publish()
+        (scraper / "_data" / "nj" / "vote_event_0.json").unlink()  # a local edit (or no checkout): not the scrape
+        (scraper / "_data" / "nj" / "vote_event_1.json").write_text(json.dumps(vote(NJ)))
+        dry = R.run(self.repo, scraper)
+        self.assertEqual((dry["scrape_problems"], len(dry["accepted"])), ([], 1))
+        self.assertIn(git(scraper, "rev-parse", "HEAD")[:12], dry["scrape"])
+        self.assertEqual(len(R.run(self.repo, scraper, apply=True, auditor_ready=True)["accepted"]), 1)
+
+
+class RenamesFile(Repo):
+    def test_a_line_that_doesnt_read_is_counted_and_apply_refuses(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        with open(self.repo / R.RENAMES, "a", encoding="utf-8") as f:
+            f.write('{"path": "cut off\n')
+        self.publish()
+        self.scraped(NJ_D)
+        dry = R.run(self.repo, self.scrape)
+        self.assertEqual((dry["renames_unreadable"], len(dry["accepted"])), (1, 1))
+        self.assertIn("1 line(s) don't read (--apply refuses)", R.summary(dry))
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertIn("don't read", str(e.exception))
+
+    def test_a_key_holding_a_line_separator_reads_as_one_line(self):
+        key = NJ + "\u2028x\x85y"
+        (self.repo / R.RENAMES).parent.mkdir(parents=True)
+        (self.repo / R.RENAMES).write_text(json.dumps({"path": S1379, "old_key": key, "new_key": NJ_D}, ensure_ascii=False) + "\n",
+                                           encoding="utf-8")
+        lines, bad = R.read_renames(self.repo)
+        self.assertEqual((len(lines), bad, lines[0]["old_key"]), (1, 0, key))
+
+
+class Extras(Repo):
+    NC_OLD, NC_NEW = "[S]-401", "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/S/401"
+
+    def test_nc_s_roll_call_number_is_listed_only_with_show_extra_and_never_applied(self):
+        self.nights([vote(self.NC_OLD, start="2025-06-25T02:38:00-04:00")], [vote(self.NC_NEW, start="2025-06-25T14:38:00-04:00")])
+        self.publish()
+        self.scraped(self.NC_NEW)
+        self.assertEqual(R.run(self.repo, self.scrape), {**R.run(self.repo, self.scrape), "accepted": [], "declined": []})
+        shown = R.run(self.repo, self.scrape, extra=True)
+        self.assertEqual([(p["rule"], p["reason"]) for p in shown["declined"]],
+                         [("nc_roll_call_number", "an opt-in rule: not relabelled unless --rules enables it")])
+        with self.assertRaises(SystemExit):
+            R.run(self.repo, self.scrape, extra=True, apply=True, auditor_ready=True)
+
+    def test_nc_without_the_12_hour_shift_is_no_pair(self):
+        # The writer already matches it by its fallback: one vote under one id.
+        self.nights([vote(self.NC_OLD)], [vote(self.NC_NEW)])
+        self.assertEqual(len({l["id"] for l in self.log()}), 1)
+        self.assertEqual(R.run(self.repo, None, extra=True)["declined"], [])
+
+    def test_a_motion_classification_only_change_is_listed_with_show_extra(self):
+        self.nights([vote(PR, classification=["passage"])], [vote(PR + "-0003")])
+        self.scraped(PR + "-0003")
+        self.assertEqual(R.run(self.repo, self.scrape)["declined"], [])
+        shown = R.run(self.repo, self.scrape, extra=True)
+        self.assertEqual([(p["rule"], p["vote"]) for p in shown["declined"]], [("motion_classification_only", "differs")])
+
+
+class Seed(Repo):
+    """Repos doubled before the nightly kept a renames file: the rename night is replayed from its own scrape."""
+
+    def setUp(self):
+        super().setUp()
+        self.scraper = Path(self._tmp.name) / "scraper"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.scraper)], check=True)
+        origin = Path(self._tmp.name) / "scraper-origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
+        git(self.scraper, "remote", "add", "origin", str(origin))
+        git(self.scraper, "config", "user.name", "test")
+        git(self.scraper, "config", "user.email", "test@example.invalid")
+
+    def scrape_night(self, votes, when, read_in=None, id_rule=None):
+        """One scrape: the scraper's commit at `when`, then main's nightly (findings off) with first_seen = its %cI,
+        reading the files in `read_in` order (file numbers; default: by name), with the writer's id rule `id_rule`
+        (default: today's)."""
+        folder = self.scraper / "_data" / "nj"
+        folder.mkdir(parents=True, exist_ok=True)
+        for f in folder.glob("*.json"):
+            f.unlink()
+        for n, v in enumerate(votes):
+            (folder / f"vote_event_{n:03d}.json").write_text(json.dumps(v), encoding="utf-8")
+        git(self.scraper, "add", "-A")
+        subprocess.run(["git", "-C", str(self.scraper), "commit", "-q", "--allow-empty", "-m", "scrape"], check=True,
+                       env={**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when})
+        git(self.scraper, "push", "-q", "origin", "main")
+        seen = git(self.scraper, "log", "-1", "--format=%cI")
+        order = [votes[n] for n in read_in] if read_in else votes
+        with R._id_rule(id_rule or L._unique_id):
+            L.append_votes(self.bill(), [L.vote_event_line(v, seen) for v in order], "nj")  # main: no findings
+        (self.repo / ".windycivi").mkdir(exist_ok=True)  # what action.yml records after each run
+        (self.repo / ".windycivi" / "last-processed-sha").write_text(
+            git(self.scraper, "log", "-1", "--format=%H", "--", "_data/nj/") + "\n")
+        return seen
+
+    def test_a_rename_night_is_seeded_and_relabelled_in_one_commit(self):
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-17T00:43:28+00:00")
+        self.publish()
+        self.assertEqual(self.renames(), [])  # main kept no renames file
+        dry = R.run(self.repo, None, seed_from=self.scraper)
+        [n] = dry["seed"]["nights"]
+        self.assertEqual((n["night"], n["differences"], n["lines_reproduced"], dry["seed"]["stopped"]), ("2026-12-16T00:43:28Z", [], 1, None))
+        self.assertEqual([(p["old_key"], p["new_key"], p["source"]) for p in dry["accepted"]], [(NJ, NJ_D, "seed")])
+        self.assertEqual(dry["log_only_not_noted"], [])
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # a dry run writes nothing
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
+        self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..HEAD"), "1")
+        changed = sorted(git(self.repo, "diff", "--name-only", "HEAD~1", "HEAD").splitlines())
+        self.assertEqual(changed, sorted([done["manifest"], str(R.RENAMES), str((self.bill() / L.VOTE_EVENT_LOG_FILE).relative_to(self.repo))]))
+        [line] = self.renames()
+        sha = git(self.scraper, "rev-list", "-n1", "--before=2026-12-16T00:43:29+00:00", "main")
+        self.assertEqual((line["source"], line["scrape_commit"], line["night"], line["old_key"], line["new_key"]), ("seed", sha, "2026-12-16T00:43:28Z", NJ, NJ_D))
+        self.assertEqual(len(self.votes()), 1)
+        # Nothing is left: the pair is in a manifest, the seed finds only what the file already holds.
+        again = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertEqual((again["accepted"], again["pending"], again["seed"]["new_pairs"]), ([], 0, 0))
+
+    def test_a_night_logged_by_the_writer_before_685_is_reproduced_by_its_id_rule(self):
+        # NJ's A1662 shape: another vote of the day holds the plain id, so the old key K got plain~h. On the
+        # rename night the writer before #685 gave K's dated key plain~h again: the same id as K's line. Today's
+        # writer gives it a free id, so only the old rule reproduces the logged bytes.
+        old, other = R._unique_id_before_685, "S1379_upper_Second_reading"
+        self.scrape_night([vote(other, motion="Second reading"), vote(NJ)], "2026-12-10T10:00:00+00:00", id_rule=old)
+        self.scrape_night([vote(other, motion="Second reading"), vote(NJ_D)], "2026-12-16T00:43:28+00:00", id_rule=old)
+        self.publish()
+        ids = [l["id"] for l in self.log()]
+        self.assertEqual((len(ids), ids[2] == ids[1], ids[0] == ids[1]), (3, True, False))  # the shared id
+        with R._id_rule(L._unique_id):  # what today's writer would have logged instead: another id
+            today = L.select_new_votes(self.log()[:2], set(ids[:2]), [
+                L.vote_event_line(vote(other, motion="Second reading"), "2026-12-16T00:43:28+00:00"),
+                L.vote_event_line(vote(NJ_D), "2026-12-16T00:43:28+00:00")])
+        self.assertNotEqual(today[0]["id"], ids[2])
+        dry = R.run(self.repo, None, seed_from=self.scraper)
+        [n] = dry["seed"]["nights"]
+        self.assertEqual((n["differences"], n["lines_reproduced"], n["bills_by_id_rule"], dry["seed"]["stopped"]),
+                         ([], 1, {"before_685": 1}, None))
+        self.assertEqual([(p["old_key"], p["new_key"]) for p in dry["seed"]["pairs"]], [(NJ, NJ_D)])
+        self.assertIn("by the writer's id rule: before_685 1", R.summary(dry))
+        self.assertIs(L._unique_id, R.ID_RULES[0][1])  # the replay put the writer's rule back
+
+    def test_a_night_no_id_rule_reproduces_stops_the_seed(self):
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        path = self.bill() / L.VOTE_EVENT_LOG_FILE
+        lines = L.read_lines(path)
+        lines[1]["id"] = "an id no rule makes"
+        path.write_text("".join(L.dumps(l) + "\n" for l in lines), encoding="utf-8")
+        self.publish()
+        dry = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertEqual((len(dry["seed"]["nights"][0]["differences"]), dry["seed"]["nights"][0]["bills_by_id_rule"]), (1, {}))
+        self.assertIsNotNone(dry["seed"]["stopped"])
+
+    def test_a_seed_that_finds_no_night_warns_unless_a_night_is_named(self):
+        nc_old, nc_new = "[S]-401", "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/S/401"
+        self.scrape_night([vote(nc_old, start="2025-06-25T02:38:00-04:00")], "2026-11-20T10:00:00+00:00")
+        night = self.scrape_night([vote(nc_new, start="2025-06-25T14:38:00-04:00")], "2026-11-28T16:32:02+00:00")
+        self.publish()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            dry = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertEqual(dry["seed"]["nights"], [])
+        self.assertIn("--night 2026-11-28T16:32:02Z", dry["seed_warning"])
+        self.assertIn("WARNING: --seed-from", err.getvalue())
+        self.assertIn("WARNING: seed:", R.summary(dry))
+        named = R.run(self.repo, None, seed_from=self.scraper, nights=[night])
+        self.assertNotIn("seed_warning", named)
+        self.assertEqual([p["rule"] for p in named["seed"]["pairs"]], ["nc_roll_call_number"])
+
+    def test_a_scrape_the_data_repo_hasnt_processed_or_a_clone_behind_its_origin_is_refused(self):
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        self.publish()
+        (self.scraper / "_data" / "nj" / "vote_event_009.json").write_text(json.dumps(vote(NJ_D + "_x")))
+        git(self.scraper, "add", "-A")
+        git(self.scraper, "commit", "-q", "-m", "a scrape no nightly has processed yet")
+        git(self.scraper, "push", "-q", "origin", "main")
+        dry = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertEqual(len(dry["scrape_problems"]), 1)
+        self.assertIn("a nightly is due, or the clone is stale", dry["scrape_problems"][0])
+        with self.assertRaises(SystemExit):
+            R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
+        git(self.scraper, "reset", "-q", "--hard", "HEAD~1")  # the processed scrape, but its origin has a newer one
+        dry = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertEqual(dry["scrape_problems"], ["the scraper clone isn't its origin's newest commit: clone it again"])
+        with self.assertRaises(SystemExit):
+            R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
+        self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..HEAD"), "0")
+
+    def test_a_night_already_relabelled_is_named_not_replayed(self):
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        self.publish()
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
+        git(self.repo, "push", "-q", "origin", "main")
+        again = R.run(self.repo, None, seed_from=self.scraper, nights=["2026-12-16T00:43:28+00:00"])
+        self.assertEqual((again["seed"]["stopped"], again["seed"]["nights"]), (None, []))
+        self.assertEqual(again["already_relabelled"], [{"night": "2026-12-16T00:43:28+00:00", "manifest": Path(done["manifest"]).name}])
+        self.assertIn("2026-12-16T00:43:28+00:00 is already relabelled (manifest ", R.summary(again))
+
+    def test_when_every_seeded_pair_is_declined_apply_still_records_them(self):
+        self.scrape_night([vote(NJ, rows=X)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D, rows=X), vote(NJ_D + "_2", rows=X)], "2026-12-16T00:43:28+00:00")
+        self.publish()
+        done = R.run(self.repo, None, apply=True, seed_from=self.scraper, auditor_ready=True)
+        self.assertEqual((done["accepted"], git(self.repo, "rev-list", "--count", "origin/main..HEAD")), ([], "1"))
+        self.assertEqual([(l["action"], l["reason"]) for l in L.read_lines(self.repo / done["manifest"])], [("declined", "ambiguous")] * 2)
+        self.assertEqual([e["source"] for e in self.renames()], ["seed", "seed"])  # the seeded lines are saved
+
+    def test_each_manifest_line_names_the_scrape_it_was_checked_against(self):
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        self.publish()
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        head = git(self.scraper, "rev-parse", "HEAD")
+        self.assertEqual((line["scrape_head"], line["last_processed_sha"]), (head, head))
+
+    def test_opt_in_pairs_are_written_but_relabelled_only_when_their_rule_is_enabled(self):
+        nc_old, nc_new = Extras.NC_OLD, Extras.NC_NEW
+        self.scrape_night([vote(nc_old, start="2025-06-25T02:38:00-04:00")], "2026-11-20T10:00:00+00:00")
+        self.scrape_night([vote(nc_new, start="2025-06-25T14:38:00-04:00")], "2026-11-28T16:32:02+00:00")
+        self.publish()
+        night = ["2026-11-28T16:32:02Z"]  # the log-only replay finds only the applied rules' nights
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper, nights=night)
+        [line] = self.renames()
+        self.assertEqual({k: line[k] for k in ("rule", "vote", "night", "source")},
+                         {"rule": "nc_roll_call_number", "vote": "differs", "night": "2026-11-28T16:32:02Z", "source": "seed"})  # the clock fix
+        self.assertEqual((done["accepted"], done["manifest"], [p["code"] for p in done["declined"]]), ([], None, ["extra_rule"]))
+        self.assertEqual(len(self.votes()), 2)  # not relabelled
+        self.assertIn("none relabelled", git(self.repo, "log", "-1", "--format=%s"))
+        git(self.repo, "push", "-q", "origin", "main")
+        with self.assertRaises(SystemExit):
+            R.run(self.repo, None, seed_from=self.scraper, rules=("no_such_rule",))
+        enabled = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper, rules=("nc_roll_call_number",))
+        self.assertEqual([(l["rule"], l["action"]) for l in L.read_lines(self.repo / enabled["manifest"])],
+                         [("nc_roll_call_number", "relabelled")])
+        self.assertEqual(len(self.votes()), 1)
+
+    def test_a_bill_read_in_another_file_order_is_still_reproduced(self):
+        # The runner reads files in its disk's hash order. Two new votes of one day and chamber: the one read
+        # first gets the plain id, the other "~hash". Another order that gives the logged bytes is that night's.
+        a = vote("S1379_upper_A", motion="Motion A", start="2026-03-01T10:00:00+00:00")
+        b = vote("S1379_upper_B", motion="Motion B", rows=Y, start="2026-03-01T10:00:00+00:00")
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D), a, b], "2026-12-16T00:43:28+00:00", read_in=[2, 0, 1])
+        self.publish()
+        report = R.run(self.repo, None, seed_from=self.scraper)
+        [n] = report["seed"]["nights"]
+        self.assertEqual((n["differences"], n["bills_in_another_file_order"], n["lines_reproduced"]), ([], 1, 3))
+        self.assertEqual([(p["old_key"], p["new_key"]) for p in report["accepted"]], [(NJ, NJ_D)])
+
+    def test_a_replay_that_doesnt_reproduce_the_log_stops_the_seed(self):
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        path = self.bill() / L.VOTE_EVENT_LOG_FILE
+        lines = L.read_lines(path)
+        lines[1]["chamber"] = "lower"  # not what the writer wrote that night
+        path.write_text("".join(L.dumps(l) + "\n" for l in lines))
+        self.publish()
+        report = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertIn("doesn't reproduce the log in 1 bill(s)", report["seed"]["stopped"])
+        self.assertEqual((report["accepted"], report["seed"]["pairs"]), ([], []))
+        self.assertEqual(report["seed"]["nights"][0]["differences"][0]["path"], "country:us/state:nj/sessions/222/bills/S1379")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
+        self.assertIn("the seed stopped", str(e.exception))
+
+    def test_a_night_with_no_single_scraper_commit_stops_the_seed(self):
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        report = R.run(self.repo, None, seed_from=self.scraper, nights=["2026-12-15T00:00:00Z"])
+        self.assertEqual(report["seed"]["stopped"], "no scraper commit at 2026-12-15T00:00:00Z")
+        # Two commits at one time: which one the nightly read can't be told.
+        (self.scraper / "_data" / "nj" / "vote_event_999.json").write_text(json.dumps(vote("S1379_upper_OTHER")))
+        git(self.scraper, "add", "-A")
+        subprocess.run(["git", "-C", str(self.scraper), "commit", "-q", "-m", "again"], check=True,
+                       env={**os.environ, "GIT_COMMITTER_DATE": "2026-12-16T00:43:28+00:00"})
+        report = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertIn("2 scraper commits at", report["seed"]["stopped"])
+
+    def test_a_pair_the_log_alone_finds_but_the_scrape_refutes_is_reported(self):
+        # The old key was still scraped, unchanged, beside an identical dated key: two roll calls. The log holds
+        # only what changed, so a replay of it alone takes them for a rename; the seed sees the whole scrape,
+        # notes nothing, and the cross-check lists the log-only pair.
+        self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ), vote(NJ_D)], "2026-12-16T00:43:28+00:00")
+        self.publish()
+        self.assertEqual([l["vote_event"]["dedupe_key"] for l in self.log()], [NJ, NJ_D])
+        report = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertEqual((report["seed"]["stopped"], report["seed"]["pairs"], report["accepted"]), (None, [], []))
+        self.assertEqual([(p["old_key"], p["new_key"]) for p in report["log_only_not_noted"]], [(NJ, NJ_D)])
+        self.assertIn("found by the log-only replay but not noted (cross-check): 1", R.summary(report))
+
+
+class Refusals(Repo):
+    def setUp(self):
+        super().setUp()
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+
+    def test_without_a_scrape(self):
+        report = R.run(self.repo, None)
+        self.assertIn("unconfirmed", report["accepted"][0])
+        with self.assertRaises(SystemExit):
+            R.run(self.repo, None, apply=True, auditor_ready=True)
+
+    def test_a_dirty_checkout(self):
+        (self.repo / "note.txt").write_text("x")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertIn("uncommitted", str(e.exception))
+
+    def test_a_checkout_behind_origin(self):
+        # A nightly landed after the checkout was made.
+        other = Path(self._tmp.name) / "other"
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(other)], check=True)
+        (other / "x.txt").write_text("x")
+        git(other, "add", "x.txt")
+        git(other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "nightly")
+        git(other, "push", "-q", "origin", "main")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertIn("isn't origin's main", str(e.exception))
+        self.assertEqual(len(self.votes()), 2)
+
+    def test_a_checkout_not_on_main(self):
+        git(self.repo, "checkout", "-q", "-b", "other")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
+        self.assertIn("isn't on main", str(e.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

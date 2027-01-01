@@ -226,8 +226,9 @@ class BillGuards:
             unsure = sum(1 for f in likely if f.get("vote") == "ambiguous")
             votes = len(likely) - unsure + len(groups)
             print(f"::warning::At least {votes} likely renamed vote(s) in {self.state.upper()} tonight "
-                  f"({added} new line(s) in .windycivi/{RENAMES_FILE}); the one-time relabel (not built yet) will "
-                  f"fix them. Until then readers read each of those votes twice."
+                  f"({added} new line(s) in .windycivi/{RENAMES_FILE}); the one-time relabel "
+                  f"(actions/format/relabel_vote_keys.py, one commit per repo on an OK) fixes them. Until then readers "
+                  f"read each of those votes twice."
                   + (f" {len(groups)} of them are ambiguous ({unsure} candidate keys: two or more new keys could be "
                      f"the one old vote); a person decides those." if groups else ""))
         _write_or_remove(self.vote_key_path, self._vote_key_entries())

@@ -507,7 +507,7 @@ class VoteKeys(Nights):
         out, report = self.finish(night, found)
         self.assertEqual(out.count("likely renamed vote(s)"), 1)
         self.assertIn("::warning::At least 61 likely renamed vote(s) in IL tonight (61 new line(s) in .windycivi/vote_key_renames.jsonl); "
-                      "the one-time relabel (not built yet) will fix them", out)
+                      "the one-time relabel (actions/format/relabel_vote_keys.py, one commit per repo on an OK) fixes them", out)
         # Their own kind: main's renamed_key findings keep their own 50.
         self.assertIn({**self.renamed("HB9999"), "state": "il", "night": night}, report)
         # One summary entry: "more" beyond the 50 listed (the digest counts it) and the night's count per rule.
