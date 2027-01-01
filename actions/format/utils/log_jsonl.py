@@ -823,6 +823,8 @@ def _returned(existing: list[dict[str, Any]], to_add: list[dict[str, Any]], olds
         new_key = olds.get(key) if key else None
         if new_key is None:
             continue
+        if line.get("id") in {l.get("id") for l in lines if _dedupe_key(l.get("vote_event") or {}) == new_key}:
+            continue  # under the new key's id: readers read it as a version of that vote, not a vote of its own
         newest = next((l for l in reversed(lines) if _dedupe_key(l.get("vote_event") or {}) == new_key), None)
         vote = "no_line" if newest is None else (
             "identical" if vote_substance(newest["vote_event"]) == vote_substance(line["vote_event"]) else "differs")
@@ -846,7 +848,10 @@ def _append_votes_at(
     if findings is not None and relabelled and to_add:
         olds = relabelled.get(_bill_path(path))
         if olds:
-            findings += _returned(existing, to_add, olds)
+            try:
+                findings += _returned(existing, to_add, olds)
+            except Exception as e:  # a flag only: never stops the night's writes
+                print(f"::warning::{_bill_path(path)}: returned old keys couldn't be checked ({type(e).__name__})")
     if findings:
         bill = _bill_path(path)
         for finding in findings[before:]:

@@ -54,6 +54,7 @@ Guard (b), whitespace-only description changes, is in merge_actions
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -99,6 +100,8 @@ RELABELS_DIR = "relabels"  # in .windycivi/: the one-time relabel's manifests (a
 RETURNS_FILE = "vote_key_returns.jsonl"  # in .windycivi/: relabelled old keys that came back, kept until settled
 RETURN_FIELDS = ("path", "bill", "session", "old_key", "new_key", "night", "id", "vote")
 RETURNED = "relabelled_key_returned"
+# The relabel tool's manifest names (relabel_vote_keys.MANIFEST_NAME), as the state auditor reads them too.
+MANIFEST_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}-vote-keys-[0-9a-f]{7,40}\.jsonl$")
 
 
 def _jsonl_rows(text: str) -> list[str]:
@@ -111,13 +114,22 @@ def _jsonl_rows(text: str) -> list[str]:
 
 
 def read_relabelled(folder: Path) -> dict[str, dict[str, str]]:
-    """{bill path: {old_key: new_key}} from the relabels manifests' "relabelled" lines, the manifests read by name
-    (so by date), a later line winning. A chain (K -> N relabelled, later N -> M) gives every old key its final
-    key: K -> M and N -> M; a loop stops at the last key before it comes round again. A line or file that doesn't
-    read is skipped with a ::warning::, never fatal: the night's data still gets committed."""
+    """{bill path: {old_key: new_key}}: the old keys a relabel renamed, each with the key its lines are under now.
+    The manifests (named as the tool names them) are read by name, so by date, and their lines applied in order:
+    a "relabelled" (K -> N) maps K to N, every key that mapped to K then maps to N, and N is live again (so K -> N,
+    then N -> M gives K and N the final key M; K -> N, then N -> K leaves N -> K); a "kept" (K, X) drops K while K
+    maps to X (a person kept it as a roll call of its own). A file or line that doesn't read, or a relabelled or
+    kept line without its path and keys, is skipped with a ::warning::, never fatal: the night's data still gets
+    committed."""
     out: dict[str, dict[str, str]] = {}
     bad = 0
-    for manifest in sorted(Path(folder).glob("*.jsonl")) if Path(folder).is_dir() else []:
+    try:
+        names = sorted(m for m in Path(folder).iterdir() if MANIFEST_NAME.match(m.name)) if Path(folder).is_dir() else []
+    except OSError:
+        print(f"::warning::{RELABELS_DIR}/ doesn't read; skipped, so a relabelled key that comes back goes unseen "
+              f"until it's fixed")
+        return {}
+    for manifest in names:
         try:
             text = manifest.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
@@ -127,27 +139,27 @@ def read_relabelled(folder: Path) -> dict[str, dict[str, str]]:
         for n, raw in enumerate(_jsonl_rows(text), 1):
             try:
                 e = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 e = None
-            if not isinstance(e, dict):
+            whole = isinstance(e, dict) and all(isinstance(e.get(k), str) and e.get(k) for k in ("path", "old_key", "new_key"))
+            if not isinstance(e, dict) or (e.get("action") in ("relabelled", "kept") and not whole):
                 bad += 1
                 if bad <= 5:
                     print(f"::warning::{RELABELS_DIR}/{manifest.name} line {n} doesn't read ({raw[:60]!r}); skipped")
                 continue
-            if e.get("action") == "relabelled" and all(isinstance(e.get(k), str) and e.get(k) for k in ("path", "old_key", "new_key")):
-                out.setdefault(e["path"], {})[e["old_key"]] = e["new_key"]
+            if e.get("action") == "relabelled":
+                olds, old, new = out.setdefault(e["path"], {}), e["old_key"], e["new_key"]
+                for key in [k for k, v in olds.items() if v == old]:
+                    olds[key] = new
+                olds[old] = new
+                olds.pop(new, None)
+            elif e.get("action") == "kept":
+                olds = out.get(e["path"], {})
+                if olds.get(e["old_key"]) == e["new_key"]:
+                    del olds[e["old_key"]]
     if bad > 5:
         print(f"::warning::{RELABELS_DIR}: {bad} lines don't read in all")
-    for olds in out.values():
-        final = {}
-        for old in olds:
-            prev, key, seen = old, olds[old], {old}
-            while key in olds and key not in seen:
-                seen.add(key)
-                prev, key = key, olds[key]
-            final[old] = prev if key in seen else key
-        olds.update(final)
-    return out
+    return {path: olds for path, olds in out.items() if olds}
 
 
 def is_empty(value: Any) -> bool:
@@ -197,8 +209,14 @@ class BillGuards:
         self.vote_key_path = Path(errors_folder) / VOTE_KEY_FILE
         self.renames_path = Path(errors_folder).parent / RENAMES_FILE
         self.returns_path = Path(errors_folder).parent / RETURNS_FILE
-        # Once per run: the relabelled old keys, for the writer to flag one that comes back (append_votes).
-        self.relabelled = read_relabelled(Path(errors_folder).parent / RELABELS_DIR)
+        # Once per run: the relabelled old keys, for the writer to flag one that comes back (append_votes). Never
+        # fatal: the night's data still gets committed.
+        try:
+            self.relabelled = read_relabelled(Path(errors_folder).parent / RELABELS_DIR)
+        except Exception as e:
+            print(f"::warning::{RELABELS_DIR}/ couldn't be read ({type(e).__name__}); a relabelled key that comes back "
+                  f"tonight goes unseen")
+            self.relabelled = {}
         self.vote_keys: list[dict[str, Any]] = []  # filled by append_votes
         # The scrape's commit time names the night, so a re-run of the same
         # scrape writes the same files.
@@ -299,8 +317,14 @@ class BillGuards:
                      f"the one old vote); a person decides those." if groups else ""))
         returned = [f for f in self.vote_keys if f.get("kind") == RETURNED]
         if returned:
-            back = self._append_new(self.returns_path, RETURNS_FILE, [self._return_entry(f) for f in returned],
-                                    lambda e: (e.get("path"), e.get("old_key"), e.get("new_key"), e.get("night")))
+            try:
+                back = self._append_new(self.returns_path, RETURNS_FILE, [self._return_entry(f) for f in returned],
+                                        lambda e: (e.get("path"), e.get("old_key"), e.get("new_key"), e.get("night")),
+                                        noun="return")
+            except Exception as e:  # never fatal: the night's data still gets committed
+                print(f"::warning::.windycivi/{RETURNS_FILE} couldn't be written ({type(e).__name__}): tonight's "
+                      f"returns are only in the log")
+                back = 0
             print(f"::warning::{len(returned)} relabelled old vote key(s) came back in {self.state.upper()} tonight "
                   f"({back} new line(s) in .windycivi/{RETURNS_FILE}). Readers read each of those votes twice "
                   f"until a person settles it (relabel it again, or keep it).")
@@ -332,41 +356,49 @@ class BillGuards:
                                 lambda e: (e.get("path"), e.get("old_key"), e.get("new_key")))
 
     @staticmethod
-    def _append_new(path: Path, name: str, entries: list[dict[str, Any]], ident: Any) -> int:
+    def _append_new(path: Path, name: str, entries: list[dict[str, Any]], ident: Any, noun: str = "pair") -> int:
         """Append the `entries` whose ident(entry) isn't in the file at `path` yet (nor earlier in `entries`); returns
         how many. The file is only appended to. A line that doesn't read (blank, torn, not an object) is skipped with
         a ::warning::, never fatal, and stays for a person to fix. An append after a file that doesn't end in a
-        newline starts on a fresh line, as log_jsonl._append does."""
+        newline starts on a fresh line, as log_jsonl._append does. A byte that isn't UTF-8 reads as U+FFFD, so only
+        its line is skipped; a file that can't be read or appended to is a ::warning::, and nothing is appended."""
         known = set()
         try:
-            text = path.read_text(encoding="utf-8")
+            text = path.read_bytes().decode("utf-8", errors="replace")
         except FileNotFoundError:
             text = ""
+        except OSError as e:
+            print(f"::warning::{name} doesn't read ({type(e).__name__}); nothing appended tonight, please fix it")
+            return 0
         bad = 0
         for n, raw in enumerate(_jsonl_rows(text), 1):
             try:
                 e = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 e = None
             if not isinstance(e, dict):
                 bad += 1
                 if bad <= 5:
-                    print(f"::warning::{name} line {n} doesn't read as a pair ({raw[:60]!r}); skipped, please fix it")
+                    print(f"::warning::{name} line {n} doesn't read as a {noun} ({raw[:60]!r}); skipped, please fix it")
                 continue
             known.add(ident(e))
         if bad > 5:
-            print(f"::warning::{name}: {bad} lines don't read as pairs in all")
+            print(f"::warning::{name}: {bad} lines don't read as {noun}s in all")
         new = []
         for entry in entries:
             if ident(entry) not in known:
                 known.add(ident(entry))
                 new.append(entry)
         if new:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "a", encoding="utf-8") as out:
-                if text and not text.endswith("\n"):
-                    out.write("\n")
-                out.writelines(json.dumps(e, ensure_ascii=False, sort_keys=True) + "\n" for e in new)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with open(path, "a", encoding="utf-8") as out:
+                    if text and not text.endswith("\n"):
+                        out.write("\n")
+                    out.writelines(json.dumps(e, ensure_ascii=False, sort_keys=True) + "\n" for e in new)
+            except OSError as e:
+                print(f"::warning::{name} couldn't be appended to ({type(e).__name__}); {len(new)} line(s) not written")
+                return 0
         return len(new)
 
     def _vote_key_entries(self) -> list[dict[str, Any]]:

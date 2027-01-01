@@ -22,6 +22,7 @@ from pathlib import Path
 from handlers import bill as H
 from postprocessors.cleanup_placeholders import cleanup_placeholders
 from utils import bill_guards as G
+from utils import log_jsonl as L
 from utils.io_utils import load_json_files
 from utils.process_utils import process_and_save
 from utils.timestamp_tracker import read_latest_timestamps
@@ -729,9 +730,107 @@ class RelabelledKeyReturns(Nights):
         self.assertEqual(G.read_relabelled(folder), {self.PATH: {self.K: M, self.N: M}})
         self.night(bill(), votes=[self.vote(M), self.vote(self.K)])
         self.assertEqual([(r["old_key"], r["new_key"], r["vote"]) for r in self.returns()], [(self.K, M, "identical")])
-        # A loop ends: each key stops at the last one before it comes round again.
+        # A loop: M -> K makes K live again, and N and M old keys of K.
         self.manifest(self.relabelled(old=M, new=self.K), name="2026-12-03-vote-keys-ccccccc.jsonl")
-        self.assertEqual(G.read_relabelled(folder), {self.PATH: {self.K: M, self.N: self.K, M: self.N}})
+        self.assertEqual(G.read_relabelled(folder), {self.PATH: {self.N: self.K, M: self.K}})
+
+    def folder(self):
+        return self.repo / ".windycivi" / G.RELABELS_DIR
+
+    def test_a_relabel_undone_leaves_the_live_key_unflagged(self):
+        # K -> N, later N -> K: K is live, N the old key. A correction of K is no return.
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(old=self.N, new=self.K), name="2026-12-02-vote-keys-bbbbbbb.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.N: self.K}})
+        self.night(bill(), votes=[self.vote(self.K)])
+        self.night(bill(), votes=[self.vote(self.K, yes=9)])
+        self.assertEqual(self.returns(), [])
+
+    def test_a_chain_out_of_order_leaves_the_middle_key_live(self):
+        # N -> M first, then K -> N: K's lines are under N, and N is live again.
+        M = self.N + "_2"
+        self.manifest(self.relabelled(old=self.N, new=M), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(), name="2026-12-02-vote-keys-bbbbbbb.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: self.N}})
+
+    def test_a_later_kept_line_drops_the_old_key(self):
+        # K -> N relabelled; K came back; a person kept K (a later kept line): its later corrections aren't flagged.
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])
+        self.manifest(dict(self.relabelled(action="kept"), night="2026-12-03T10:00:00Z", settles_return=True),
+                      name="2026-12-03-vote-keys-ccccccc.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {})
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K, yes=7)])
+        self.assertEqual(len(self.returns()), 1)
+        # A kept line for another pair of K's (a decision's D2) leaves K -> N alone.
+        self.manifest(self.relabelled(new=self.N + "_2", action="kept"), self.relabelled(),
+                      name="2026-12-03-vote-keys-ccccccc.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: self.N}})
+
+    def test_only_manifest_named_files_are_read(self):
+        self.manifest(self.relabelled(), name="hand-fix.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {})
+
+    def test_a_relabelled_line_without_its_path_or_keys_warns(self):
+        self.manifest({"action": "relabelled", "old_key": self.K}, self.relabelled())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            got = G.read_relabelled(self.folder())
+        self.assertEqual(got, {self.PATH: {self.K: self.N}})
+        self.assertIn("line 1 doesn't read", out.getvalue())
+
+    def test_a_deeply_nested_manifest_line_is_skipped_not_fatal(self):
+        self.manifest(self.relabelled(), raw="[" * 200000 + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: self.N}})
+        self.assertIn("line 2 doesn't read", out.getvalue())
+
+    def test_a_reader_that_raises_is_a_warning_and_the_night_goes_on(self):
+        self.manifest(self.relabelled())
+        with mock.patch.object(G, "read_relabelled", side_effect=MemoryError):
+            out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("couldn't be read (MemoryError)", out)
+        self.assertTrue((self.bill_dir() / "vote_event_logs.jsonl").exists())
+
+    def test_a_returns_file_with_a_torn_utf8_byte_is_not_fatal(self):
+        self.manifest(self.relabelled())
+        path = self.repo / ".windycivi" / G.RETURNS_FILE
+        path.write_bytes(b'{"old_key": "caf\xc3')
+        out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("vote_key_returns.jsonl line 1 doesn't read as a return", out)
+        raw = path.read_bytes().split(b"\n")
+        self.assertEqual((raw[0], json.loads(raw[1])["old_key"]), (b'{"old_key": "caf\xc3', self.K))
+
+    def test_a_returns_file_that_cant_be_appended_to_is_a_warning(self):
+        self.manifest(self.relabelled())
+        real = open
+        def refuse(file, mode="r", *a, **k):
+            if str(file).endswith(G.RETURNS_FILE) and "a" in mode:
+                raise PermissionError("read-only")
+            return real(file, mode, *a, **k)
+        with mock.patch("builtins.open", refuse):
+            out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("vote_key_returns.jsonl couldn't be appended to (PermissionError)", out)
+        self.assertTrue((self.bill_dir() / "vote_event_logs.jsonl").exists())
+
+    def test_a_returned_check_that_raises_is_a_warning_and_the_log_is_written(self):
+        self.manifest(self.relabelled())
+        with mock.patch.object(L, "_returned", side_effect=KeyError("x")):
+            out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("returned old keys couldn't be checked (KeyError)", out)
+        self.assertEqual(self.returns(), [])
+        self.assertTrue((self.bill_dir() / "vote_event_logs.jsonl").exists())
+
+    def test_an_old_key_line_under_the_new_keys_id_is_no_return(self):
+        # NC's old form with changed counts lands under N's id: readers read it as a version of N.
+        K, N = "[H]-285", "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285"
+        vote = lambda key, yes: {**self.vote(key, yes), "identifier": "RC 285"}
+        self.night(bill(), votes=[vote(N, 3)])
+        self.manifest(self.relabelled(old=K, new=N))
+        self.night(bill(), votes=[vote(K, 4)])
+        self.assertEqual(len(L.read_votes(self.bill_dir() / "vote_event_logs.jsonl")), 1)
+        self.assertEqual(self.returns(), [])
 
     def test_the_returns_file_keeps_a_bad_line_and_starts_a_fresh_one_after_a_missing_newline(self):
         self.manifest(self.relabelled())
