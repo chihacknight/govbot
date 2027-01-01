@@ -13,7 +13,10 @@
 #     be stable" (with no closing line, to the end of the output: the safe side);
 #   - any line with "external IP" in it (the requests line, or its error line);
 #   - any line with "Unverified HTTPS request" in it (urllib3's InsecureRequestWarning,
-#     which names the proxy's address on every request of a proxy run).
+#     which names the proxy's address on every request of a proxy run);
+#   - any line with urllib3's connection errors in it ("HTTPConnectionPool(host='...'",
+#     "HTTPSConnection(host='...'", "Connection to ... timed out"), which name the proxy
+#     when a request through it fails.
 # Every other line passes through byte for byte.
 #
 # An IPv4-mapped IPv6 address (::ffff:a.b.c.d) goes first, then IPv4, so the mapped form is
@@ -27,6 +30,7 @@
 /external IP for this scraper run is:/,/Keep in mind IP may not be stable/b mask
 /external IP/b mask
 /Unverified HTTPS request/b mask
+/Connection(Pool)?\(host='|Connection to .* timed out/b mask
 b
 :mask
 s/::[fF]{4}:[0-9]{1,3}(\.[0-9]{1,3}){3}/<hidden>/g
