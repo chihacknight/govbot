@@ -36,11 +36,14 @@ Rebuilds come after the normal work: the loop only collects them, and the new an
 so a rebuild can't hold them up. If the builder fails on a batch of rebuilds, its bills are built again one at a
 time; a bill that still fails keeps its old substance.jsonl and is marked with the token
 (_processing.substance_rebuild_failed): it's an error the night it fails, and isn't tried again until the token
-changes or the bill does (a normal extract that builds it clears the mark). A bill is marked only when others of its
-batch build: a failure that isn't the bill's fault (out of memory, a full disk, a mistake in the new settings) must
-not mark every bill. So extract stops with an error, and marks nothing of the batch, when the builder is killed by a
-signal (an OOM kill, or the job's stop reaching it first), when STOP_AFTER_FAILURES one-by-one builds fail in a row,
-or when none of the batch builds alone; the next run tries those bills again.
+changes or the bill does (a normal extract that builds it clears the mark). A failure that isn't the bill's fault
+(out of memory, a full disk, a mistake in the new settings) must not mark bills, so a bill is marked only after a
+control build: one other bill of its session, built into a temporary folder (nothing committed, no stamp), to see
+that the builder works. For it: the last bill of the session built this run, else one recorded under this run's
+token, else another, up to CONTROL_TRIES of them. A control builds: the failure is the bill's, and it's marked. They
+all fail, or the session has no other bill: extract stops with an error and marks nothing, and the next run tries
+again. A builder killed by a signal (an OOM kill, or the job's stop reaching it first) stops extract at once, marking
+nothing.
 
 A rebuild downloads nothing, but it may find versions in the bill's metadata that `files` holds no copy of (a
 version the scraper added, or a corrected URL, with no new action). Those bills are marked in the flush (a stamp,
@@ -54,6 +57,7 @@ Every CHECKPOINT_SECONDS (the old background loop's 30 minutes) the flush is fol
 pushes `files` before main and main only if `files` went through. The action's last step runs save.sh once more.
 """
 import collections
+import hashlib
 import json
 import os
 import re
@@ -81,8 +85,7 @@ REBUILD_FAILED_KEY = "substance_rebuild_failed"  # ...and the token a rebuild of
 # fetches them (text_extraction.should_skip_bill_for_text_extraction)
 VERSIONS_NOT_HELD = "versions-not-held"
 UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files a flush has stamped, until it ends
-# rebuilding one bill at a time: this many failures in a row is the builder or its settings, not the bills
-STOP_AFTER_FAILURES = 3
+CONTROL_TRIES = 3  # a bill's rebuild failed: this many other bills failing too is the builder, not the bill
 BILL_RE = re.compile(r"^country:us/state:([^/]+)/sessions/([^/]+)/bills/([^/]+)$")
 
 
@@ -180,6 +183,8 @@ class TwoBranch:
         self.tokens = rebuild_tokens()  # read once: one run, one set of settings
         self.isolate = False  # rebuilding: a batch the builder fails on is built again one bill at a time
         self.rebuild_failed = []  # (bill, why): rebuilds the builder failed on this run, marked with the token
+        self.last_built = {}  # (state, session) -> the last bill built this run: the first choice of control bill
+        self.control_failed = set()  # control bills the builder failed on this run: not tried as controls again
 
     def rel(self, metadata_file: Path) -> str:
         bill = Path(metadata_file).parent.resolve().relative_to(self.workspace).as_posix()
@@ -250,7 +255,7 @@ class TwoBranch:
     def flush(self):
         """Build, commit and copy in the bills handled since the last flush. Rebuilding (isolate), a batch the
         builder fails on is built again one bill at a time, and a bill that still fails is left out; it's marked
-        only if others of the batch build (see the module's docstring: otherwise extract stops, marking nothing)."""
+        only if a control build shows the builder works (control_build; otherwise extract stops, marking nothing)."""
         if not self.touched:
             return
         try:
@@ -260,7 +265,6 @@ class TwoBranch:
                 raise
             bills, self.touched = self.touched, []
             print(f"   ⚠️ The substance builder failed on {len(bills)} rebuild(s); building them one at a time: {e}")
-            failed, built, in_a_row = [], 0, 0
             for i, bill in enumerate(bills):
                 self.touched = [bill]
                 try:
@@ -269,29 +273,69 @@ class TwoBranch:
                     print(f"   ⚠️ {bill}: the builder failed on it alone too: {one}")
                     self.stamps.pop(bill, None)
                     self.view.release(bill, self.scratch)
+                    self.touched = bills[i + 1:]  # what's left, if this stops extract
+                    self.control_build(bill, str(one))
                     self.touched = []
-                    failed.append((bill, str(one)))
-                    in_a_row += 1
-                    if in_a_row >= STOP_AFTER_FAILURES:
-                        self.touched = bills[i + 1:]
+                    metadata_file = self.workspace / bill / "metadata.json"
+                    print(f"   ❌ {bill}: its rebuild failed; its old substance.jsonl stays, and it isn't rebuilt "
+                          "again for this token")
+                    _set_processing(metadata_file, **{REBUILD_FAILED_KEY: self.token_for(metadata_file)})
+                    self.rebuild_failed.append((bill, str(one)))
+
+    def control_bills(self, bill: str):
+        """Other bills of the failed bill's session to check the builder on, best first: the last one built this
+        run, then those recorded under this run's token, then the rest in an order spread across the session (a
+        hash of the name, so broken neighbours in folder order aren't tried together). Never one whose rebuild
+        failed, this run or before, nor a control that failed this run."""
+        st, sess, _ = BILL_RE.match(bill).groups()
+        skip = {b for b, _ in self.rebuild_failed} | self.control_failed | {bill}
+        last = self.last_built.get((st, sess))
+        if last and last not in skip:
+            yield last
+            skip.add(last)
+        token = self.token_for(self.workspace / bill / "metadata.json")
+        folder = self.workspace / f"country:us/state:{st}/sessions/{sess}/bills"
+        rest = []
+        for d in sorted(folder.iterdir(), key=lambda d: hashlib.sha256(d.name.encode()).hexdigest()):
+            b = f"country:us/state:{st}/sessions/{sess}/bills/{d.name}"
+            if b in skip or not (d / "metadata.json").is_file():
+                continue
+            with open(d / "metadata.json", "r", encoding="utf-8") as f:
+                proc = json.load(f).get("_processing") or {}
+            if REBUILD_FAILED_KEY in proc:
+                continue
+            if token and str(proc.get(REBUILD_KEY) or "") == token:
+                yield b
+            else:
+                rest.append(b)
+        yield from rest
+
+    def control_build(self, bill: str, why: str):
+        """The builder failed on `bill` alone: build control bills (control_bills, up to CONTROL_TRIES) one at a
+        time into a temporary folder, with nothing committed and no stamp written. Returns when one builds (the
+        failure is the bill's); else extract stops, marking nothing."""
+        tried = []
+        for control in self.control_bills(bill):
+            st, sess, name = BILL_RE.match(control).groups()
+            print(f"   🔎 Checking the builder on {name} (a control build: nothing is committed)")
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "files"
+                self.view.materialize(control, root)
+                try:
+                    self.build(Path(tmp), st, sess, [name], files_root=root)
+                except BuildFailed as c:
+                    self.control_failed.add(control)
+                    tried.append(name)
+                    if len(tried) >= CONTROL_TRIES:
                         raise StepFailed(
-                            f"the substance builder failed on {in_a_row} rebuilds in a row, one bill at a time: "
-                            "that's the builder or its settings, not the bills, so none is marked and the next run "
-                            f"tries them again. The last error: {one}") from None
-                else:
-                    built += 1
-                    in_a_row = 0
-            if not built:
-                raise StepFailed(
-                    f"the substance builder failed on every rebuild of its batch ({len(bills)}), one bill at a time: "
-                    "none is marked, and the next run tries them again. The last error: "
-                    f"{failed[-1][1]}") from None
-            for bill, why in failed:  # others of the batch built: these bills are the problem
-                metadata_file = self.workspace / bill / "metadata.json"
-                print(f"   ❌ {bill}: its rebuild failed; its old substance.jsonl stays, and it isn't rebuilt "
-                      "again for this token")
-                _set_processing(metadata_file, **{REBUILD_FAILED_KEY: self.token_for(metadata_file)})
-                self.rebuild_failed.append((bill, why))
+                            f"the substance builder failed on {bill} alone, and on {len(tried)} other bills of its "
+                            f"session ({', '.join(tried)}) too: that's the builder or its settings, not the bills, so "
+                            f"none is marked and the next run tries them again. The last error: {c}") from None
+                    continue
+            self.last_built[(st, sess)] = control  # it builds: the next failure's control, with no search
+            return
+        raise StepFailed(f"the substance builder failed on {bill} alone, and its session has no other bill that builds "
+                         f"({', '.join(tried) or 'none to try'}), so it isn't marked and extract stops. The error: {why}")
 
     def _flush_touched(self):
         groups = collections.defaultdict(list)
@@ -312,6 +356,8 @@ class TwoBranch:
         for bill in self.touched:
             self.stamps.pop(bill, None)
             self.view.release(bill, self.scratch)
+            st, sess, _ = BILL_RE.match(bill).groups()
+            self.last_built[(st, sess)] = bill
         self.touched = []
 
     def _flush(self, groups):
@@ -333,12 +379,12 @@ class TwoBranch:
                     shutil.copyfile(src, self.workspace / f"country:us/state:{st}/sessions/{sess}/bills/{name}" / "substance.jsonl")
             self.counts["substance_written"] += len(self.touched)
 
-    def build(self, out: Path, st: str, sess: str, names: List[str]):
+    def build(self, out: Path, st: str, sess: str, names: List[str], files_root: Optional[Path] = None):
         bills = out / f"{st}-{sess}.bills"
         bills.write_text("".join(f"{n}\n" for n in names), encoding="utf-8")
         cmd = [BUILDER_PYTHON, "-I", str(SUBSTANCE / "build.py"), st, "--repo", str(self.workspace),
                "--out", str(out / f"{st}-{sess}"), "--session", sess, "--originals-on", "files",
-               "--files-root", str(self.scratch), "--bills", str(bills), "--carry-over"]
+               "--files-root", str(files_root or self.scratch), "--bills", str(bills), "--carry-over"]
         if self.made_by:
             cmd += ["--made-by", self.made_by]
         r = subprocess.run(cmd, capture_output=True, text=True)

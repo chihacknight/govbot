@@ -807,9 +807,9 @@ class EndToEnd(unittest.TestCase):
         hb2 = self.processing("HB2")
         self.assertIn("text_extraction_latest_update", hb2)  # HB2's work is saved
         self.assertEqual(hb2["substance_rebuild"], "fl:t1")  # extracted under the new token: no rebuild needed
-        # HB1 was its batch's only rebuild: nothing else built, so it isn't marked (review of #645, 10)
-        self.assertIn("failed on every rebuild of its batch (1)", out)
-        self.assertNotIn("substance_rebuild_failed", self.processing("HB1"))
+        # HB1 was its batch's only rebuild: HB2, built this run, is the control; it builds, so HB1 is marked
+        self.assertIn("Checking the builder on HB2 (a control build: nothing is committed)", out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild_failed"], "fl:t1")
 
     def test_an_unavailable_bill_is_rebuilt_without_retrying_its_download(self):
         self.ok(self.extract(**self.tokens()))
@@ -915,9 +915,28 @@ class EndToEnd(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
         self.assertIn("building them one at a time", out)
-        self.assertIn("::error::Extraction stopped: the substance builder failed on every rebuild of its batch (2)", out)
+        self.assertIn("Checking the builder on", out)  # the other bill, the control, fails too
+        self.assertIn("::error::Extraction stopped: the substance builder failed on", out)
+        self.assertIn("its session has no other bill that builds", out)
         self.assertNotIn("its rebuild failed", out)
         self.assert_nothing_marked_and_the_next_night_rebuilds_both(env)
+
+    def test_a_broken_bill_alone_in_its_batch_is_marked_after_a_control_build(self):
+        # organiser's review of #645, 13: alone in its batch, a broken bill stopped extract every night
+        self.ok(self.extract(**self.tokens()))
+        main_before = {b: self.repo.show("main", f"{BILLS}/{b}/substance.jsonl") for b in ("HB1", "HB2")}
+        env = self.tokens(fl="t1")
+        rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=self.fails_on("HB1"), **env)
+        self.assertNotEqual(rc, 0, out)  # an error tonight, named
+        self.assertEqual(last.returncode, 0, last.stdout + last.stderr)
+        self.assertIn("Checking the builder on HB2 (a control build: nothing is committed)", out)
+        self.assertIn("HB1: its rebuild failed", out)
+        self.assertIn("HB1 (rebuild)", out)
+        self.assertEqual(self.processing("HB1")["substance_rebuild_failed"], "fl:t1")
+        self.assertEqual(self.repo.show("main", f"{BILLS}/HB1/substance.jsonl"), main_before["HB1"])
+        self.assertEqual(self.processing("HB2")["substance_rebuild"], "fl:t1")  # rebuilt for real, once
+        out = self.ok(self.extract(SUBSTANCE_PYTHON=self.fails_on("HB1"), **env))  # the next night: green
+        self.assertNotIn("rebuilding", out)
 
     def test_a_rebuild_whose_bill_cant_be_read_is_an_error_and_the_rest_are_rebuilt(self):
         # review of #645, 11: one bill's error stopped every rebuild after it, every night
@@ -1105,23 +1124,28 @@ class SkipCheck(unittest.TestCase):
 
 
 class RebuildOneByOne(unittest.TestCase):
-    """TwoBranch.flush rebuilding a failed batch one bill at a time (review of #645, 10), with a stand-in build."""
+    """TwoBranch.flush rebuilding a failed batch one bill at a time, with control builds (review of #645, 10 and
+    13), and a stand-in builder."""
 
-    def flush(self, fails, n=5):
+    def flush(self, fails, n=5, batch=None):
+        """n bills in one session; `batch` (numbers, default all) fails as a batch and is rebuilt one by one. The
+        builder fails on any bill in `fails` ("all": every bill). Returns (stopped, built alone, controls, marked)."""
         from utils import two_branch as tb
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         ws = Path(tmp.name)
-        bills = [f"{BILLS}/HB{i}" for i in range(1, n + 1)]
-        for b in bills:
-            write(ws / b / "metadata.json", json.dumps({"_processing": {}}))
-        tried = []
+        names = [f"HB{i}" for i in range(1, n + 1)]
+        for b in names:
+            write(ws / BILLS / b / "metadata.json", json.dumps({"_processing": {}}))
+        built, controls = [], []
+        broken = lambda name: fails == "all" or name in fails
 
         class Stub(tb.TwoBranch):
             def __init__(self):  # no view, no builder: only what flush uses
                 self.workspace, self.scratch, self.isolate = ws, ws / "scratch", True
-                self.touched, self.stamps, self.rebuild_failed = list(bills), {}, []
-                self.view = type("View", (), {"release": lambda *a: None})()
+                self.touched = [f"{BILLS}/HB{i}" for i in (batch or range(1, n + 1))]
+                self.stamps, self.rebuild_failed, self.last_built, self.control_failed = {}, [], {}, set()
+                self.view = type("View", (), {"release": lambda *a: None, "materialize": lambda *a: None})()
 
             def token_for(self, metadata_file):
                 return "fl:t1"
@@ -1129,10 +1153,17 @@ class RebuildOneByOne(unittest.TestCase):
             def _flush_touched(self):
                 if len(self.touched) > 1:
                     raise tb.BuildFailed("the batch failed")
-                tried.append(self.touched[0].rsplit("/", 1)[1])
-                if tried[-1] in fails:
-                    raise tb.BuildFailed(f"{tried[-1]} failed")
+                name = self.touched[0].rsplit("/", 1)[1]
+                if broken(name):
+                    raise tb.BuildFailed(f"{name} failed")
+                built.append(name)
+                self.last_built[(ST, SESS)] = self.touched[0]
                 self.touched = []
+
+            def build(self, out, st, sess, names_, files_root=None):  # control builds only
+                controls.append(names_[0])
+                if broken(names_[0]):
+                    raise tb.BuildFailed(f"{names_[0]} failed")
 
         tw = Stub()
         try:
@@ -1141,32 +1172,39 @@ class RebuildOneByOne(unittest.TestCase):
         except tb.StepFailed as e:
             self.assertNotIsInstance(e, tb.BuildFailed)
             stopped = str(e)
-        marked = [b.rsplit("/", 1)[1] for b in bills
-                  if "substance_rebuild_failed" in json.loads((ws / b / "metadata.json").read_text())["_processing"]]
-        return stopped, tried, marked, [b.rsplit("/", 1)[1] for b, _ in tw.rebuild_failed]
+        marked = [b for b in names
+                  if "substance_rebuild_failed" in json.loads((ws / BILLS / b / "metadata.json").read_text())["_processing"]]
+        self.assertEqual(marked, sorted((b.rsplit("/", 1)[1] for b, _ in tw.rebuild_failed), key=names.index))
+        return stopped, built, controls, marked
 
-    def test_three_failures_in_a_row_stop_and_mark_nothing(self):
-        stopped, tried, marked, failed = self.flush({"HB1", "HB2", "HB3"})
-        self.assertIn("failed on 3 rebuilds in a row", stopped)
-        self.assertEqual(tried, ["HB1", "HB2", "HB3"])  # HB4 and HB5 left for the next run
-        self.assertEqual((marked, failed), ([], []))
-
-    def test_a_run_of_three_after_a_build_still_stops_and_marks_nothing(self):
-        stopped, tried, marked, failed = self.flush({"HB2", "HB3", "HB4"})
-        self.assertIn("failed on 3 rebuilds in a row", stopped)
-        self.assertEqual((marked, failed), ([], []))  # not even HB2, the first of the run
-
-    def test_bills_are_marked_when_others_of_their_batch_build(self):
-        stopped, tried, marked, failed = self.flush({"HB2", "HB4", "HB5"})
+    def test_a_broken_bill_alone_in_its_batch_is_marked(self):
+        stopped, built, controls, marked = self.flush({"HB1"}, n=3, batch=[1])
         self.assertIsNone(stopped)
-        self.assertEqual(tried, ["HB1", "HB2", "HB3", "HB4", "HB5"])
-        self.assertEqual(marked, ["HB2", "HB4", "HB5"])
-        self.assertEqual(failed, ["HB2", "HB4", "HB5"])
+        self.assertEqual(len(controls), 1)  # one other bill of the session builds
+        self.assertEqual(marked, ["HB1"])
 
-    def test_a_batch_where_nothing_builds_stops_and_marks_nothing(self):
-        stopped, tried, marked, failed = self.flush({"HB1", "HB2"}, n=2)
-        self.assertIn("failed on every rebuild of its batch (2)", stopped)
-        self.assertEqual((marked, failed), ([], []))
+    def test_three_broken_neighbours_are_marked_and_the_bills_after_them_build(self):
+        stopped, built, controls, marked = self.flush({"HB1", "HB2", "HB3"})
+        self.assertIsNone(stopped)
+        self.assertEqual(marked, ["HB1", "HB2", "HB3"])
+        self.assertEqual(built, ["HB4", "HB5"])
+        self.assertLessEqual(len(controls), 5)  # a control that builds is used again: no new search
+
+    def test_the_last_bill_built_is_the_control(self):
+        stopped, built, controls, marked = self.flush({"HB3"})
+        self.assertEqual(controls, ["HB2"])
+        self.assertEqual(marked, ["HB3"])
+
+    def test_a_builder_that_always_fails_stops_and_marks_nothing(self):
+        stopped, built, controls, marked = self.flush("all")
+        self.assertIn("failed on " + BILLS + "/HB1 alone, and on 3 other bills of its session", stopped)
+        self.assertEqual(len(controls), 3)
+        self.assertEqual((built, marked), ([], []))
+
+    def test_a_bill_with_no_other_bill_to_check_on_stops_and_marks_nothing(self):
+        stopped, built, controls, marked = self.flush({"HB1"}, n=1)
+        self.assertIn("its session has no other bill that builds (none to try)", stopped)
+        self.assertEqual(marked, [])
 
 
 class RebuildTokens(unittest.TestCase):
