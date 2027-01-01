@@ -788,7 +788,7 @@ class BuiltRepoSettings(RepoCase):
         make_bill(self.repo, st, sess, "B1", with_text=False)
         d = f"{self.repo}/country:us/state:{st}/sessions/{sess}/bills/B1"
         md = json.load(open(f"{d}/metadata.json"))
-        link = lambda i, ext="pdf": [{"url": f"https://example.org/{st}/{i}.{ext}", "media_type": "application/pdf"}]
+        link = lambda i: [{"url": f"https://example.org/{st}/{i}.pdf", "media_type": "application/pdf"}]
         md["versions"] = [{"note": n, "date": "", "links": link(f"v{i}")} for i, n in enumerate(versions)]
         md["documents"] = [{"note": n, "date": "", "links": link(f"d{i}")} for i, n in enumerate(documents)]
         md.update(fields)
@@ -840,6 +840,10 @@ class BuiltRepoSettings(RepoCase):
         self.assertEqual({c["code"] for c in text["caveats"]} & {"page_text_mixed_in", "deleted_words_unmarked"},
                          {"page_text_mixed_in", "deleted_words_unmarked"})
         self.assertIn("class 'scstrike'", text["state_note"])
+        # amended printed versions are bill text, and reports are journal entries: neither is "none for this bill"
+        for src in ("amendment_text", "committee_report"):
+            st = next(l for l in ls if l["source"] == src)
+            self.assertEqual((st["status"], st["where_to_get_it"].split(" (")[0]), ("not_collected", "House/Senate Journal HTML"), src)
 
     def test_ms_committee_names_are_not_subjects_and_amendments_are_not_bill_text(self):
         ls = self.assert_sorted("ms", "20262E", versions=[
@@ -873,6 +877,14 @@ class BuiltRepoSettings(RepoCase):
             documents=[("LD 1 SP 8 - Fiscal Note", "fiscal_note"), ("Amendment C-A (H-843) - Fiscal Note", "fiscal_note"),
                        ("Fiscal Status - Fiscal Note", "fiscal_note")])
 
+    def test_me_bill_without_a_fiscal_note_or_report_document(self):
+        # fiscal notes are collected (as links), so a bill without one has none; reports are only action text
+        self.one_bill("me", "133", versions=["LD 17 HP 10"])
+        commit_all(self.repo)
+        ls = self.sorted_lines("me", "133")
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        self.assertEqual((status["fiscal_note"], status["committee_report"]), ("none_for_this_bill", "not_collected"))
+
     def test_nv_long_title_amendments_and_work_sessions(self):
         ls = self.assert_sorted("nv", "84", versions=[
             ("As Introduced", "pdf_text"), ("Reprint 1", "pdf_text"), ("As Enrolled", "pdf_text"),
@@ -883,6 +895,12 @@ class BuiltRepoSettings(RepoCase):
                        ("AB4 Support Letter - submitted by someone", None)],
             other_titles=[{"title": "AN ACT relating to legislative records; ...", "note": ""}])
         self.assertEqual([l["label"] for l in ls if l["source"] == "state_title"], ["one-line summary", "long title"])
+        # the work session document with amendments is also the committee's record of the work session
+        inside = [l for l in ls if l["source"] == "committee_report" and l["label"].startswith("the committee's work session")]
+        self.assertEqual([(l["status"], l["state_note"]) for l in inside],
+                         [("link_only", "inside the document 'AB 5 Work Session Document with Amendments'")])
+        notes = [l["state_note"] or "" for l in ls if l["label"] in ("AB3 Work Session Document", "AB 5 Work Session Document with Amendments")]
+        self.assertTrue(len(notes) == 2 and all("free Nevada Legislature account" in n for n in notes), notes)
 
     def test_ok_amendments_but_not_substitutes(self):
         self.assert_sorted("ok", "2027", versions=[
@@ -908,6 +926,25 @@ class BuiltRepoSettings(RepoCase):
             citations=[{"citation": "53G-8-203", "citation_type": "proposed", "publication": "Utah Code"}])
         cites = [l for l in ls if l["source"] == "state_statutes"]
         self.assertEqual([(l["status"], l["items"]) for l in cites], [("have", ["53G-8-203"])])
+
+    def test_ut_xml_text_says_deleted_words_run_together(self):
+        # Utah's XML marks deletions with ea="erase", which the builder's check doesn't see: the settings say it as a code
+        d = self.one_bill("ut", "2027")
+        md = json.load(open(f"{d}/metadata.json"))
+        url = "https://le.utah.gov/Session/2027/bills/static/HB0136.xml"
+        md["versions"] = [{"note": "Substitute #4", "date": "", "links": [{"url": url, "media_type": "text/xml"}]}]
+        write(f"{d}/metadata.json", json.dumps(md))
+        write(f"{d}/files/HB0136_Substitute_4.xml", '<bill><amend anum="0" ea="erase">fifty</amend>'
+              '<amend anum="0" ea="amend">sixty</amend> days</bill>')
+        write(f"{d}/files/HB0136_Substitute_4_extracted.txt", "Extracted With: BeautifulSoup html.parser\n\n" + "=" * 80
+              + "\n\n" + "The board shall act within fifty sixty days. " * 20)
+        commit_all(self.repo)
+        ls = self.sorted_lines("ut", "2027")
+        text = next(l for l in ls if l["source"] == "state_text")
+        self.assertEqual((text["status"], text["read_from"]), ("have", "xml"))
+        self.assertEqual([c["code"] for c in text["caveats"]].count("deleted_words_unmarked"), 1)
+        self.assertIn('ea="erase"', text["state_note"])
+        self.assertNotIn("no caveat", text["state_note"])
 
 
 if __name__ == "__main__":

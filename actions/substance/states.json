@@ -778,7 +778,11 @@
    "title": {
     "source": "state_title",
     "label": "one-line summary",
-    "note": "Nevada's title is the one-line summary from the bill's page, with its BDR number. The long title ('AN ACT relating to ...') is the 'long title' line."
+    "note": "Nevada's title is the one-line summary from the bill's page, with its BDR number. Where OpenStates has the long title ('AN ACT relating to ...'), it is the 'long title' line."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
    },
    "other_titles": {
     "source": "state_title",
@@ -799,12 +803,19 @@
    {
     "match": "Work Session Document.*Amendment",
     "source": "amendment_summary",
-    "label_note": "the committee's work session document, which sets out the amendments it considered"
+    "label_note": "the committee's work session document, which sets out the amendments it considered; its link needs a sign-in with a free Nevada Legislature account"
    },
    {
     "match": "Work Session Document",
     "source": "committee_report",
-    "label_note": "the committee's work session document"
+    "label_note": "the committee's work session document; its link needs a sign-in with a free Nevada Legislature account"
+   }
+  ],
+  "also_inside": [
+   {
+    "document_match": "Work Session Document.*Amendment",
+    "source": "committee_report",
+    "label": "the committee's work session document (the same PDF as the amendment summary)"
    }
   ]
  },
@@ -816,6 +827,10 @@
     "source": "state_title",
     "label": "catchline",
     "note": "Oklahoma's title is a list of subject catchlines ('Crimes and punishments; ...; effective date.'), not the act's title, which is only in the PDF."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
    }
   },
   "version_sources": [
@@ -840,6 +855,10 @@
     "label": "subject label",
     "note": "South Carolina's title is the short label the bill's page shows as 'Summary:' (e.g. 'Homestead Exemption'), not the bill's own title. The long title is in the 'long title' line."
    },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
    "abstracts": {
     "source": "state_title",
     "label": "long title"
@@ -853,7 +872,7 @@
    ]
   },
   "text_notes": {
-   "html": "Each version's text starts with words from South Carolina's web page, before the bill's own: its heading, the legend 'Indicates Matter Stricken / Indicates New Matter', and often the bill's status sheet (sponsors, the 'Summary:' label, the history of actions, the list of versions). Every page also carries the style for struck-through words, so every version is marked as having deleted words ('deleted_words_unmarked'), even one that deletes none. In the original, the deleted words are the spans with class 'scstrike'."
+   "html": "Each version's text starts with words from South Carolina's web page, before the bill's own: its heading, the legend 'Indicates Matter Stricken / Indicates New Matter', and often the bill's status sheet (sponsors, the 'Summary:' label, the history of actions, the list of versions). The legend's struck-through words are on every page, so every version is marked as having deleted words ('deleted_words_unmarked'), even one that deletes none. In the original, the deleted words are the spans with class 'scstrike' (some pages' styles also define 'scstrikered' and other coloured strike classes)."
   }
  },
  "ut": {
@@ -903,8 +922,13 @@
     "source": "committee_report"
    }
   ],
+  "text_caveats": {
+   "xml": [
+    "deleted_words_unmarked"
+   ]
+  },
   "text_notes": {
-   "xml": "Utah marks the words a bill deletes with ea=\"erase\" on an <amend> element, and new words with ea=\"amend\". govbot's check for deleted words doesn't look for these marks, so this text has deleted and new words run together with no caveat saying so. Read the original to tell them apart."
+   "xml": "Utah marks the words a bill deletes with ea=\"erase\" on an <amend> element, and new words with ea=\"amend\". govbot's check for deleted words doesn't look for these marks, so every XML version is marked as having deleted and new words run together ('deleted_words_unmarked'), even one that deletes none. Read the original to tell them apart."
   }
  }
 }

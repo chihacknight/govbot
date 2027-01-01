@@ -246,8 +246,8 @@ me,state_tags,yes,unsure,html,most (~86%),yes,subject,OpenStates subject,no,
 me,state_statutes,yes,legislature,html,enacted only,no,,"display_ps.asp ""Affected Statute Titles and Sections"" table (https://legislature.maine.gov/legis/bills/display_ps.asp?LD=1&snum=132)",no,
 me,state_summary,yes,nonpartisan_staff,pdf,most (~95%),no,,PDF only,yes,
 me,sponsor_statement,unsure,sponsor,pdf,unsure,no,,,no,
-me,fiscal_note,yes,fiscal_office,html; pdf,most (~70%),pdf_link_only,"documents (""<version> - Fiscal Note"", classification fiscal-note)",/legis/bills/bills_132nd/fiscalnotes/FN{ld4}{nn}.htm,no,
-me,committee_report,yes,committee,html,bills out of committee,partly,"actions (""Reported Out - OTP-AM"")","display_ps.asp ""Status in Committee"" / ""Divided Reports""",no,
+me,fiscal_note,yes,fiscal_office,html; pdf,most (~70%),yes,"documents (""<version> - Fiscal Note"", classification fiscal-note)",/legis/bills/bills_132nd/fiscalnotes/FN{ld4}{nn}.htm,no,
+me,committee_report,yes,committee,html,bills out of committee,no,"actions (""Reported Out - OTP-AM"")","display_ps.asp ""Status in Committee"" / ""Divided Reports""",no,
 me,state_text,no,legislature,n/a,,no,,,no,
 me,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,
 me,amendment_text,yes,legislature,pdf,some,yes,"versions (classification amendment, note ""Amendment C-A (S-9)"")",PDF only,no,amendments are stored as `versions`
@@ -302,7 +302,7 @@ ms,state_statutes,yes,legislature,xml,every bill that touches the Code,no,,bill 
 ms,state_summary,yes,legislature,pdf,"some (the bills the House passed that week that it highlights: ~14 named in the week of Feb 9, 2026; 6 weeks posted for 2026)",no,,PDF only,no,"a weekly House newsletter (highlights of passed bills, plus visiting groups), not a per-bill staff summary; no 'prepared by' line"
 ms,sponsor_statement,no,n/a,n/a,,no,,,no,
 ms,fiscal_note,yes,fiscal_office,pdf,some (where FISCALNOTEFLAG = Y),no,,PDF only,no,"The XML always carries a <FISCALNOTEPATH>, even when <FISCALNOTEFLAG> is N (no note)."
-ms,committee_report,yes,committee,html; pdf,some (bills sent to conference),no,,bill XML <CONFRPTS><CR_OTHER> /documents/2026/html/cr/{HB1900}CR.htm,no,
+ms,committee_report,yes,committee,html; pdf,some (bills sent to conference),no,,bill XML <CONFRPTS><CR_OTHER> /documents/2026/html/cr/{HB1900}CR.htm,no,the governor's veto messages (documents 'Veto ...') are left out by govbot's settings; they aren't committee reports
 ms,state_text,yes,legislature,html,"every bill, every version",yes,versions (text/html),OpenStates versions (text/html) /documents/2026/html/{HB}/{range}/{HB0001}{IN|PS|SG}.htm,no,'Current version' duplicates one of the other versions.
 ms,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
 ms,amendment_text,yes,legislature,html; pdf,amended bills,yes,"versions ('Committee Amendment No 1 (Adopted) (Voice Vote)', 'Amendment Report for House Bill No. 1900'; text/html + pdf)","OpenStates versions (amendment HTML, from bill XML <HAM>/<SAM>/<AMRPT>)",no,
@@ -316,7 +316,7 @@ mt,fiscal_note,yes,agency,pdf,"some (bills flagged fiscalNote: 733 of 1,759 numb
 mt,committee_report,yes,committee,pdf,"bills heard in committee (minutes filed per meeting, not per bill)",no,,PDF only: https://api-public.legmt.gov/docs/v1/documents/getMeetingMinutes?legislatureOrdinal=69&committeeType=STANDING&committeeTypeCode=ST&committeeCode={code}&chamber={HOUSE|SENATE}&meetingDateTime={iso} -> DocumentLink; meetings from committees/v1/standingCommitteeMeetings/search,no,
 mt,state_text,no,n/a,n/a,n/a,no,,,no,
 mt,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,"`versions` also hold amendments (Amendments-in-Context; govbot's settings file them as amendment text), Legal Review Notes and veto letters (left out by the settings); many identical re-uploads (SB 191: 35 links); dates empty"
-mt,amendment_text,yes,legislature,pdf,bills that were amended,partly,versions (notes '...Amendments-in-Context_final-full/condensed'),"PDF only; metadata JSON at api.legmt.gov/bills/v1/amendments/findByBillId (number, COMMITTEE/FLOOR, version, requester)",no,amendments are filed as `versions` (bill text)
+mt,amendment_text,yes,legislature,pdf,bills that were amended,partly,versions (notes '...Amendments-in-Context_final-full/condensed'),"PDF only; metadata JSON at api.legmt.gov/bills/v1/amendments/findByBillId (number, COMMITTEE/FLOOR, version, requester)",no,amendments are filed as `versions`; govbot's settings file them as amendment text
 mt,amendment_summary,no,n/a,n/a,n/a,no,,,no,
 nc,state_title,yes,legislature,xml; html; pdf,every bill,partly,title (short title only; other_titles 0%),FiledBillsFeed XML <longtitle> (ncleg.gov/Legislation/Bills/FiledBillsFeed/{s}/{H|S}),no,NC `title` is the short title ('Iryna's Law.'); the long 'AN ACT TO ...' title is not stored
 nc,state_tags,yes,nonpartisan_staff,html; xml,every bill,yes,subject,OpenStates subject (bill page 'Keywords:'; keyword RSS),no,each `subject` entry can be several NCGA keywords joined with '; '
@@ -390,7 +390,7 @@ nv,state_statutes,yes,nonpartisan_staff,html,every bill in the session,no,,"Tabl
 nv,state_summary,yes,nonpartisan_staff,html; pdf,every bill,no,,NELIS Overview tab HTML 'Digest' (Bill/FillSelectedBillTab?selectedTab=Overview&billKey={key}),no,
 nv,sponsor_statement,no,sponsor,n/a,some,no,documents (exhibit notes '... submitted by <name>'),,no,not labelled as the sponsor's: match the submitter to the sponsor
 nv,fiscal_note,yes,agency,pdf,some (bills with a fiscal effect),yes,documents ('Fiscal Note: <agency> (<version>)'),PDF only (/Session/{s}/FiscalNotes/{n}.pdf); 'Effect on Local Government / State' flags in Overview HTML,no,"collected since the scraper's fix upstream (#6048, 2026-10-31: it reads the FiscalNotes tab again); nv-84 is the first session scraped with it (AB39 has one); sessions scraped before it have none"
-nv,committee_report,yes,committee,pdf,bills heard in committee,partly,documents ('<bill> Work Session Document'),PDF only (NELIS Exhibits; committee minutes),no,
+nv,committee_report,yes,committee,pdf,bills heard in committee,partly,documents ('<bill> Work Session Document'),PDF only (NELIS Exhibits; committee minutes),no,the Work Session Document links need a sign-in with a free Nevada Legislature account (NLOA); fetched anonymously they return a sign-in notice PDF
 nv,state_text,no,n/a,n/a,n/a,no,,,no,
 nv,pdf_text,yes,legislature,pdf,"every bill, every reprint",yes,versions (application/pdf),PDF only,no,
 nv,amendment_text,yes,legislature,pdf,proposed and adopted amendments,yes,versions ('Amendment N'),PDF only (/Session/{s}/Bills/Amendments/A_{bill}_{n}.pdf),no,amendments are `versions`
@@ -426,7 +426,7 @@ ok,fiscal_note,yes,fiscal_office,pdf,some,no,,PDF only (cf_pdf/{yr} SUPPORT DOCU
 ok,committee_report,yes,committee,pdf,bills out of committee,yes,"documents ('House Committee Report', 'Senate Committee Report', conference reports)",PDF only,no,
 ok,state_text,no,n/a,n/a,n/a,no,,,no,
 ok,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
-ok,amendment_text,yes,legislature,pdf,every amendment offered,yes,"versions (floor amendments, committee substitutes)",PDF only (cf_pdf/{yr} FLOOR AMENDMENTS/...),no,amendments are `versions`
+ok,amendment_text,yes,legislature,pdf,every amendment offered,yes,versions (committee and floor amendments),PDF only (cf_pdf/{yr} FLOOR AMENDMENTS/...),no,amendments are `versions`
 ok,amendment_summary,no,n/a,n/a,n/a,no,,,no,
 or,state_title,yes,legislature,json; pdf,every measure,yes,title (= OData RelatingTo),OData Measures.RelatingTo / RelatingToFull,no,"OR `title` is the relating clause ('Relating to ...; and declaring an emergency.'), short; the one-sentence CatchLine is not stored"
 or,state_tags,no,n/a,n/a,n/a,no,,,no,
@@ -478,10 +478,10 @@ sc,state_statutes,yes,legislature,html; word,every bill,partly,abstracts (long t
 sc,state_summary,no,n/a,n/a,n/a,no,,,no,"the site's 'Legislative Summary' (summary=S) and 'LSA Bill Summary' search options use the short 'Summary:' label (e.g. 'Electrical Utilities'), not a written summary"
 sc,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
 sc,fiscal_note,yes,fiscal_office,pdf,most (one statement per version),no,,PDF only (index https://www.scstatehouse.gov/fiscalimpact.php?type=BILL&session=126&bill_number={n}),no,
-sc,committee_report,yes,committee,html,bills out of committee,partly,"actions (text, e.g. 'Committee report: Favorable with amendment Judiciary')",House/Senate Journal HTML (https://www.scstatehouse.gov/sess126_2025-2026/hj25/{yyyymmdd}.htm),no,"a report is a journal entry (favorable / favorable with amendment / unfavorable) plus the committee amendment's text, not a separate document"
+sc,committee_report,yes,committee,html,bills out of committee,no,"actions (text, e.g. 'Committee report: Favorable with amendment Judiciary')","House/Senate Journal HTML (the day's journal, e.g. https://www.scstatehouse.gov/sess126_2025-2026/hj25/{yyyymmdd}.htm for 2025-2026)",no,"a report is a journal entry (favorable / favorable with amendment / unfavorable) plus the committee amendment's text, not a separate document"
 sc,state_text,yes,legislature,html; word,every bill (every version),yes,versions (text/html every version; .docx for the current 'Filed' text),OpenStates versions (HTML),no,redline in HTML classes scstrike/scstrikered (deleted) and scinsert/scinsertblue (added); our extracted .txt keeps struck words unmarked
 sc,pdf_text,no,n/a,n/a,n/a,no,,,no,
-sc,amendment_text,yes,legislature,html; word,amended bills,partly,"versions (amended printed versions, dated notes like '04/03/2025-A')",House/Senate Journal HTML for each amendment's text; amended versions under /sess126_2025-2026/prever/,no,some amendments show only as 'Amended - Not Printed Bill for the House Amt. No. 1A' versions
+sc,amendment_text,yes,legislature,html; word,amended bills,no,"versions (amended printed versions, dated notes like '04/03/2025-A')",House/Senate Journal HTML (each amendment's text),no,"the amended printed versions (dated notes like '04/03/2025-A') are the whole bill as amended, so they are in the bill text lines; some amendments show only as 'Amended - Not Printed Bill for the House Amt. No. 1A' versions"
 sc,amendment_summary,no,n/a,n/a,n/a,no,,,no,
 sd,state_title,yes,legislature,json,every bill,yes,title,OpenStates title,no,`title` is the API Title ('authorize the provision of ...'): FullTitle without its 'An Act to'
 sd,state_tags,yes,unsure,json,most (~92%),yes,subject,OpenStates subject (API Keywords),no,
@@ -533,7 +533,7 @@ ut,state_statutes,yes,legislature,json; xml,every bill,yes,"citations (82%, type
 ut,state_summary,yes,nonpartisan_staff,json; xml; pdf,every bill,no,abstracts (0%),https://le.utah.gov/data/{session}/{bill}.json fields generalProvisions + highlightedProvisions,no,highlightedProvisions holds markup like <hr><ltbullet>; upstream builds bills from this JSON since 2026-10-27 but skips these fields
 ut,sponsor_statement,no,n/a,n/a,n/a,no,,,no,
 ut,fiscal_note,yes,fiscal_office,html; pdf,most (~99%),yes,"documents (""Fiscal Note"": .fn.html + .fn.pdf)",https://pf.utleg.gov/public-web/sessions/{session}/fiscal-notes/{bill}.fn.html,no,the .fn.html link's media_type is text/xml in our scrape
-ut,committee_report,yes,committee,html; pdf,bills heard in committee,partly,"documents (""House Committee Report"", ""Senate Committee Report"", PDF)",committee minutes HTML from bill JSON agendaList[].minutesURL (e.g. https://le.utah.gov/interim/2026/html/00000767.htm),no,"committee reports are PDF; minutes (HTML) record presenter, motion and vote per bill"
+ut,committee_report,yes,committee,html; pdf,bills heard in committee,partly,"documents (""House Committee Report"", ""Senate Committee Report"", PDF)",committee minutes HTML from bill JSON agendaList[].minutesURL (e.g. https://le.utah.gov/interim/2026/html/00000767.htm),no,"committee reports are PDF; minutes (HTML) record presenter, motion and vote per bill; 'House/Senate Transmittal Letter' documents are left out by govbot's settings; they aren't committee reports"
 ut,state_text,yes,legislature,xml,every bill (every version),yes,versions (text/xml),OpenStates versions (XML),no,"redline: <amend ea=""erase""> deleted vs <amend ea=""amend""> added; our extracted .txt runs them together"
 ut,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
 ut,amendment_text,yes,legislature,pdf; xml,amended bills,yes,"versions (""House Amendment 1"", ""Senate Amendment 1"", ""Amended Excerpts"")",amended bill XML (/bills/amended/AV_*.xml) shows the result; floor amendment documents are PDF only,no,"'Amended <date>' versions are the whole bill as amended (bill text). 'Comparison to Original Bill' / 'Comparison to Sub #n' versions are redline PDFs, not amendments; govbot's settings leave them out"
