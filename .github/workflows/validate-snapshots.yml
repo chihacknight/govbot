@@ -307,6 +307,9 @@ jobs:
       - name: merge_keep_scrape.sh never commits conflict markers (offline, git repos)
         run: bash actions/scrape/test_merge_keep_scrape.sh
 
+      - name: the nightly release is updated in place, with its errors shown (offline, fake gh)
+        run: bash actions/scrape/test_nightly_release.sh
+
   format-snapshots:
     runs-on: ubuntu-latest
     needs: detect-changes

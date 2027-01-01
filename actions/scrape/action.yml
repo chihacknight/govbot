@@ -182,12 +182,44 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
+        TGZ: ${{ github.workspace }}/scrape-snapshot-nightly.tgz
+      # Updates the one `nightly` release in place. It used to delete the release and create it
+      # again, with the delete's error hidden (`2>/dev/null || true`): when a delete failed
+      # (wy-2027, 2026-12-31), the create stopped on "a release with the same tag name already
+      # exists", and the run committed nothing. Now every error shows, and the old asset keeps
+      # serving until the new one is there: the new file goes up as `incoming-<name>`, then the old
+      # asset is deleted and the new one renamed (as release-nightly.yml does for the CLI's
+      # nightly). The tag isn't moved; readers find the asset by the tag's name.
+      # Tested offline by test_nightly_release.sh.
       run: |
-        gh release delete nightly --yes --repo "${{ github.repository }}" 2>/dev/null || true
-        gh release create nightly \
-          --repo "${{ github.repository }}" \
-          --title "Nightly OpenStates scrape" \
-          "${{ github.workspace }}/scrape-snapshot-nightly.tgz"
+        set -euo pipefail
+        name="$(basename "$TGZ")"
+        if ! out="$(gh api "repos/$GH_REPO/releases/tags/nightly" 2>&1)"; then
+          case "$out" in
+            *"HTTP 404"*)
+              gh release create nightly --repo "$GH_REPO" --title "Nightly OpenStates scrape" "$TGZ"
+              exit 0 ;;
+            *) echo "::error::Couldn't read the nightly release: $out"; exit 1 ;;
+          esac
+        fi
+        asset_id() {  # <asset name> -> its id, or nothing
+          gh api "repos/$GH_REPO/releases/tags/nightly" --jq ".assets[] | select(.name==\"$1\") | .id"
+        }
+        # A leftover from a run that stopped mid-swap.
+        left="$(asset_id "incoming-$name")"
+        [ -z "$left" ] || gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
+        mkdir -p "$RUNNER_TEMP/nightly-incoming"
+        cp "$TGZ" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
+        gh release upload nightly --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
+        new="$(asset_id "incoming-$name")"
+        case "$new" in
+          ''|*[!0-9]*) echo "::error::incoming-$name isn't on the nightly release after its upload; the old $name stays"; exit 1 ;;
+        esac
+        old="$(asset_id "$name")"
+        [ -z "$old" ] || gh api -X DELETE "repos/$GH_REPO/releases/assets/$old"
+        gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$name" >/dev/null
+        echo "nightly release updated: $name (asset $new)"
 
     - name: Build archive manifest (immutable)
       if: env.SCRAPE_TARBALL == 'present'
