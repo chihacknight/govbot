@@ -343,32 +343,37 @@ def pdf(url):
     return {"url": url, "media_type": "application/pdf"}
 
 
-def made_up(repo, st, sess, bill, versions=(), documents=(), texts=None, **fields):
+def made_up(repo, st, sess, bill, versions=(), documents=(), texts=None, html=(), **fields):
     """A bill for the new-repo settings: versions and documents by note (links to example.org). texts: {note: text}
-    for the versions whose text govbot holds (a PDF and its extracted text under the extract step's names)."""
+    for the versions whose text govbot holds (the original and its extracted text under the extract step's names);
+    the versions named in html are HTML pages, the rest PDFs."""
     d = f"{repo}/country:us/state:{st}/sessions/{sess}/bills/{bill}"
     os.makedirs(f"{d}/files")
-    vs = [{"note": n, "date": "2027-01-10", "links": [pdf(f"https://example.org/{bill}/v{i}.pdf")]} for i, n in enumerate(versions)]
+    page = lambda u: {"url": u, "media_type": "text/html"}
+    vs = [{"note": n, "date": "2027-01-10", "links": [(page if n in html else pdf)(f"https://example.org/{bill}/v{i}." + ("htm" if n in html else "pdf"))]}
+          for i, n in enumerate(versions)]
     ds = [{"note": n, "date": "2027-01-10", "links": [pdf(f"https://example.org/{bill}/d{i}.pdf")]} for i, n in enumerate(documents)]
     md = {"identifier": bill, "title": f"A made-up bill {bill}", "subject": [], "abstracts": [], "versions": vs, "documents": ds}
     md.update(fields)
     write(f"{d}/metadata.json", json.dumps(md))
     for v in vs:
         if v["note"] in (texts or {}):
-            fn = safe_filename_for_test(v["links"][0]["url"], v["note"])
-            write(f"{d}/files/{fn}", PDF)
-            write(f"{d}/files/{fn[:-4]}_extracted.txt", TEXT.split("=" * 80)[0] + "=" * 80 + "\n\n" + texts[v["note"]] + "\n")
+            ext = "html" if v["note"] in html else "pdf"
+            b = builder()
+            fn = b.safe_filename(v["links"][0]["url"], v["note"], ext)
+            write(f"{d}/files/{fn}", f"<html><body>{texts[v['note']]}</body></html>" if ext == "html" else PDF)
+            write(f"{d}/files/{b.text_name(fn, ext)}", TEXT.split("=" * 80)[0] + "=" * 80 + "\n\n" + texts[v["note"]] + "\n")
 
 
-def safe_filename_for_test(url, note):
-    """The name govbot extract saves a version's PDF under (build.py's safe_filename, which mirrors extract's)."""
-    if "build" not in sys.modules:  # build.py reads sys.argv when imported: give it one with no options
+def builder():
+    """build.py as a module, for its file names (it reads sys.argv when imported: give it one with no options)."""
+    if "build" not in sys.modules:
         argv, sys.argv = sys.argv, ["build.py"]
         try:
             import build  # noqa: F401
         finally:
             sys.argv = argv
-    return sys.modules["build"].safe_filename(url, note, "pdf")
+    return sys.modules["build"]
 
 
 class NewRepoSettings(unittest.TestCase):
@@ -410,7 +415,8 @@ class NewRepoSettings(unittest.TestCase):
             documents=["Witness List", "Committee Meetings", "Conference Committee Members"])
         self.assertEqual(by("state_summary"), [("have", "Act SummaryOpens in a new window")])
         self.assertEqual([s for s, _ in by("amendment_text")], ["have"])
-        self.assertEqual(by("committee_report"), [("not_collected", None)])  # the list pages are left out
+        # the list pages get no line: no document rule files them (a document skip rule works the same as none)
+        self.assertEqual(by("committee_report"), [("not_collected", None)])
         self.assertEqual([s for s, _ in by("pdf_text")], ["link_only"])
 
     def test_vt_weekend_adjournment_resolutions_are_an_expected_repeat(self):
@@ -433,7 +439,7 @@ class NewRepoSettings(unittest.TestCase):
         self.assertEqual(by("state_summary"), [("not_published", None)])
         self.assertIn(("have", "long title ('A BILL to be entitled an Act ...'; OpenStates labels it 'description', but it is not a summary)"),
                       by("state_title"))
-        self.assertEqual(by("state_tags"), [("have", "Georgia Code titles")])
+        self.assertEqual(by("state_tags"), [("have", "Georgia Code titles (the names of the Official Code of Georgia titles the bill touches, not topics)")])
         self.assertEqual([l for _, l in by("fiscal_note")], ["Fiscal Note", "LC 56 0476 Auditor's Certification"])
         self.assertEqual([l for _, l in by("amendment_text")], ["Sen Floor Amend 1 AM 49 0318", "SFA to HB 1020", "HB 1020/SFA"])
         # SCSFA is the Senate committee substitute as floor amended: a whole text of the bill; no Local Ad line
@@ -444,7 +450,7 @@ class NewRepoSettings(unittest.TestCase):
         ls, by = self.run_one(
             "id", "2026", "H0494", versions=["Bill Text", "Amendment", "Engrossment 1"],
             other_titles=[{"note": "short title", "title": "Background checks, hlth and welfare"}],
-            subject=["HEALTH"], documents=["Statement of Purpose / Fiscal Note", "Legislative Co-sponsors"])
+            subject=["HEALTH"], documents=["Statement of Purpose / Fiscal Note", "Legislative Co-sponsors"])  # co-sponsors: no line, with or without the skip rule
         self.assertEqual([l for _, l in by("amendment_text")], ["Amendment"])
         self.assertEqual([l for _, l in by("pdf_text")], ["Bill Text", "Engrossment 1"])
         self.assertEqual(by("sponsor_statement"), [("link_only", "Statement of Purpose / Fiscal Note")])
@@ -469,7 +475,7 @@ class NewRepoSettings(unittest.TestCase):
         ls, by = self.run_one(
             "md", "2026", "HB0012", subject=["Education"],
             versions=["First - Higher Education - Something", "Racial Equity Impact Note"],
-            documents=["Fiscal and Policy Note (Revised)", "Attorney General's Review Letter"])
+            documents=["Fiscal and Policy Note (Revised)", "Attorney General's Review Letter"])  # the AG letter: no line, with or without its skip rule
         self.assertEqual([l for _, l in by("fiscal_note")], ["Fiscal and Policy Note (Revised)"])  # no equity note
         self.assertEqual([l for _, l in by("pdf_text")], ["First - Higher Education - Something"])
         self.assertEqual(by("committee_report"), [("not_collected", None)])
@@ -482,12 +488,14 @@ class NewRepoSettings(unittest.TestCase):
         ls, by = self.run_one(
             "wv", "2026", "HB4005",
             versions=["Introduced Version", "hb4005 s gov am _1 2-27 adopted.htm", "Motion for previous question adopted (Roll No. 705)"],
-            texts={"Introduced Version": page}, subject=["Labor"])
+            texts={"Introduced Version": page}, html={"Introduced Version"}, subject=["Labor"])
         cut = [l for l in ls if l["source"] == "state_summary"]
         self.assertEqual([(l["status"], l["how"]) for l in cut], [("have", "cut_from_text")])
         self.assertEqual(cut[0]["text"], "The purpose of this bill is to clarify youth apprenticeships.")
         self.assertEqual([l for _, l in by("amendment_text")], ["hb4005 s gov am _1 2-27 adopted.htm"])
         self.assertFalse([l for l in ls if "Roll No" in (l["label"] or "")])
+        text = next(l for l in ls if l["source"] == "state_text")  # the HTML page's own text, with the site's menus
+        self.assertIn("page_text_mixed_in", {c["code"] for c in text["caveats"]})
 
     def test_wv_a_text_without_the_note_says_the_pattern_found_nothing(self):
         ls, by = self.run_one("wv", "2026", "HR6", versions=["Introduced Version"],
@@ -498,13 +506,17 @@ class NewRepoSettings(unittest.TestCase):
         ls, by = self.run_one(
             "al", "2026rs", "HB148", subject=["Authorities"],
             abstracts=[{"note": "full subject", "abstract": "Authorities, Boards, & Commissions"}],
-            versions=["Introduced", "Judiciary 1st Substitute", "Orr motion to Adopt - Adopted Roll Call 1246", "Enrolled", "Act 2026-559", ""],
-            documents=["Fiscal Note: Introduced", "Budget Isolation Resolution: x"])
+            versions=["Introduced", "Judiciary 1st Substitute", "Reported Out of Committee House of Origin",
+                      "Orr motion to Adopt - Adopted Roll Call 1246", "Enrolled", "Act 2026-559", ""],
+            documents=["Fiscal Note: Introduced", "Budget Isolation Resolution: x"])  # the BIR: no line, with or without its skip rule
         tags = [l for l in ls if l["source"] == "state_tags"]
         self.assertEqual([(l["status"], l["items"]) for l in tags], [("have", ["Authorities"])])  # the abstract isn't read
         self.assertEqual(by("state_summary"), [("not_collected", None)])
-        self.assertEqual([l for _, l in by("amendment_text")], ["Judiciary 1st Substitute", "Orr motion to Adopt - Adopted Roll Call 1246"])
-        self.assertEqual([l for _, l in by("pdf_text")], ["Introduced", "Enrolled", "Act 2026-559", ""])  # an empty note isn't an amendment
+        # a motion's label doesn't say whether its PDF is an amendment or a substitute: filed as an amendment
+        self.assertEqual([l for _, l in by("amendment_text")], ["Orr motion to Adopt - Adopted Roll Call 1246"])
+        # substitutes are whole texts of the bill; an empty note isn't an amendment
+        self.assertEqual([l for _, l in by("pdf_text")],
+                         ["Introduced", "Judiciary 1st Substitute", "Reported Out of Committee House of Origin", "Enrolled", "Act 2026-559", ""])
         self.assertEqual(by("fiscal_note"), [("link_only", "Fiscal Note: Introduced")])
 
     def test_la_amendments_digests_and_amendment_summaries(self):

@@ -19,7 +19,7 @@ al,fiscal_note,yes,fiscal_office,pdf,some (~44% of 2026rs bills; one per stage),
 al,committee_report,no,n/a,n/a,,no,,,no,
 al,state_text,no,n/a,n/a,,no,,,no,
 al,pdf_text,yes,legislature,pdf,every bill (introduced; engrossed/enrolled when they exist),yes,versions (application/pdf),PDF only,no,
-al,amendment_text,yes,legislature,pdf,every offered/adopted amendment and committee substitute,yes,"versions (note = history matter, e.g. ""Ways and Means Education 1st Amendment"")",PDF only,no,"AL amendments and substitutes are stored as `versions`, not documents."
+al,amendment_text,yes,legislature,pdf,every offered/adopted amendment,yes,"versions (note = history matter, e.g. ""Ways and Means Education 1st Amendment"")",PDF only,no,"AL amendments and substitutes are stored as `versions`, labelled by the floor or committee action (the history matter), not by what the PDF is. Versions whose label says Substitute, ""Reported Out of Committee House of Origin"" / ""... Second House"" and ""Senate Concurs in Conference Committee Report"" are whole substitutes, filed as bill text. ""motion to Adopt"" / ""motion to Table"" labels hold either (in 2026rs, 197 substitutes and 256 amendments), and all are filed as amendments."
 al,amendment_summary,no,n/a,n/a,,no,,,no,
 ar,state_title,yes,legislature,text; html; pdf,every bill,partly,title (= Subtitle),LegislativeMeasures.txt title column (current session) or bill Detail page HTML,no,"AR OpenStates title is the short Subtitle (""TO REDUCE THE INCOME TAX RATES ...""), not the ""AN ACT TO ..."" long title."
 ar,state_tags,no,n/a,n/a,,no,,,no,
@@ -111,7 +111,7 @@ fl,amendment_text,yes,legislature,pdf; html,amended bills,yes,"documents (""<n> 
 fl,amendment_summary,yes,committee,pdf,bills amended in committee,yes,"documents (""Bill Analysis -- ..."")",PDF only,no,"Inside staff analyses (committee substitute ""statement of changes"" / amendments section), not separate documents."
 ga,state_title,yes,legislature,xml; json,every bill,yes,"abstracts (note ""description"" = long title); title (Caption)",OpenStates abstracts,no,"GA `abstracts` is the long title (""A BILL to be entitled an Act to amend ...""), not a summary; `title` is the short Caption."
 ga,state_tags,yes,legislature,xml; json,some (39.6% of 2025-26 bills; 10.8% of 2026 special session),partly,subject,OpenStates subject; SOAP GetTitles,no,"GA subjects are Georgia Code title names, not topics."
-ga,state_statutes,yes,legislature,xml; json; pdf,every bill (named in the long title),no,,"the long title (OpenStates abstracts, note ""description"") names the Code sections; OpenStates subject has Code title names only",no,"Sections only in the long title (""to amend Part 3 of Article 4 of Chapter 11 of Title 16""); OpenStates subject holds Code title names (""LABOR AND INDUSTRIAL RELATIONS""), filed as subjects; citations holds Acts of Georgia numbers (session laws), not Code sections."
+ga,state_statutes,yes,legislature,xml; json; pdf,bills that amend the Official Code of Georgia (named in the long title),no,,"the long title (OpenStates abstracts, note ""description"") names the Code sections; OpenStates subject has Code title names only",no,"Sections only in the long title (""to amend Part 3 of Article 4 of Chapter 11 of Title 16""); OpenStates subject holds Code title names (""LABOR AND INDUSTRIAL RELATIONS""), filed as subjects; citations holds Acts of Georgia numbers (session laws), not Code sections."
 ga,state_summary,no,n/a,n/a,,no,,,no,
 ga,sponsor_statement,no,n/a,n/a,,no,,,no,
 ga,fiscal_note,yes,fiscal_office,pdf,"some bills (66 of 5,480 in 2025_26: fiscal notes, auditor's certifications, actuarial investigations)",yes,"versions (""Fiscal Note"", ""... Auditor's Certification"", ""actuarial investigation"")",PDF only,no,Georgia's fiscal papers are listed among the bill's versions (OpenStates lists no documents for GA); govbot files them as fiscal notes by name.
@@ -214,7 +214,7 @@ la,state_statutes,yes,nonpartisan_staff,html,enacted only,no,,Citator Index to A
 la,state_summary,yes,nonpartisan_staff,pdf,every bill,yes,"documents (""Digest of <bill> <version>"", ""Resume Digest for <bill>"")",PDF only,no,`abstracts` is empty; the digests are linked as PDF documents
 la,sponsor_statement,no,n/a,n/a,,no,,,no,
 la,fiscal_note,yes,fiscal_office,pdf,some,no,,PDF only,no,"scraper skips the ""Notes"" tab"
-la,committee_report,no,n/a,n/a,,no,,,no,
+la,committee_report,yes,committee,pdf,bills that went to a conference committee (55 reports on 51 bills in 2026),no,"versions (""Conference Committee Report, #6194, House Adopted, Senate Adopted"")",PDF only,no,"Louisiana's conference committee reports are collected, but filed as amendment_text lines (a report is the conference's amendments to the bill), so this line says not collected."
 la,state_text,no,legislature,n/a,,no,,,no,
 la,pdf_text,yes,legislature,pdf,every bill,yes,versions (application/pdf),PDF only,no,
 la,amendment_text,yes,legislature,pdf,some,yes,"versions (""House Committee Amendment, #3442, MPC, Adopted"")",PDF only,no,"amendments are stored as `versions`, drafts and adopted alike (upstream classifies them as amendments since 2026-10-30)"
@@ -437,7 +437,7 @@ or,fiscal_note,yes,fiscal_office,pdf; json,bills heard in committee,no,,"PDF via
 or,committee_report,no,n/a,n/a,n/a,no,,,no,
 or,state_text,no,n/a,n/a,n/a,no,,,no,
 or,pdf_text,yes,legislature,pdf,"every measure, every version",yes,versions (application/pdf),PDF only,no,
-or,amendment_text,yes,legislature,pdf,every proposed and adopted committee amendment,yes,"versions (adopted, '<CMTE> Amendment -N'); documents ('<date> Proposed Amendment -N')",PDF only (index: OData CommitteeProposedAmendments.ProposedAmendmentUrl),no,"OData `Meaning` is the status (Proposed/Adopted/Combined), not a description; the scraper keeps Adopted ones (as versions) and Proposed ones (as documents) only, so 'Combined' amendments aren't collected"
+or,amendment_text,yes,legislature,pdf,bills with Adopted or Proposed committee amendments,partly,"versions (adopted, '<CMTE> Amendment -N'); documents ('<date> Proposed Amendment -N')",PDF only (index: OData CommitteeProposedAmendments.ProposedAmendmentUrl),no,"OData `Meaning` is the status (Proposed/Adopted/Combined), not a description; the scraper keeps Adopted ones (as versions) and Proposed ones (as documents) only, so 'Combined' amendments aren't collected"
 or,amendment_summary,yes,nonpartisan_staff,pdf,bills out of committee (measures reported with amendments; adopted amendments only),no,,"PDF only (OData MeasureAnalysisDocuments, DocumentType 'Staff Measure Summary', 'EFFECT OF AMENDMENT' section)",no,one 'EFFECT OF AMENDMENT' section per committee action describes the adopted amendments together (HB 4004 A: -11/-13/-14 as 'The amendment'); proposed amendments that were not adopted get none; footer: 'This summary has not been adopted or officially endorsed by action of the committee.'
 pa,state_title,yes,legislature,xml; html; word; pdf,every bill,yes,title,OpenStates title / Bill History XML <shortTitle>,no,PA `title` is the long 'An Act amending ...' title (the XML calls it shortTitle)
 pa,state_tags,yes,nonpartisan_staff,html,every bill (guess),no,,topic HTML (/legislation/bills/topics/similar-bills-by-topic?...BillNbr={n}),no,
@@ -602,7 +602,7 @@ wv,fiscal_note,yes,unsure,unsure,some (104 of 400 sampled introduced bills are h
 wv,committee_report,unsure,committee,unsure,unsure,no,,,no,
 wv,state_text,yes,legislature,html; word,every bill (every version),yes,"versions (text/html + docx + pdf, 100%)",OpenStates versions (HTML / Word),no,redline as a CSS class with line-through; our extracted .txt keeps struck words unmarked
 wv,pdf_text,yes,legislature,pdf,every bill (every version),yes,versions (application/pdf),,no,
-wv,amendment_text,yes,legislature,html,amended bills (226 bills),yes,versions (notes like 'hb4471 hfa green and anderson 2-19 _1 revised adopted'),OpenStates versions (amendment HTML),no,"amendments (and some roll-call PDFs) are filed as versions, not documents"
+wv,amendment_text,yes,legislature,html,amended bills (226 bills),yes,versions (notes like 'hb4471 hfa green and anderson 2-19 _1 revised adopted'),OpenStates versions (amendment HTML),no,"amendments are filed as versions, not documents; some roll-call PDFs were filed as versions too: govbot leaves them out"
 wv,amendment_summary,no,n/a,n/a,n/a,no,,,no,
 wy,state_title,yes,legislature,json; html; pdf,every bill,yes,other_titles (billTitle 'AN ACT relating to ...'); title = catch title,API billTitle,no,`title` is the catch title; the long title is in other_titles AND in abstracts with note 'digest' (it is not the Bill Digest)
 wy,state_tags,yes,nonpartisan_staff,html,enacted only,no,subject (0%),API summaryHTML 'Subject:' line,no,"a one-sentence description ('Creating the offense of grooming of a minor...'), not a term list"

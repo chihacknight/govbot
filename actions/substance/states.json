@@ -414,7 +414,6 @@
   "document_sources": [
    {
     "match": "^(Witness List|Committee Meetings|Conference Committee Members)$",
-    "source": "committee_report",
     "skip": true,
     "label_note": "pages listing who testified, which committee meetings took the bill up, and who sat on the conference committee: not what the bill says, and the first two are linked on every bill, even when the page is empty. Left out; Vermont's committee reports are in the House and Senate journals, which govbot doesn't collect"
    }
@@ -442,8 +441,7 @@
    },
    "subject": {
     "source": "state_tags",
-    "label": "Georgia Code titles",
-    "note": "the names of the Official Code of Georgia titles the bill touches ('LABOR AND INDUSTRIAL RELATIONS'), not topics"
+    "label": "Georgia Code titles (the names of the Official Code of Georgia titles the bill touches, not topics)"
    }
   },
   "version_sources": [
@@ -453,7 +451,6 @@
    },
    {
     "match": "(?i)^(\\w+ \\d+ )?local ads?$",
-    "source": "pdf_text",
     "skip": true,
     "label_note": "the published notice of intent to introduce a local act, not the bill's text"
    },
@@ -586,7 +583,6 @@
   "version_sources": [
    {
     "match": "\\(Roll No\\. \\d+\\)$",
-    "source": "pdf_text",
     "skip": true,
     "label_note": "a roll-call vote's PDF, not the bill's text (the scraper stopped listing these as versions on 2026-10-30)"
    },
@@ -596,6 +592,14 @@
    }
   ],
   "document_sources": [],
+  "text_caveats": {
+   "html": [
+    "page_text_mixed_in"
+   ]
+  },
+  "text_notes": {
+   "html": "West Virginia's bill-text pages carry the Legislature site's menus around the bill's words. Its amendment pages ('... adopted.htm') usually don't, but the caveat is set on every HTML text, theirs included."
+  },
   "cut_from_text": [
    {
     "source": "state_summary",
@@ -616,11 +620,14 @@
    },
    "subject": {
     "source": "state_tags",
-    "label": "subject category (OpenStates keeps only the part before the first comma or semicolon)",
-    "note": "the full category ('Authorities, Boards, & Commissions') is in OpenStates' abstracts (note 'full subject'), which this line doesn't read yet"
+    "label": "subject category (OpenStates keeps only the part before the first comma or semicolon; the full category isn't read yet)"
    }
   },
   "version_sources": [
+   {
+    "match": "(?i)substitute|^Reported Out of Committee (House of Origin|Second House)$|^Senate Concurs in Conference Committee Report$",
+    "source": "pdf_text"
+   },
    {
     "match": "^(?!(Introduced|Engrossed|Enrolled)$)(?!Act \\d).",
     "source": "amendment_text"
