@@ -516,7 +516,7 @@
     "by_note": {
      "summary": {
       "source": "state_summary",
-      "label": "measure summary (OpenStates drops its plain-language 'Digest' sentence)"
+      "label": "measure summary (OpenStates drops its plain-language 'Digest' sentence; the text keeps Oregon's HTML markup: words in brackets and italics are deleted, words in bold are new)"
      }
     }
    }
@@ -625,7 +625,7 @@
   },
   "version_sources": [
    {
-    "match": "(?i)substitute|^Reported Out of Committee (House of Origin|Second House)$|^Senate Concurs in Conference Committee Report$",
+    "match": "(?i)^(?!.*amendment).*substitute|^Reported Out of Committee (House of Origin|Second House)$|^Senate Concurs in Conference Committee Report$",
     "source": "pdf_text"
    },
    {
@@ -643,7 +643,10 @@
     "skip": true,
     "label_note": "a procedural resolution letting a chamber take up the bill before the budget, not what the bill says"
    }
-  ]
+  ],
+  "text_notes": {
+   "pdf": "A line labelled 'motion to Adopt' or 'motion to Table' may hold a whole substitute of the bill, not an amendment: Alabama labels these PDFs by the floor action, not by what they are."
+  }
  },
  "la": {
   "checked_on": "2026",

@@ -507,16 +507,25 @@ class NewRepoSettings(unittest.TestCase):
             "al", "2026rs", "HB148", subject=["Authorities"],
             abstracts=[{"note": "full subject", "abstract": "Authorities, Boards, & Commissions"}],
             versions=["Introduced", "Judiciary 1st Substitute", "Reported Out of Committee House of Origin",
-                      "Orr motion to Adopt - Adopted Roll Call 1246", "Enrolled", "Act 2026-559", ""],
+                      "Reported Out of Committee Second House", "Senate Concurs in Conference Committee Report",
+                      "Judiciary 1st Amendment to 1st Substitute", "Orr motion to Adopt - Adopted Roll Call 1246", "Enrolled",
+                      "Act 2026-559", ""],
+            texts={"Orr motion to Adopt - Adopted Roll Call 1246": "JUDICIARY SUBSTITUTE TO HB148 OFFERED BY ... " * 4},
             documents=["Fiscal Note: Introduced", "Budget Isolation Resolution: x"])  # the BIR: no line, with or without its skip rule
         tags = [l for l in ls if l["source"] == "state_tags"]
         self.assertEqual([(l["status"], l["items"]) for l in tags], [("have", ["Authorities"])])  # the abstract isn't read
         self.assertEqual(by("state_summary"), [("not_collected", None)])
-        # a motion's label doesn't say whether its PDF is an amendment or a substitute: filed as an amendment
-        self.assertEqual([l for _, l in by("amendment_text")], ["Orr motion to Adopt - Adopted Roll Call 1246"])
+        # an amendment to a substitute is an amendment; a motion's label doesn't say whether its PDF is an amendment or a
+        # substitute: filed as an amendment, with a note saying it may be a substitute
+        self.assertEqual([l for _, l in by("amendment_text")],
+                         ["Judiciary 1st Amendment to 1st Substitute", "Orr motion to Adopt - Adopted Roll Call 1246"])
+        motion = next(l for l in ls if l["label"] == "Orr motion to Adopt - Adopted Roll Call 1246")
+        self.assertIn("may hold a whole substitute", motion["state_note"])
         # substitutes are whole texts of the bill; an empty note isn't an amendment
         self.assertEqual([l for _, l in by("pdf_text")],
-                         ["Introduced", "Judiciary 1st Substitute", "Reported Out of Committee House of Origin", "Enrolled", "Act 2026-559", ""])
+                         ["Introduced", "Judiciary 1st Substitute", "Reported Out of Committee House of Origin",
+                          "Reported Out of Committee Second House", "Senate Concurs in Conference Committee Report", "Enrolled",
+                          "Act 2026-559", ""])
         self.assertEqual(by("fiscal_note"), [("link_only", "Fiscal Note: Introduced")])
 
     def test_la_amendments_digests_and_amendment_summaries(self):
