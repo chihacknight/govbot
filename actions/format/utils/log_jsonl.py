@@ -846,12 +846,12 @@ def _append_votes_at(
     before = len(findings) if findings is not None else 0
     to_add = select_new_votes(existing, taken, new_lines, state, findings=findings)
     if findings is not None and relabelled and to_add:
-        olds = relabelled.get(_bill_path(path))
-        if olds:
-            try:
+        try:
+            olds = relabelled.get(_bill_path(path))
+            if olds:
                 findings += _returned(existing, to_add, olds)
-            except Exception as e:  # a flag only: never stops the night's writes
-                print(f"::warning::{_bill_path(path)}: returned old keys couldn't be checked ({type(e).__name__})")
+        except Exception as e:  # a flag only: never stops the night's writes
+            print(f"::warning::{path}: returned old keys couldn't be checked ({type(e).__name__})")
     if findings:
         bill = _bill_path(path)
         for finding in findings[before:]:

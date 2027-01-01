@@ -848,6 +848,26 @@ class RelabelledKeyReturns(Nights):
         raw = path.read_bytes().split(b"\n")
         self.assertEqual((raw[0], json.loads(raw[1])["old_key"]), (b'{"old_key": "caf\xc3', self.K))
 
+    def test_a_torn_byte_inside_a_string_is_an_unreadable_line_in_both_files(self):
+        # "é" cut to \xc3 inside a key: the line must not read as a pair (a replaced character would make it a
+        # second, different pair, and the relabel tool's strict read would then fail on the file).
+        good = {"path": "country:us/state:nj/sessions/222/bills/S1", "old_key": "Café", "new_key": "Café_2026",
+                "night": "2026-12-01T00:00:00Z"}
+        for name in (G.RENAMES_FILE, G.RETURNS_FILE):
+            with self.subTest(name=name):
+                path = self.repo / ".windycivi" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                torn = (json.dumps(good, ensure_ascii=False, sort_keys=True) + "\n").encode().replace("é".encode(), b"\xc3", 1)
+                path.write_bytes(torn)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    n = G.BillGuards._append_new(path, name, [good], lambda e: (e.get("path"), e.get("old_key"), e.get("new_key")))
+                self.assertIn(f"{name} line 1 doesn't read", out.getvalue())
+                self.assertEqual(n, 1)  # the good pair is appended once, the torn line kept for a person
+                self.assertTrue(path.read_bytes().startswith(torn))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(G.BillGuards._append_new(path, name, [good], lambda e: (e.get("path"), e.get("old_key"), e.get("new_key"))), 0)
+
     def test_a_returns_file_that_cant_be_appended_to_is_a_warning(self):
         self.manifest(self.relabelled())
         real = open

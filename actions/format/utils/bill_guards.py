@@ -377,20 +377,27 @@ class BillGuards:
         """Append the `entries` whose ident(entry) isn't in the file at `path` yet (nor earlier in `entries`); returns
         how many. The file is only appended to. A line that doesn't read (blank, torn, not an object) is skipped with
         a ::warning::, never fatal, and stays for a person to fix. An append after a file that doesn't end in a
-        newline starts on a fresh line, as log_jsonl._append does. A byte that isn't UTF-8 reads as U+FFFD, so only
-        its line is skipped; a file that can't be read or appended to is a ::warning::, and nothing is appended."""
+        newline starts on a fresh line, as log_jsonl._append does. Each line is decoded on its own, strictly: a
+        line with a byte that isn't UTF-8 doesn't read (the relabel tool reads these files strictly too), and only
+        it is skipped. A file that can't be read or appended to is a ::warning::, and nothing is appended."""
         known = set()
         try:
-            text = path.read_bytes().decode("utf-8", errors="replace")
+            data = path.read_bytes()
         except FileNotFoundError:
-            text = ""
+            data = b""
         except OSError as e:
             print(f"::warning::{name} doesn't read ({type(e).__name__}); nothing appended tonight, please fix it")
             return 0
+        rows = data.split(b"\n")
+        if rows and rows[-1] == b"":
+            rows.pop()  # after the final newline
         bad = 0
-        for n, raw in enumerate(_jsonl_rows(text), 1):
+        for n, row in enumerate(rows, 1):
             try:
+                raw = row.decode("utf-8")
                 e = json.loads(raw)
+            except UnicodeDecodeError:
+                raw, e = row.decode("utf-8", errors="replace"), None
             except (ValueError, RecursionError):
                 e = None
             if not isinstance(e, dict):
@@ -410,7 +417,7 @@ class BillGuards:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with open(path, "a", encoding="utf-8") as out:
-                    if text and not text.endswith("\n"):
+                    if data and not data.endswith(b"\n"):
                         out.write("\n")
                     out.writelines(json.dumps(e, ensure_ascii=False, sort_keys=True) + "\n" for e in new)
             except OSError as e:
