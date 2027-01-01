@@ -236,7 +236,7 @@ md,state_statutes,yes,nonpartisan_staff,json; html,"most (2,511 of 2,671 bills)"
 md,state_summary,yes,nonpartisan_staff,json; html; pdf,"every bill (2,671 of 2,671)",no,abstracts (0%),legislation.json Synopsis,no,
 md,sponsor_statement,no,sponsor,n/a,some (when the sponsor files written testimony),no,,,no,
 md,fiscal_note,yes,nonpartisan_staff,pdf,most (~92% of bills),yes,"documents (""Fiscal and Policy Note"", ""Fiscal and Policy Note (Revised)"")",PDF only,no,"The ""Racial Equity Impact Note"" (34 bills) is filed under `versions`, not `documents`."
-md,committee_report,yes,committee,json; pdf,bills out of committee,partly,actions (report action as text),legislation.json ReportActionHouseOfOrigin / ReportActionOppositeHouse + report dates; committee vote sheets PDF only,no,
+md,committee_report,yes,committee,json; pdf,bills out of committee,no,,legislation.json ReportActionHouseOfOrigin / ReportActionOppositeHouse + report dates; committee vote sheets PDF only,no,"Only the report action (""Favorable with Amendments Report by ..."") is collected, as an action in metadata.json; no report document."
 md,state_text,no,legislature,n/a,,no,,,no,
 md,pdf_text,yes,legislature,pdf,"every bill, every reader (first, third, enrolled, chapter)",yes,"versions (application/pdf; notes ""First - <title>"", ""Third - ..."", ""Enrolled - ..."", ""Chapter - ..."")",PDF only,no,
 md,amendment_text,yes,legislature,pdf,amended bills (committee and floor),no,,PDF only (/2026RS/amds/bil_{nnnn}/{BILL}_{id}.pdf),no,

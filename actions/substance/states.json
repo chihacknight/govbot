@@ -541,5 +541,36 @@
     "label_note": "a committee amendment that was proposed and, when OpenStates last read the bill, not adopted (adopted ones are listed as versions)"
    }
   ]
+ },
+ "md": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title (catchline)",
+    "note": "Maryland's title is the catchline ('Higher Education - Student Financial Assistance - ...'); the long title ('FOR the purpose of ...') is only in the bill text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects (subject index)"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Racial Equity Impact Note",
+    "source": "fiscal_note"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal and Policy Note",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "^Attorney General's Review Letter",
+    "skip": true,
+    "why": "the Attorney General's letter on whether the bill is constitutional and legally sufficient: none of govbot's sources fits it"
+   }
+  ]
  }
 }
