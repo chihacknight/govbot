@@ -28,12 +28,12 @@ The documents as the states sent them (PDFs and web pages), and the text read fr
 
 ## Where this data comes from
 
-**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until OpenStates releases the fix.
+**The last scrape of this session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image. Data from earlier scrapes came from OpenStates' own image (see PROVENANCE.md).
 
 - **The fix:** Adds the New Jersey Statutes an enacted law is codified at (the Legislature's Codification column) as the bill's citations.
 - **Its code:** [`tamara-builds/openstates-scrapers` commit `45ae27a50`](https://github.com/tamara-builds/openstates-scrapers/commit/45ae27a505a64bd79915af5b95b06ee75fc5692e) on branch [`fix/nj-codification-citations`](https://github.com/tamara-builds/openstates-scrapers/tree/fix/nj-codification-citations), built on OpenStates' [`1945e4427`](https://github.com/openstates/openstates-scrapers/commit/1945e4427f2e85d610bc7dc9e74adac886e61002).
 - **The image:** `ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:5539e4ab4e79fd75de54847c4b37debc226738f39ddfda9b451dfc890eb1ca1e`
-- **At OpenStates:** not sent yet. This session goes back to OpenStates' own image once the fix is merged and released.
+- **At OpenStates:** not sent yet.
 
 Sources, dates and known gaps: [PROVENANCE.md](PROVENANCE.md).
 

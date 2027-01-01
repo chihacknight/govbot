@@ -226,17 +226,25 @@ def patch_notice(pair):
             links.append(f"{what} [{p[key]}](https://github.com/{repo}/{kind}/{number})")
     fixes = p["fixes"]
     fixes = fixes[0].upper() + fixes[1:] + ("" if fixes[-1] in ".!?" else ".")
+    # A manual session (one last catch-up scrape, then it ends, e.g. nj 221) runs our image once: its earlier
+    # data came from OpenStates' image, and it never goes back to it (review of #676, 1).
+    manual = pair["schedule"] == "manual"
+    if manual:
+        lead = ("**The last scrape of this session runs govbot's fix of the OpenStates scraper**, not OpenStates' own "
+                "image. Data from earlier scrapes came from OpenStates' own image (see PROVENANCE.md).")
+    else:
+        lead = ("**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until "
+                "OpenStates releases the fix.")
+    back = "" if manual else " This session goes back to OpenStates' own image once the fix is merged and released."
     return (
         "## Where this data comes from\n\n"
-        "**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until "
-        "OpenStates releases the fix.\n\n"
+        f"{lead}\n\n"
         f"- **The fix:** {fixes}\n"
         f"- **Its code:** [`{fork}` commit `{fix[:9]}`](https://github.com/{fork}/commit/{fix}) on branch "
         f"[`{branch}`](https://github.com/{fork}/tree/{branch}), built on "
         f"OpenStates' [`{base[:9]}`](https://github.com/openstates/openstates-scrapers/commit/{base}).\n"
         f"- **The image:** `{pair['settings']['docker_image']}`\n"
-        f"- **At OpenStates:** {', '.join(links) if links else 'not sent yet'}. This session goes back to "
-        "OpenStates' own image once the fix is merged and released.\n\n"
+        f"- **At OpenStates:** {', '.join(links) if links else 'not sent yet'}.{back}\n\n"
         "Sources, dates and known gaps: [PROVENANCE.md](PROVENANCE.md).")
 
 

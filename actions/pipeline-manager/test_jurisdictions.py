@@ -647,6 +647,17 @@ class Patches(unittest.TestCase):
                       "(https://github.com/tamara-builds/openstates-scrapers/commit/1a2b3c4d5)", text)
         self.assertIn("/openstates-scrapers/tree/fix/nj-codification-citations)", text)
 
+    def test_a_manual_sessions_notice_names_its_last_scrape(self):
+        # Review of #676, 1: a manual session (nj 221) runs our image for its last scrape only, and never goes back.
+        manual = self.readme(self.pair(self.tx(self.entry(), schedule="manual")))
+        self.assertIn("**The last scrape of this session runs govbot's fix of the OpenStates scraper**", manual)
+        self.assertIn("Data from earlier scrapes came from OpenStates' own image (see PROVENANCE.md).", manual)
+        self.assertIn("**At OpenStates:** not sent yet.\n", manual)
+        self.assertNotIn("goes back to", manual)
+        daily = self.readme(self.pair(self.tx(self.entry())))
+        self.assertIn("**This session runs govbot's fix of the OpenStates scraper**", daily)
+        self.assertIn("goes back to OpenStates' own image once the fix is merged and released.", daily)
+
     def test_unquoted_values_are_refused(self):
         import datetime
         for over in ({"since": datetime.date(2027, 1, 2)}, {"base_upstream": 1234567}, {"fix_commit": 1234567}):

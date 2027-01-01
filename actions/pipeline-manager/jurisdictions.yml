@@ -652,8 +652,11 @@ states:
       # newer actions and OpenStates lists 332 we never had. No `seed: true`: no old data repo
       # holds 221. Seeded by hand after apply and before its run, from the completeness audit's
       # restore (nj-legislation's raw scrapes with first_seen filled in), as MA's seed was.
-      # Its last scrape runs our NJ fix, as 222 does (same image and fix; on OpenStates' image it
-      # gets no codification cites, 542 to collect). Still manual: that one run is started by hand.
+      # Its last scrape runs our NJ fix, as 222 does: the same image (OpenStates' image of upstream
+      # eb7fcdccb + scrapers/nj/bills.py from fix_commit; the fix was written on 1945e4427, and nothing
+      # under scrapers/nj/ changed between them). On OpenStates' image it gets no codification cites
+      # (at most 542: 540 bills have an "Approved P.L." action). Still manual: that one run is started
+      # by hand. This entry (and its auditor items) leaves with 221's archive step, soon after that run.
       docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:5539e4ab4e79fd75de54847c4b37debc226738f39ddfda9b451dfc890eb1ca1e
       patch:
         stage: running-patched
