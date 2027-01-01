@@ -393,10 +393,17 @@ plus the vote's own day (`added_day`, NJ 2026-12: `…_SLA` became `…_SLA_2026
 or corrected in the same motion and chamber) or plus a separated part (`added_part`, PR 2026-12-29:
 `…#29083` became `…#29083-0003`, the vote identical), when the old key is gone from that night's whole
 scrape. It is logged as a new vote like any other key (readers read it twice), noted as `likely_rename`
-there (with a count per rule per night), and kept in `.windycivi/vote_key_renames.jsonl`: one line per pair
-(`path`, `bill`, `session`, `old_key`, `new_key`, `rule`, `vote` = `identical` or `differs`, `night` in UTC,
-`old_ids` = every id under the old key, `new_id`, `state`), never capped, expired or removed, for a one-time
-relabel of the log; a pair is pending until the relabel lists it in `.windycivi/relabels/`. Otherwise the same
+there (with one summary entry per night: `more` beyond the 50 listed, and `by_rule`), and kept in `.windycivi/vote_key_renames.jsonl`: one line per pair
+(`path`, `bill`, `session`, `old_key`, `new_key`, `new_keys`, `rule`, `vote`, `night` = the scrape's commit
+time as `YYYY-MM-DDTHH:MM:SSZ`, `old_ids` = every id under the old key, `new_id`, `state`), never capped, expired
+or removed, for a one-time relabel of the log; a pair is pending until the relabel lists its (`path`, `old_key`,
+`new_key`) in `.windycivi/relabels/`. `vote` is `identical`, `differs`, or `ambiguous`: two or more of that
+night's new keys could each be the old vote renamed but for the other (NJ's A4071 upper: `…_3RDG_FINAL_PASSAGE`
+became both `…_2026-03-23` and `…_2026-03-23_2`, identical). An ambiguous pair has one line per candidate, each
+listing every candidate in `new_keys` (otherwise `new_keys` is `[new_key]`); the relabel leaves them alone, and a
+person decides which is the old vote and which a second roll call. The new line is the first line under
+`new_key` with that `night` as its `first_seen`; `new_id` is only a hint, since main's ids leave the key out and
+a new line's id can equal an old one's (36 of NJ 222's pairs). Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
 committee vote and the floor vote one id; the day, not the time, since Congress corrected a

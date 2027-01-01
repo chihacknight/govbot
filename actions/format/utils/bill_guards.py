@@ -27,12 +27,15 @@ return a bill with a field empty that was filled the night before. Two guards:
     would otherwise commit thousands). Readers count votes
     by dedupe_key, so either one miscounts until the rule learns the new keys.
     A "likely_rename" (NJ's dated keys, PR's "-000N": log_jsonl._likely_rename) has
-    its own kind there, with one {"kind", "rule", "count"} entry per rule per night,
+    its own kind there, with one {"kind", "more", "by_rule"} entry per night (the
+    night's count per rule),
     and every one also goes to .windycivi/vote_key_renames.jsonl (RENAMES_FILE):
     one line per pair, deduped by (path, old_key, new_key), never capped and never
     removed, for the one-time relabel (a pair is pending until the relabel lists it
-    in .windycivi/relabels/). The log itself is written as before; one ::warning::
-    line per night gives the count.
+    in .windycivi/relabels/). An "ambiguous" pair (two or more new keys could be the
+    old vote) has a line per candidate, all in "new_keys"; a person decides those.
+    `night` is always a UTC stamp. The log itself is written as before; one
+    ::warning:: line per night gives the count (main's per-kind line leaves it out).
 
 Guard (b), whitespace-only description changes, is in merge_actions
 (processing_tracker.py), which matches actions the way the action log does.
@@ -81,7 +84,7 @@ VOTE_KEY_FILE = "vote_key_changes.json"
 VOTE_KEY_NIGHTS = 7  # how long a vote key finding stays in the file
 VOTE_KEY_CAP = 50  # findings kept per kind per night; the rest are counted in one "more" entry
 RENAMES_FILE = "vote_key_renames.jsonl"  # in .windycivi/, beside errors/: kept until the relabel, not an error
-RENAME_FIELDS = ("path", "bill", "session", "old_key", "new_key", "rule", "vote", "night", "old_ids", "new_id")
+RENAME_FIELDS = ("path", "bill", "session", "old_key", "new_key", "new_keys", "rule", "vote", "night", "old_ids", "new_id")
 
 
 def is_empty(value: Any) -> bool:
@@ -107,11 +110,17 @@ def _write_or_remove(path: Path, content: Any) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-def _utc(when: Optional[str]) -> Optional[str]:
-    try:
-        return datetime.fromisoformat(str(when)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    except ValueError:
-        return when
+def _utc(*whens: Any) -> str:
+    """The first of `whens` that reads as a time, as `YYYY-MM-DDTHH:MM:SSZ` (a time without an offset is taken as
+    UTC); the time now if none does. The renames file's `night` must always be a valid UTC stamp: the auditor
+    refuses the whole file otherwise."""
+    for when in whens:
+        try:
+            t = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            continue
+        return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class BillGuards:
@@ -128,6 +137,8 @@ class BillGuards:
         # The scrape's commit time names the night, so a re-run of the same
         # scrape writes the same files.
         self.night = first_seen
+        # The run's own time: the renames file's `night` when neither the finding nor the run has a first_seen.
+        self.started = datetime.now(timezone.utc).isoformat(timespec="seconds")
         try:
             self.kept: dict[str, dict] = json.loads(self.kept_path.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
@@ -194,7 +205,8 @@ class BillGuards:
             )
         _write_or_remove(self.regression_path, found)
 
-        for kind, n in sorted(Counter(f["kind"] for f in self.vote_keys).items()):
+        # likely_rename has its own line below.
+        for kind, n in sorted(Counter(f["kind"] for f in self.vote_keys if f["kind"] != "likely_rename").items()):
             print(
                 f"::warning::Vote keys: {n} {self.state.upper()} vote(s) tonight show {kind} "
                 f"(see .windycivi/errors/{VOTE_KEY_FILE}). Votes may be counted twice or merged."
@@ -205,27 +217,47 @@ class BillGuards:
             # One line per repo per night, not one per vote: a rename is one event for the whole state. "At
             # least": the two rules don't catch every rename (NC's form change with a clock fix, PR's renames
             # that also changed motion_classification).
+            unsure = sum(1 for f in likely if f.get("vote") == "ambiguous")
             print(f"::warning::At least {len(likely)} likely vote-key renames in {self.state.upper()} tonight "
                   f"({added} new in .windycivi/{RENAMES_FILE}); the one-time relabel (not built yet) will fix "
-                  f"them. Until then readers read each of those votes twice.")
+                  f"them. Until then readers read each of those votes twice."
+                  + (f" {unsure} of them are ambiguous (two or more new keys could be the one old vote): a person "
+                     f"decides those." if unsure else ""))
         _write_or_remove(self.vote_key_path, self._vote_key_entries())
         return {"kept": dict(self.lost), "regressions": found, "vote_keys": list(self.vote_keys)}
 
     def _record_renames(self, likely: list[dict[str, Any]]) -> int:
         """Append tonight's likely renames not already in RENAMES_FILE; returns how many. The file is only
         appended to, so a night with none new leaves it as it was (a re-run, or a re-format of an older scrape,
-        adds nothing)."""
+        adds nothing).
+        A line that doesn't read (blank, torn, not an object) is skipped with a ::warning::, never fatal: the
+        night's data still gets committed, and the line stays for a person to fix. An append after a file that
+        doesn't end in a newline starts on a fresh line, as log_jsonl._append does."""
+        known = set()
         try:
-            known = {(e.get("path"), e.get("old_key"), e.get("new_key"))
-                     for e in map(json.loads, self.renames_path.read_text(encoding="utf-8").splitlines()) if e}
+            text = self.renames_path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            known = set()
+            text = ""
+        bad = 0
+        for n, raw in enumerate(text.splitlines(), 1):
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                e = None
+            if not isinstance(e, dict):
+                bad += 1
+                if bad <= 5:
+                    print(f"::warning::{RENAMES_FILE} line {n} doesn't read as a pair ({raw[:60]!r}); skipped, please fix it")
+                continue
+            known.add((e.get("path"), e.get("old_key"), e.get("new_key")))
+        if bad > 5:
+            print(f"::warning::{RENAMES_FILE}: {bad} lines don't read as pairs in all")
         new = []
         for f in likely:
             entry = {**{k: f.get(k) for k in RENAME_FIELDS}, "state": self.state}
             path = str(entry["path"] or "")
             entry["session"] = path.split("/sessions/", 1)[1].split("/", 1)[0] if "/sessions/" in path else None
-            entry["night"] = _utc(f.get("first_seen") or self.night)
+            entry["night"] = _utc(f.get("first_seen"), self.night, self.started)
             ident = (entry["path"], entry["old_key"], entry["new_key"])
             if ident not in known:
                 known.add(ident)
@@ -233,6 +265,8 @@ class BillGuards:
         if new:
             self.renames_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.renames_path, "a", encoding="utf-8") as out:
+                if text and not text.endswith("\n"):
+                    out.write("\n")
                 out.writelines(json.dumps(e, ensure_ascii=False, sort_keys=True) + "\n" for e in new)
         return len(new)
 
@@ -251,8 +285,11 @@ class BillGuards:
         for kind, n in sorted(Counter(f["kind"] for f in self.vote_keys).items()):
             found = [f for f in self.vote_keys if f["kind"] == kind]
             new += [{**f, "state": self.state, "night": night} for f in found[:VOTE_KEY_CAP]]
-            if n > VOTE_KEY_CAP:
+            if kind == "likely_rename":
+                # Always one summary entry: "more" (the ones beyond the cap, as for every kind, so the digest's
+                # count stays right) and the night's total per rule.
+                new.append({"kind": kind, "more": max(0, n - VOTE_KEY_CAP), "by_rule": dict(sorted(Counter(
+                    str(f.get("rule")) for f in found).items())), "state": self.state, "night": night})
+            elif n > VOTE_KEY_CAP:
                 new.append({"kind": kind, "more": n - VOTE_KEY_CAP, "state": self.state, "night": night})
-        for rule, n in sorted(Counter(f.get("rule") for f in self.vote_keys if f.get("kind") == "likely_rename").items()):
-            new.append({"kind": "likely_rename", "rule": rule, "count": n, "state": self.state, "night": night})
         return sorted(kept + new, key=lambda e: json.dumps(e, sort_keys=True))
