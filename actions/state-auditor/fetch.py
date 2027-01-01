@@ -8,7 +8,7 @@ replayed. Shape:
                 "runner", "seeded", "cron_live": [cron...] | null, "workflow_state": str | null,
                 "runs": [run...], "warning_history": {date: entry} | null,
                 "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion}] | null,
-                "vote_key_renames": {"pending": {night: {rule: n}}, "ambiguous": {night: groups}, "pairs": n,
+                "vote_key_renames": {"pending": {night: {rule: n}}, "person": {night: {reason: n}}, "pairs": n,
                                      "relabelled": n} | null (see
                                     pending_renames; null: the data repo has no vote_key_renames.jsonl, or a
                                     file couldn't be read),
@@ -211,16 +211,23 @@ def _jsonl(text, where, fields):
     return out
 
 
+RELABEL_ACTIONS = ("relabelled", "declined")
+DECLINE_REASON = re.compile(r"[a-z_]{1,40}")  # a reason goes into the posted line, as a rule does
+
+
 def pending_renames(renames_text, manifests):
-    """{"pending": {night: {rule: n}}, "ambiguous": {night: groups}, "pairs": n, "relabelled": n} from
+    """{"pending": {night: {rule: n}}, "person": {night: {reason: n}}, "pairs": n, "relabelled": n} from
     vote_key_renames.jsonl's text and the manifests' texts ({file name: text}). A pair is its (path, old_key,
-    new_key); pending = in the renames file and in no manifest ("relabelled": the pairs a manifest lists, relabelled
-    or, for an ambiguous candidate, decided and kept). `night` is the UTC time format first noted the pair (the
-    scrape's commit time). An "ambiguous" pair (two or more new keys could be the one old vote) has a line per
-    candidate; they're counted per group, (path, old_key, night), not per line, in "ambiguous" and not in "pending":
-    a person decides those. A group is pending while any of its candidates is (the decision lists every candidate in
-    a manifest: the old vote relabelled, the others kept as their own roll calls). `new_keys` and `new_id` aren't
-    read (new_id is only a hint). Errors give the line number and capped values, never a raw value."""
+    new_key); `night` is the UTC time format first noted it (the scrape's commit time).
+    - relabelled: a manifest line with "action": "relabelled" lists it (also when an earlier relabel declined it);
+    - pending ("pending"): no manifest line lists it, and it isn't ambiguous: a relabel OK is waiting;
+    - a person decides ("person", by reason): a manifest declined it ("action": "declined", its "reason"), or it's
+      "ambiguous" (two or more new keys could be the one old vote; one line per candidate) and no candidate is
+      relabelled. An ambiguous group, (path, old_key, night), counts once, under "ambiguous" or, if a candidate was
+      declined, its reason (the first, sorted, if they differ); it's done once any candidate is relabelled (only one
+      candidate can be the old vote, so a person picked it, and the others are roll calls of their own).
+    Every manifest line needs an "action" of relabelled or declined, and a declined one a "reason" in [a-z_]{1,40}.
+    `new_keys` and `new_id` aren't read (new_id is only a hint). Errors give the line number and capped values."""
     pairs = {}
     for n, ident, e in _jsonl(renames_text, RENAMES_FILE, ("path", "old_key", "new_key", "rule", "vote", "night")):
         if not RENAME_RULE.fullmatch(e["rule"]):
@@ -233,22 +240,41 @@ def pending_renames(renames_text, manifests):
         except (ValueError, OverflowError):
             raise ValueError(f"{RENAMES_FILE} line {n}: unreadable night {_cap(e['night'])}") from None
         pairs.setdefault(ident, (night, e["rule"], e["vote"] == "ambiguous"))
-    done = set()
+    done, declined = set(), {}
     for name, text in sorted(manifests.items()):
-        done |= {ident for _, ident, _ in _jsonl(text, f"{RELABELS_DIR}/{name}", ("path", "old_key", "new_key"))}
-    pending, groups = {}, set()
+        where = f"{RELABELS_DIR}/{name}"
+        for n, ident, e in _jsonl(text, where, ("path", "old_key", "new_key", "action")):
+            if e["action"] not in RELABEL_ACTIONS:
+                raise ValueError(f"{where} line {n}: unknown action {_cap(e['action'])}")
+            if e["action"] == "relabelled":
+                done.add(ident)
+                continue
+            reason = e.get("reason")
+            if not isinstance(reason, str) or not DECLINE_REASON.fullmatch(reason):
+                raise ValueError(f"{where} line {n}: declined with no readable reason ({_cap(reason)})")
+            declined.setdefault(ident, set()).add(reason)
+    groups = {}  # (path, old_key, night) -> (night, [its candidates' decline reasons], any relabelled)
+    pending, person = {}, {}
+
+    def add(night, reason):
+        by_reason = person.setdefault(night, {})
+        by_reason[reason] = by_reason.get(reason, 0) + 1
     for ident, (night, rule, ambiguous) in pairs.items():
-        if ident in done:
-            continue
         if ambiguous:
-            groups.add((ident[0], ident[1], night))
+            g = groups.setdefault((ident[0], ident[1], night), [night, set(), False])
+            g[1] |= declined.get(ident, set())
+            g[2] = g[2] or ident in done
+        elif ident in done:
+            continue
+        elif ident in declined:
+            add(night, min(declined[ident]))
         else:
             by_rule = pending.setdefault(night, {})
             by_rule[rule] = by_rule.get(rule, 0) + 1
-    unsure = {}
-    for _, _, night in groups:
-        unsure[night] = unsure.get(night, 0) + 1
-    return {"pending": pending, "ambiguous": unsure, "pairs": len(pairs), "relabelled": len(pairs.keys() & done)}
+    for night, reasons, relabelled in groups.values():
+        if not relabelled:
+            add(night, min(reasons) if reasons else "ambiguous")
+    return {"pending": pending, "person": person, "pairs": len(pairs), "relabelled": len(pairs.keys() & done)}
 
 
 def _read_renames(api, data):

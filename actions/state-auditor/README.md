@@ -95,20 +95,29 @@ this auditor can detect", never "verified".
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
 - **Likely vote-key renames** (format, #684): the scraper renamed a roll call's key (NJ added the vote's day, PR a
   `-000N`), so format logged the same vote again under the new key and readers read it twice, until a one-time
-  relabel of that repo on Tamara's OK. A pair (path, old_key, new_key) is pending while no manifest
-  (`<YYYY-MM-DD>-vote-keys-<commit7>.jsonl`) lists it. One item per repo while any is pending ("NJ 222: 12 likely
-  vote-key renames … a relabel OK is waiting"): posted with the oldest pending night as its start, and, as every
-  item, it keeps its first start while it's open. The same pairs the next night are the same item, and a manifest
-  covering some lowers the count ("N of M decided or relabelled"). An `ambiguous` pair (two or more new keys could be
-  the one old vote; one line per candidate) is counted per group (path, old_key, night) and shown apart ("…; 1
-  ambiguous (a person decides)"); the group waits until a manifest lists every candidate. With only groups left it's
-  its own item ("a person decides"), so plain pairs coming back after that post as new or "Back". It clears only
-  when none is pending; back within 2 runs is "Back". No renames file and no item open is nothing; no `relabels/`
-  folder is no manifests. A line that isn't what format or the relabel writes (a `rule` outside `[a-z_]{1,40}`, a
-  `vote` outside identical/differs/ambiguous, a night that doesn't read), a failed read, over 200 manifests, or the
-  renames file gone while an item is open (it's never removed, so that's no relabel) is named in "Couldn't read"
-  and keeps the item as it was. Errors give line numbers and values cut to 40 characters. A `.jsonl` in
-  `relabels/` named otherwise is named there too and isn't read, so it can never clear pairs.
+  relabel of that repo (#688) on Tamara's OK. Each manifest line (`<YYYY-MM-DD>-vote-keys-<commit7>.jsonl`) has an
+  `action`: `relabelled` (done) or `declined`, with a `reason`. Each pair (path, old_key, new_key) in the renames file
+  is one of:
+  - **done**: a `relabelled` line lists it (also after an earlier decline);
+  - **pending**: no manifest line lists it and it isn't ambiguous: a relabel OK is waiting;
+  - **a person decides**: a relabel declined it (counted by reason: "old key named two roll calls", "ambiguous", "old
+    key came back", "renamed more than once", or another reason as it is), or it's `ambiguous` (two or more new keys
+    could be the one old vote; one line per candidate) with no candidate relabelled. An ambiguous group (path,
+    old_key, night) counts once, and is done once any candidate is relabelled (only one can be the old vote).
+
+  One item per repo: while any pair is pending, "NJ 222: 12 likely vote-key renames … a relabel OK is waiting", with
+  the pairs a person decides named apart ("; 6 a person decides (5 old key named two roll calls, 1 ambiguous)");
+  with only those left, its own item that never asks for a relabel OK ("NJ 222: 6 likely vote-key renames a person
+  decides (…); 1,806 of 1,813 relabelled"), so plain pairs coming back after that post as new or "Back". It's posted
+  with the oldest night as its start and, as every item, keeps its first start while it's open; the same pairs the
+  next night are the same item, and a manifest covering some lowers the count. It clears only when none is left;
+  back within 2 runs is "Back". No renames file and no item open is nothing; no `relabels/` folder is no manifests.
+  A line that isn't what format or the relabel writes (a `rule` or `reason` outside `[a-z_]{1,40}`, a `vote` outside
+  identical/differs/ambiguous, an `action` missing or other than relabelled/declined, a night that doesn't read), a
+  failed read, over 200 manifests, or the renames file gone while an item is open (it's never removed, so that's no
+  relabel) is named in "Couldn't read" and keeps the item as it was. Errors give line numbers and values cut to 40
+  characters inside backticks. A `.jsonl` in `relabels/` named otherwise is named there too and isn't read, so it
+  can never clear pairs.
 - **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
   releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's
   stage, days in it, whether it's checked, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from
