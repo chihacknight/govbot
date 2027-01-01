@@ -7,6 +7,10 @@ on:
     branches:
       - main
 
+# Nothing here pushes or comments; the MCP step runs npm packages, so the token can only read.
+permissions:
+  contents: read
+
 # A new push to a pull request cancels that PR's older run. Every other run (main, schedule, manual) gets
 # its own group, so none is queued or cancelled.
 concurrency:
@@ -263,6 +267,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
+          persist-credentials: false
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -308,7 +313,10 @@ jobs:
           cd actions/mcp
           npm ci
           npm run build
-          node --test --test-name-pattern=folderLocale dist/tools.test.js
+          set -o pipefail
+          node --test --test-reporter=tap --test-name-pattern=folderLocale dist/tools.test.js | tee folderlocale.tap
+          # a renamed test would pass with nothing run
+          grep -q '^# pass 1$' folderlocale.tap || { echo "::error::the folderLocale test didn't run"; exit 1; }
 
   scrape-tests:
     runs-on: ubuntu-latest

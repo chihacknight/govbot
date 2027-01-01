@@ -29,6 +29,7 @@ on:
       - "actions/mcp/scripts/build-bundle.sh"
       # the Windows build's checkout and its Visual C++ runtime zip
       - "scripts/windows-checkout.sh"
+      - "scripts/windows_sparse_dirs.py"
       - "scripts/windows-vc-runtime.sh"
 
 permissions:
