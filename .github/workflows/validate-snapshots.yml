@@ -297,6 +297,19 @@ jobs:
           git diff --exit-code src/locale_generated.rs || {
             echo "::error::locale_generated.rs is stale: run 'just generate' in actions/govbot"; exit 1; }
 
+      # The MCP server's test that reads locale_generated.rs (folderLocale agrees with the CLI on every repo
+      # folder). The rest of the MCP tests run in windows.yml, which a session PR doesn't start.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: MCP folderLocale matches locale_generated.rs
+        run: |
+          cd actions/mcp
+          npm ci
+          npm run build
+          node --test --test-name-pattern=folderLocale dist/tools.test.js
+
   scrape-tests:
     runs-on: ubuntu-latest
     needs: detect-changes
