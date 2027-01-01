@@ -130,20 +130,28 @@ the offsets are assigned in event-time order within each stream.
 
 - **GitHub API**: only single-page queries (`per_page` ≤ 3) — 2 per workflow (recent
   runs, latest success) + 1 per repo for the data-path commit, plus the logs leg's
-  1 run-listing request per workflow (paging up to 4 only when a page is full and still
-  inside the 24 h window — page 1 suffices on a normal hourly sweep) and 1 archive download
-  per _new_ run, bounded by how many runs actually finished in the hour, typically a
-  handful, since the watermark skips everything already shipped.
+  1 run-listing request per repo (one listing covers all its workflows; it pages up to 4
+  only when a page is full and still inside the 24 h window) and 1 archive download per
+  _new_ run, since the watermark skips everything already shipped. GitHub starts the hourly
+  logs job only 3 to 5 times a day, so a busy sweep covers 6 hours or more and downloads up
+  to ~200 archives.
 
-  Against the `GITHUB_TOKEN` limit of **1000 requests/hour**, and the sweep runs hourly, so
-  one sweep must fit in one hour's budget. The monitored fleet — 56 scraper repos × 1
-  workflow plus 56 data repos × 2 — costs **448 metrics + 168 log listings = 616/hour, 62%
-  of the limit**. `render-snapshots.sh` asserts the whole sweep stays under 80%, leaving
-  ~200 for archive downloads, and prints a notice past 60% so the next fleet or workflow
-  doesn't arrive as a surprise. That check counts **both legs**: budgeting the metrics leg
-  alone against a flat number understated a sweep and let the real cost cross the ceiling
-  before anything complained. Including `chn-openstates-test` would put the sweep at
-  ~1,008/hour — over the limit — which is the arithmetic behind excluding it above.
+  A sweep that spends its 300 requests leaves the rest for the next one. Archives go oldest
+  run first across the fleet, so what waits is the newest runs. That is a note in the job
+  summary, and the job stays green. It turns into an error, and a red job, once a waiting run
+  is over 12 hours old, because the next sweep can be 11 hours away and the window is 24.
+
+  A session pair can be in `jurisdictions.yml` before its repos exist. A 404 on a repo that
+  never shipped logs is printed as "not created yet" and is not an error. A repo that shipped
+  logs before and now answers 404 is one.
+
+  Against the `GITHUB_TOKEN` limit of **1000 requests/hour**, a session pair (a scraper repo
+  with 1 workflow, a data repo with 2) costs 8 metrics requests and 2 log listings. 48 pairs
+  cost **384 metrics + 96 log listings = 480 per sweep**. `render-snapshots.sh` asserts that
+  the metrics requests plus the logs job's own cap of 300 stay under 80% of the limit, and
+  prints a notice when the sweep passes 60%, so the next fleet or workflow doesn't arrive as a
+  surprise. Including `chn-openstates-test` would add its 56 repos, which is the arithmetic
+  behind excluding it above.
 
 - **Series cardinality**: 2 series per repo/workflow + 1 per repo, plus the single global
   `fleet_collector_heartbeat` pair the orchestrator emits per sweep → **~336 series (+2 heartbeat)**

@@ -408,9 +408,12 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
         if watermark_file
         else {}
     )
+    notes = []
     batches, new_watermarks, errors = harvest_logs(
-        jurisdictions, watermarks, fetch_runs, fetch_archive, now
+        jurisdictions, watermarks, fetch_runs, fetch_archive, now, note=notes.append
     )
+    for message in notes:
+        click.echo(f"log harvest note: {message}", err=True)
     for error in errors:
         click.echo(f"log harvest error: {error}", err=True)
 
@@ -452,11 +455,11 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
         click.echo(f"log push error: {error}", err=True)
     summary = os.environ.get("GITHUB_STEP_SUMMARY") if via_vector else None
     if summary:
-        deferred = sum("GitHub request budget exhausted" in error for error in errors)
         with open(summary, "a", encoding="utf-8") as file:
             file.write(
                 f"\n- Log delivery: {shipped} of {len(by_key)} workflows acknowledged\n"
-                f"- Harvest errors: {len(errors)} ({deferred} deferred by the GitHub request budget)\n"
+                f"- Harvest errors: {len(errors)}\n"
+                + "".join(f"- Note: {message}\n" for message in notes)
             )
     if push_errors:
         raise click.ClickException(

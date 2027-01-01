@@ -856,6 +856,51 @@ print("✓ harvester: unpack/parse/noise/volume policy; incremental watermark; l
 print("✓ harvester: a shipper-rejectable label errors at harvest time and holds the watermark")
 EOF
 
+# A spent request budget: archives go oldest run first across the fleet, whatever
+# the config order, so the newest runs wait. Waiting is a note while the next sweep
+# can still reach them, an error once the oldest may age out of the window.
+pipenv run python3 - <<'EOF'
+import io, zipfile
+from datetime import datetime, timedelta, timezone
+
+from log_harvester import BudgetExhausted, harvest_logs
+
+NOW = datetime(2026, 7, 21, 12, 0, 0, tzinfo=timezone.utc)
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w") as archive:
+    archive.writestr("1.txt", "2026-07-21T11:00:00.0000000Z x\n")
+
+# Two repos, two runs each; "a" comes first in the config but holds the newest run.
+HOURS = {("a", 1): 20, ("b", 2): 15, ("b", 3): 9, ("a", 4): 3}
+fleet = [{"org": "o", "state": s, "repo": s, "expected_workflows": ["w.yml"]} for s in "ab"]
+def runs(org, repo, workflow):
+    return [{"id": i, "status": "completed", "conclusion": "success",
+             "created_at": (NOW - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+            for (r, i), h in HOURS.items() if r == repo]
+
+def sweep(watermarks, budget):
+    asked, notes = [], []
+    def fetch(org, repo, run_id):
+        if len(asked) == budget:
+            raise BudgetExhausted("spent")
+        asked.append(run_id)
+        return buf.getvalue()
+    batches, marks, errors = harvest_logs(fleet, watermarks, runs, fetch, NOW, note=notes.append)
+    return asked, marks, errors, notes
+
+asked, marks, errors, notes = sweep({}, 2)
+assert asked == [1, 2] and marks == {"o/a/w.yml": 1, "o/b/w.yml": 2}, (asked, marks)
+assert errors == [] and notes == ["2 run(s) wait for the next sweep: GitHub request budget "
+                                  "exhausted, oldest created 2026-07-21T03:00:00Z"], (errors, notes)
+asked, marks, errors, notes = sweep(marks, 2)
+assert asked == [3, 4] and marks == {"o/a/w.yml": 4, "o/b/w.yml": 3}, "the next sweep catches up"
+assert errors == [] and notes == [], (errors, notes)
+asked, marks, errors, notes = sweep({}, 1)
+assert asked == [1] and marks == {"o/a/w.yml": 1} and notes == [], (asked, marks, notes)
+assert len(errors) == 1 and "3 run(s)" in errors[0] and "may be lost" in errors[0], errors
+print("✓ harvester: a spent budget ships the oldest runs first; waiting runs are a note, or an error once at risk")
+EOF
+
 # The live run listing pages until the harvest window is covered: stops on a
 # short page, stops once a page dips past the look-back boundary, and never
 # exceeds MAX_RUN_PAGES — so a burst of more than one page of new runs can't
@@ -883,12 +928,14 @@ def fake_request_json(url, headers=None):
     return {"workflow_runs": fake_request_json.pages.get(page, [])}
 log_harvester.request_json = fake_request_json
 
-full_recent = [{"id": 200 - i, "created_at": iso(1)} for i in range(30)]
-full_old = [{"id": 100 - i, "created_at": iso(30)} for i in range(30)]
+W = ".github/workflows/w.yml"
+full_recent = [{"id": 200 - i, "path": W, "created_at": iso(1)} for i in range(30)]
+full_old = [{"id": 100 - i, "path": W, "created_at": iso(30)} for i in range(30)]
+def fetch_runs(org, repo, workflow):  # a fresh sweep: a fetcher keeps each repo's listing
+    return log_harvester.github_log_fetchers(ANCHOR)[0](org, repo, workflow)
 
 # Page 2's oldest run predates the boundary -> stop after 2 pages, keep both.
 fake_request_json.pages = {1: full_recent, 2: full_old, 3: full_recent}
-fetch_runs, _ = log_harvester.github_log_fetchers(ANCHOR)
 runs = fetch_runs("o", "r", "w.yml")
 assert pages_requested == [1, 2], pages_requested
 assert len(runs) == 60, len(runs)
@@ -910,17 +957,32 @@ assert pages_requested == [1, 2, 3, 4], pages_requested
 # stopping early would let the watermark leap runs that were never fetched.
 pages_requested.clear()
 one_bad = [dict(run) for run in full_recent]
-one_bad[7] = {"id": 193}                                 # no created_at at all
+one_bad[7] = {"id": 193, "path": W}                                 # no created_at at all
 fake_request_json.pages = {1: one_bad, 2: full_recent[:5]}
 assert len(fetch_runs("o", "r", "w.yml")) == 35
 assert pages_requested == [1, 2], "an unparseable stamp must not stop pagination"
 pages_requested.clear()
-all_bad = [{"id": 300 - i, "created_at": "garbled"} for i in range(30)]
+all_bad = [{"id": 300 - i, "path": W, "created_at": "garbled"} for i in range(30)]
 fake_request_json.pages = {1: all_bad, 2: full_recent[:5]}
 fetch_runs("o", "r", "w.yml")
 assert pages_requested == [1, 2], "a page with no parseable stamps pages on"
 print("✓ run listing: pages to the look-back boundary (anchored to the harvest now), stops on a")
 print("  short page, caps at MAX_RUN_PAGES; unparseable stamps never fake oldness")
+
+# One listing serves every workflow of a repo, split by the run's workflow file.
+pages_requested.clear()
+fake_request_json.pages = {1: [
+    {"id": 3, "path": W, "created_at": iso(1)},
+    {"id": 2, "path": ".github/workflows/other.yml@main", "created_at": iso(1)},
+    {"id": 1, "path": "dynamic/pages/pages-build-deployment", "created_at": iso(1)}]}
+fetch_once, _ = log_harvester.github_log_fetchers(ANCHOR)
+assert [r["id"] for r in fetch_once("o", "r", "w.yml")] == [3]
+assert [r["id"] for r in fetch_once("o", "r", "other.yml")] == [2]
+assert fetch_once("o", "r", "never-ran.yml") == []
+assert pages_requested == [1], f"one request per repo, not per workflow: {pages_requested}"
+fetch_once("o", "r2", "w.yml")
+assert pages_requested == [1, 1], "another repo is its own listing"
+print("✓ run listing: one request per repo serves all its workflows")
 
 # Exercise both real request paths: a retried archive consumes two attempts.
 from http_util import request_json, request_with_retry
@@ -937,13 +999,32 @@ with patch.object(log_harvester, "request_with_retry",
     assert fetch_runs("o", "r", "w.yml") == []
     assert fetch_archive("o", "r", 42) == b"archive"
     try:
-        fetch_runs("o", "r", "w.yml")
+        fetch_runs("o", "r2", "w.yml")
     except RuntimeError as error:
         assert "GitHub request budget exhausted" in str(error), error
     else:
         raise AssertionError("The next request must be deferred")
     assert urlopen.call_count == 3
 print("✓ GitHub logs budget: listings, archives, and retries share one cap")
+
+# A pair listed before its repos exist: GitHub answers 404. One request per repo,
+# a note, no error, no watermark. A repo that shipped before is still an error.
+pair = [{"org": "o", "state": "nd", "repo": "nd-70", "expected_workflows": ["a.yml", "b.yml"]}]
+def missing(*args, **kwargs):
+    raise HTTPError("https://api.github.com", 404, "Not Found", {}, None)
+for known, expected_requests in (({}, 1), ({"o/nd-70/b.yml": 7}, 2)):
+    notes = []
+    with patch("urllib.request.urlopen", side_effect=missing) as urlopen:
+        batches, marks, errors = log_harvester.harvest_logs(
+            pair, known, *log_harvester.github_log_fetchers(ANCHOR, request_budget=9), ANCHOR,
+            note=notes.append)
+    assert batches == [] and marks == known, (batches, marks)
+    assert urlopen.call_count == expected_requests, urlopen.call_count
+    if known:
+        assert len(errors) == 2 and "HTTP 404" in errors[0] and not notes, (errors, notes)
+    else:
+        assert errors == [] and notes == ["o/nd-70: not created yet (404), skipped"], (errors, notes)
+print("✓ run listing: a repo that isn't created yet is a note, a repo that went missing an error")
 EOF
 
 # Loki push wire format + missing-env guard, offline (fake urlopen).
@@ -1434,7 +1515,7 @@ HEADROOM = 0.8
 
 records = read_fleet("../pipeline-manager")
 metrics_requests = estimate_request_count(records)
-logs_requests = sum(len(r["expected_workflows"]) for r in records)
+logs_requests = len(records)  # one run listing per repo
 workflow = Path("../../.github/workflows/fleet-logs.yml").read_text()
 log_budget = int(re.search(r"--github-request-budget (\d+)", workflow)[1])
 assert logs_requests < log_budget, (

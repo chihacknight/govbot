@@ -10,7 +10,7 @@ applies a volume policy — full logs for a failed/cancelled run (bounded to the
 Loki's rate limit), the last ~100 lines for a success — then groups the result into
 batches labeled ``org``/``state``/``workflow``/``outcome`` for logs_shipper.
 
-Three rules keep the watermark honest against partial progress:
+Four rules keep the watermark honest against partial progress:
 
 - Runs are shipped in ascending id order and the watermark advances only across
   *contiguous* shipped runs. The first run that can't be shipped this sweep — one
@@ -20,6 +20,11 @@ Three rules keep the watermark honest against partial progress:
 - The watermark is keyed per (repo, *workflow*), not per repo: each workflow's run
   stream is independent, so an in-progress run in one workflow never blocks
   shipping another workflow's completed runs.
+- Archives are downloaded oldest run first across the whole fleet, so when the
+  GitHub request budget runs out, what waits for the next sweep is the newest runs:
+  the ones with the most time left in the look-back window. That is normal on a busy
+  sweep and only noted. It becomes an error once a waiting run is old enough
+  (DEFERRED_HOURS_LIMIT) that the next sweep might come too late for it.
 - The look-back window bounds *every* sweep, not just a cold start: only runs
   created within the last LOOKBACK_HOURS are candidates, and the live run listing
   pages just far enough to cover that window (MAX_RUN_PAGES cap). Selection and
@@ -47,7 +52,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 
-from http_util import request_json, request_with_retry
+from http_util import RequestFailed, request_json, request_with_retry
 from logs_shipper import is_bad_label_value
 
 GITHUB_API = "https://api.github.com"
@@ -55,10 +60,13 @@ GITHUB_API = "https://api.github.com"
 # The harvest window: only runs created within the last LOOKBACK_HOURS ship, on
 # every sweep (see module docstring). Run listings page RUNS_PER_PAGE at a time,
 # stopping as soon as a page dips past the window (or runs short), capped at
-# MAX_RUN_PAGES — 120 runs per workflow per day before the cap bites, ~10× the
-# busiest hourly workflow. Hourly cadence means page 1 almost always suffices;
+# MAX_RUN_PAGES — 120 runs per repo per day before the cap bites, ~3× the busiest
+# repo. Hourly cadence means page 1 almost always suffices;
 # the cap only matters recovering from a long collector outage.
 LOOKBACK_HOURS = 24
+# A run left for the next sweep must still be inside the window when it comes. GitHub
+# starts the hourly job late: gaps of 11 hours have been seen, so 12 leaves room.
+DEFERRED_HOURS_LIMIT = 12
 RUNS_PER_PAGE = 30
 MAX_RUN_PAGES = 4
 
@@ -80,6 +88,10 @@ MAX_FAILURE_BYTES = 256 * 1024
 # prefixes on every Actions log line (fractional part is up to 9 digits — more
 # than datetime.fromisoformat accepts, so it is parsed by hand).
 _TIMESTAMP = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z$")
+
+
+class BudgetExhausted(RuntimeError):
+    """This sweep may make no more GitHub requests; what is left waits for the next."""
 
 
 def _to_ns(token: str):
@@ -231,7 +243,8 @@ def _select_new(runs, last_id, cutoff_ns):
 _bad_label = is_bad_label_value
 
 
-def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now):
+def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now,
+                 note=lambda message: None):
     """Harvest new-run logs across the fleet as labeled batches.
 
     ``fetch_runs(org, repo, workflow) -> [run]`` and
@@ -244,11 +257,16 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now):
     Returns ``(batches, new_watermarks, errors)``. Never raises per repo: a failed
     run listing or archive fetch is recorded in ``errors`` and skipped, exactly as
     the poller records a per-repo failure — one bad repo never aborts the sweep.
+
+    A session pair is listed in the config before its repos exist, so a 404 on a
+    repo no watermark knows is "not created yet": told to ``note(message)``, not an
+    error. A repo that shipped logs before and now answers 404 is still an error.
     """
     # LOOKBACK_HOURS directly — not a parameter — so the selection window and the
     # live fetchers' pagination boundary share one constant and cannot diverge.
     cutoff_ns = int((now - timedelta(hours=LOOKBACK_HOURS)).timestamp()) * 1_000_000_000
     grouped = {}
+    pending = []
     new_watermarks = dict(watermarks)
     errors = []
     for jurisdiction in jurisdictions:
@@ -265,12 +283,15 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now):
             try:
                 runs = fetch_runs(org, repo, workflow)
             except Exception as error:
+                if (isinstance(error, RequestFailed) and error.status == 404
+                        and not any(k.startswith(f"{org}/{repo}/") for k in watermarks)):
+                    note(f"{org}/{repo}: not created yet (404), skipped")
+                    break  # its other workflows would only ask again
                 errors.append(f"{org}/{repo} {workflow}: {error}")
                 continue
-            candidate = last_id
             for run in _select_new(runs, last_id, cutoff_ns):
                 if run.get("status") != "completed" or run.get("conclusion") is None:
-                    # An active run: stop advancing so it is retried once complete,
+                    # An active run: stop here so it is retried once complete,
                     # rather than skipped when the watermark passes its id.
                     break
                 if _bad_label(run["conclusion"]):
@@ -278,18 +299,37 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now):
                     # reject must hold the watermark, not silently lose the run.
                     errors.append(f"{org}/{repo} run {run['id']}: control character in outcome")
                     break
-                try:
-                    entries = harvest_run(run, fetch_archive(org, repo, run["id"]), now)
-                except Exception as error:
-                    # Couldn't ship this run's logs — hold the watermark below it so
-                    # the next sweep retries it instead of stepping over it.
-                    errors.append(f"{org}/{repo} run {run['id']}: {error}")
-                    break
-                if entries:
-                    grouped.setdefault((org, state, workflow, run["conclusion"], key), []).extend(entries)
-                candidate = run["id"]
-            if candidate > 0:
-                new_watermarks[key] = candidate
+                pending.append((run["id"], key, org, state, repo, workflow, run))
+    # Oldest first across the fleet (run ids are in creation order), so a spent
+    # budget leaves the newest runs waiting and no repo is last every time.
+    held = set()
+    deferred = []
+    for run_id, key, org, state, repo, workflow, run in sorted(pending, key=lambda p: p[0]):
+        if key in held:
+            continue
+        try:
+            entries = harvest_run(run, fetch_archive(org, repo, run_id), now)
+        except BudgetExhausted:
+            deferred.append(run)
+            continue
+        except Exception as error:
+            # Couldn't ship this run's logs — hold the watermark below it so
+            # the next sweep retries it instead of stepping over it.
+            errors.append(f"{org}/{repo} run {run_id}: {error}")
+            held.add(key)
+            continue
+        if entries:
+            grouped.setdefault((org, state, workflow, run["conclusion"], key), []).extend(entries)
+        new_watermarks[key] = run_id
+    if deferred:
+        oldest = deferred[0]["created_at"]
+        message = (f"{len(deferred)} run(s) wait for the next sweep: GitHub request budget "
+                   f"exhausted, oldest created {oldest}")
+        limit_ns = int((now - timedelta(hours=DEFERRED_HOURS_LIMIT)).timestamp()) * 1_000_000_000
+        if _to_ns(oldest) < limit_ns:
+            errors.append(f"{message}, over {DEFERRED_HOURS_LIMIT} hours ago: may be lost")
+        else:
+            note(message)
     # Re-stamp every entry at collection time (see the module "Timestamps" note):
     # this sweep's `now`, plus a per-stream nanosecond offset assigned in
     # event-time order. Grafana Cloud silently discards samples older than its
@@ -331,6 +371,10 @@ def github_log_fetchers(now=None, *, request_budget=None):
     didn't fetch" guarantee breaks when the two clocks diverge (e.g. an explicit
     past ``--timestamp``).
 
+    Runs are listed once per repo, not once per workflow: each run names its
+    workflow file in ``path``, so ``fetch_runs`` keeps a repo's listing and hands
+    each workflow its share. That saves one request per data repo per sweep.
+
     The run listing pages until it has covered the harvest window: it stops as
     soon as a page runs short (no more runs) or its oldest run predates the
     look-back boundary (everything older is outside _select_new's contract
@@ -351,22 +395,30 @@ def github_log_fetchers(now=None, *, request_budget=None):
     def count_attempt():
         nonlocal request_budget
         if request_budget == 0:
-            raise RuntimeError("GitHub request budget exhausted; deferred to the next sweep")
+            raise BudgetExhausted("GitHub request budget exhausted; deferred to the next sweep")
         request_budget -= 1
 
     budget_options = {} if request_budget is None else {"before_attempt": count_attempt}
 
+    listings = {}
+
     def fetch_runs(org, repo, workflow):
+        if (org, repo) not in listings:
+            listings[org, repo] = list_repo_runs(org, repo)
+        # GitHub may append "@<ref>" to the path.
+        return [run for run in listings[org, repo]
+                if run["path"].partition("@")[0] == f".github/workflows/{workflow}"]
+
+    def list_repo_runs(org, repo):
         # One hour of slack past the look-back so a run created right at the
         # boundary is fetched by the same sweep that would select it.
         boundary_ns = int((now - timedelta(hours=LOOKBACK_HOURS + 1)).timestamp()) * 1_000_000_000
-        workflow = urllib.parse.quote(workflow, safe="")
         runs = []
         for page in range(1, MAX_RUN_PAGES + 1):
             query = urllib.parse.urlencode(
                 {"per_page": RUNS_PER_PAGE, "exclude_pull_requests": "true", "page": page}
             )
-            url = f"{GITHUB_API}/repos/{org}/{repo}/actions/workflows/{workflow}/runs?{query}"
+            url = f"{GITHUB_API}/repos/{org}/{repo}/actions/runs?{query}"
             page_runs = request_json(url, headers=headers, **budget_options).get("workflow_runs", [])
             runs.extend(page_runs)
             if len(page_runs) < RUNS_PER_PAGE:
