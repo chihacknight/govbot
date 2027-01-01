@@ -450,7 +450,7 @@ or `declined` (the tool couldn't decide, so a person does: `ambiguous`, `old_key
 `n_has_earlier_lines`, `old_id_third_key`, `chain`, `twins`, and the others in the tool's `REASONS`). A
 person's `--decide` adds `decided_by: "person"` to its `relabelled` and `kept` lines, and `superseded_lines`
 (the glued lines, now earlier versions of the chosen key), `superseded_reason` and `checked` to its `relabelled`
-line; its `kept` lines can name a pair the renames file never noted, and a pair kept earlier with `--keep` gets no second `kept` line unless the decision gives its key a new id. A decision waits until its night is seeded (its `relabelled` line marks the night relabelled, and such a night is never seeded). `relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
+line; its `kept` lines can name a pair the renames file never noted, and a pair kept earlier with `--keep` gets no second `kept` line unless the decision gives its key a new id. Every `--apply` (a decision's too) waits while the log alone finds a likely rename the renames file never noted, on a night that neither this run's seed nor a relabel commit has replayed: seed that night first (`--seed-from`, with `--night`). A decision's `relabelled` line marks its night relabelled, so such a night is never seeded again. `relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
 pair's latest decline is the one in the last manifest by name. A repo gets at most one manifest per UTC day, so
 names sort by time. When a person decides an ambiguous group, the chosen candidate is relabelled and each other
 one kept. For a rename from before the nightly kept the renames file

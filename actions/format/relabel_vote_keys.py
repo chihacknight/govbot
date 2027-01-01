@@ -563,21 +563,37 @@ def _triple(e: dict[str, Any]) -> tuple:
     return (e.get("path"), e.get("old_key"), e.get("new_key"))
 
 
+def _jsonl_rows(path: Path):
+    """Each non-blank line of `path` as text, or None for one that isn't strict UTF-8 (a torn byte counts as a line
+    that doesn't read, never a crash), split on "\n" only as the writer appends them. Nothing for a missing file."""
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        return
+    for row in data.split(b"\n"):
+        try:
+            raw = row.decode("utf-8")
+        except UnicodeDecodeError:
+            yield None
+            continue
+        if raw.strip():
+            yield raw
+
+
+def _json_or_none(raw: Optional[str]) -> Any:
+    try:
+        return None if raw is None else json.loads(raw)
+    except ValueError:
+        return None
+
+
 def read_renames(repo: Path) -> tuple[list[dict[str, Any]], int]:
     """(the renames file's lines that read, the number that don't), split on "\n" only as the writer appends
-    them (a key may hold U+2028 or U+0085). The writer skips a line that doesn't read; --apply refuses."""
-    try:
-        text = (repo / RENAMES).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return [], 0
+    them (a key may hold U+2028 or U+0085), each decoded alone. The writer skips a line that doesn't read; --apply
+    refuses."""
     out, bad = [], 0
-    for raw in text.split("\n"):
-        if not raw.strip():
-            continue
-        try:
-            e = json.loads(raw)
-        except ValueError:
-            e = None
+    for raw in _jsonl_rows(repo / RENAMES):
+        e = _json_or_none(raw)
         if isinstance(e, dict):
             out.append(e)
         else:
@@ -586,19 +602,11 @@ def read_renames(repo: Path) -> tuple[list[dict[str, Any]], int]:
 
 
 def read_returns(repo: Path) -> tuple[list[dict[str, Any]], int]:
-    """(the returns file's lines that read as a return, the number that don't), split on "\n" only."""
-    try:
-        text = (repo / RETURNS).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return [], 0
+    """(the returns file's lines that read as a return, the number that don't), split on "\n" only, each decoded
+    alone (a torn byte is a line that doesn't read, and --apply refuses)."""
     out, bad = [], 0
-    for raw in text.split("\n"):
-        if not raw.strip():
-            continue
-        try:
-            e = json.loads(raw)
-        except ValueError:
-            e = None
+    for raw in _jsonl_rows(repo / RETURNS):
+        e = _json_or_none(raw)
         if isinstance(e, dict) and all(isinstance(e.get(k), str) and e.get(k) for k in ("path", "old_key", "new_key")) \
                 and _instant(e.get("night")) is not None:
             out.append(e)
@@ -657,13 +665,14 @@ def returned_back(lines: list[dict[str, Any]], r: dict[str, Any]) -> tuple[list[
     k, n = r["old_key"], r["new_key"]
     key_of = [L._dedupe_key(line.get("vote_event") or {}) for line in lines]
     new_id = next(lines[i].get("id") for i in range(len(lines)) if key_of[i] == n)
+    n_raw = next(lines[i]["vote_event"]["dedupe_key"] for i in range(len(lines)) if key_of[i] == n)  # as logged
     out, changed, reided = [], [], []
     for i, line in enumerate(lines):
         if key_of[i] == k:
             changed.append(i + 1)
             if line.get("id") != new_id:
                 reided.append({"line": i + 1, "old_id": line.get("id")})
-            line = {**line, "id": new_id, "vote_event": {**line["vote_event"], "dedupe_key": n}}
+            line = {**line, "id": new_id, "vote_event": {**line["vote_event"], "dedupe_key": n_raw}}
         out.append(line)
     return out, {"id": new_id, "relabelled_lines": changed, "reided_lines": reided}
 

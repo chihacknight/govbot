@@ -1174,6 +1174,29 @@ class Returns(Repo):
         codes = [r["code"] for r in dry.get("returns_declined") or []]
         self.assertEqual(([p["old_key"] for p in dry["accepted"]], codes), ([NJ_D], ["new_key_relabelled_now"]))
 
+    def test_a_torn_byte_in_the_returns_file_refuses_apply_cleanly(self):
+        self.relabelled_then_back()
+        with open(self.repo / R.RETURNS, "ab") as f:
+            f.write(b'{"path": "\xc3"}\n')
+        self.publish()
+        lines, bad = R.read_returns(self.repo)
+        self.assertEqual((len(lines), bad), (1, 1))
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        self.assertIn("vote_key_returns.jsonl don't read", str(e.exception))
+
+    def test_a_return_relabelled_again_gets_the_new_key_as_logged(self):
+        self.relabelled_then_back()
+        path = self.bill() / L.VOTE_EVENT_LOG_FILE
+        lines = L.read_lines(path)
+        for l in lines:
+            if l["vote_event"].get("dedupe_key") == NJ_D:
+                l["vote_event"]["dedupe_key"] = NJ_D + " "  # a key logged with a space the reader strips
+        path.write_text("".join(L.dumps(l) + "\n" for l in lines))
+        self.publish()
+        R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        self.assertEqual({l["vote_event"]["dedupe_key"] for l in L.read_lines(path)}, {NJ_D + " "})
+
     def test_a_returns_file_that_doesnt_read_refuses_apply(self):
         self.relabelled_then_back()
         with open(self.repo / R.RETURNS, "a") as f:
@@ -1308,6 +1331,13 @@ class RenamesFile(Repo):
         with self.assertRaises(SystemExit) as e:
             R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertIn("don't read", str(e.exception))
+
+    def test_a_torn_byte_in_the_renames_file_is_a_line_that_doesnt_read(self):
+        (self.repo / R.RENAMES).parent.mkdir(parents=True)
+        good = json.dumps({"path": S1379, "old_key": NJ, "new_key": NJ_D}).encode()
+        (self.repo / R.RENAMES).write_bytes(good + b"\n" + b'{"path": "\xff\xfe"}\n' + good + b"\n")
+        lines, bad = R.read_renames(self.repo)
+        self.assertEqual((len(lines), bad), (2, 1))
 
     def test_a_key_holding_a_line_separator_reads_as_one_line(self):
         key = NJ + "\u2028x\x85y"
