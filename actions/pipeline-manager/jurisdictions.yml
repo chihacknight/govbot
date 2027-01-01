@@ -817,6 +817,19 @@ states:
       seed: true
       # Catch-up (2026-12-06): archived (govbot-archive/ri-2026), 7 bills behind. One last scrape for
       # a correction commit to the archive repo.
+      # Our RI vote-motion fix, stage test (nothing published; this session keeps OpenStates' image).
+      # The scraper kept a vote page's last header line as the motion, so Senate amendment votes read
+      # "Passage" (14 pairs checked at the source). Fork commit local until her OK to push; stage 1 on
+      # Ida waits for Pipeline's vote-key fix. The entry moves to RI's 2027 session once that pair is
+      # added (January sessions). Notes: govbot-notes claude-chats/patched-scrapers/ri-vote-motion-2027-01-01.md
+      patch:
+        stage: test
+        fixes: takes each vote's motion from the question lines on its vote page, not the page's
+          last header line (amendment votes no longer read "Passage")
+        fork_branch: tamara-builds/openstates-scrapers:fix/ri-vote-motion
+        fix_commit: 'be66d693fc4204311219127d2c93d248982e3333'
+        base_upstream: '372608d7b02bdf13cf650fd69353f4773ae62afd'
+        since: '2027-01-01'
     old_repos:
       status: history
       scraper: govbot-history/ri-legislation-scraper
