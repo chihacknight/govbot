@@ -572,5 +572,41 @@
     "why": "the Attorney General's letter on whether the bill is constitutional and legally sufficient: none of govbot's sources fits it"
    }
   ]
+ },
+ "wv": {
+  "checked_on": "2026",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title",
+    "note": "West Virginia's title is the bill status page's short title; the official title ('A BILL to amend and reenact ...') is only in the bill text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects (bill history)"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "\\(Roll No\\. \\d+\\)$",
+    "source": "pdf_text",
+    "skip": true,
+    "why": "a roll-call vote's PDF, not the bill's text (the scraper stopped listing these as versions on 2026-10-30)"
+   },
+   {
+    "match": "(?i)adopted(\\.htm)?$",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [],
+  "cut_from_text": [
+   {
+    "source": "state_summary",
+    "label": "NOTE (the bill's purpose, printed at the end of its text)",
+    "versions": "^(Introduced Version|Originating in Committee|(Engrossed |Enrolled )?(Committee Substitute|Version))",
+    "start": "NOTE:\\s*(?=The\\s+purpose\\s+of\\s+th)",
+    "end": "Strike-throughs indicate|Bill Status\\s+\\|"
+   }
+  ]
  }
 }
