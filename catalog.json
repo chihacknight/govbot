@@ -1683,6 +1683,15 @@
           ],
           "browse": "https://github.com/govbot-data/usa-119",
           "data_json": "https://raw.githubusercontent.com/govbot-data/usa-119/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/usa-120",
+          "status": "session",
+          "sessions": [
+            "120"
+          ],
+          "browse": "https://github.com/govbot-data/usa-120",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/usa-120/HEAD/data.json"
         }
       ]
     },
