@@ -751,8 +751,18 @@ class EndToEnd(unittest.TestCase):
             while not (view / "extract-unbuilt.txt").exists() and time.time() < deadline:
                 time.sleep(0.2)
             self.assertTrue((view / "extract-unbuilt.txt").exists(), "the flush never started")
-            stamped = json.loads((self.ws / BILLS / "HB1" / "metadata.json").read_text())
-            self.assertIn("text_extraction_latest_update", stamped["_processing"])  # on disk, mid-flush
+            # The journal is written before the stamps, and each stamp rewrites metadata.json in place (empty for
+            # a moment): wait until HB1's is on disk, whole, before killing the run mid-flush.
+            md, stamped = self.ws / BILLS / "HB1" / "metadata.json", {}
+            while time.time() < deadline:
+                try:
+                    stamped = json.loads(md.read_text()).get("_processing") or {}
+                except ValueError:
+                    stamped = {}
+                if "text_extraction_latest_update" in stamped:
+                    break
+                time.sleep(0.05)
+            self.assertIn("text_extraction_latest_update", stamped, "HB1's stamp never reached the disk mid-flush")
             if how == signal.SIGKILL:
                 os.killpg(p.pid, how)
             else:
