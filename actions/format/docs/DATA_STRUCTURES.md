@@ -382,7 +382,21 @@ and `scraped_at`).
 a roll call; IL's is the roll call's PDF), the same key; two different keys of one form (the same website,
 or neither a URL) are two votes (IL HB 4340: two committee roll call PDFs on one day with
 equal counts), while a key that changed form is a rename (NC moved `[H]-285` to the
-transcript's URL) and the other rules decide. CA's key is the vote's
+transcript's URL) and the other rules decide. Two renames within a form are known, and the writer takes them
+for the same vote (2027-01):
+- a key that is a logged key plus a part starting with a separator (PR, 2026-12-29: `…measures#29083` became
+  `…#29083-0003`), on an identical vote, when the old key is gone from that night's scrape, every line under it
+  is of the vote's day, and no other vote of the night is identical to it. Neighbouring roll calls, whose keys
+  differ in the middle (RI's `votereport.asp?id=22710` and `22716`, PA's committee `rollcallid=1628` and
+  `1629`), stay two votes;
+- a key that gained (or lost) the vote's own day (NJ, 2026-12: `S1379_upper_Reported_favorably_out_of_committee_SLA`
+  became `…_SLA_2026-02-05`), corrected or not, when every line under the old key is of that day (NJ's undated key
+  sometimes named roll calls of two days, S3612 on 06-24 and 06-28, and those stay two votes).
+
+An unchanged vote under its new key adds no line. A corrected one (NJ only) is logged under the old vote's id with
+the new key; the readers don't apply these rules yet, so they read that correction as a second vote.
+
+CA's key is the vote's
 place on the bill's page (`#0`, `#1`...), which moves, so it is not used. NY's holds
 "Vote N", the vote's place among the day's votes, and could move the same way (not seen
 yet). The writer notes both risks, a key renamed on the same website (which the rule would

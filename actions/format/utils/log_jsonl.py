@@ -441,7 +441,58 @@ def _key_form(key: str) -> str:
     return re.split(r"[/?#]", rest, maxsplit=1)[0].lower() if sep else ""
 
 
-def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional[dict[str, Any]]:
+def _day(vote: dict[str, Any]) -> str:
+    return str(vote.get("start_date") or "")[:10]
+
+
+def _under_key(existing: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
+    return [line for line in existing if _dedupe_key(line.get("vote_event") or {}) == key]
+
+
+def _dated_rename(key: str, other_key: str, vote: dict[str, Any], existing: list[dict[str, Any]]) -> bool:
+    """Whether `key` and the logged `other_key` are one roll call's key before and after the scraper added its
+    day: one is the other plus "_" and the vote's own start day. NJ's scraper did this in 2026-12
+    ("S1379_upper_Reported_favorably_out_of_committee_SLA" became "..._SLA_2026-02-05"). A corrected vote is
+    matched too (its counts may have changed with the key). Only when every logged line under `other_key` is of
+    that day: NJ's undated key sometimes named roll calls of different days (S3612, 06-24 and 06-28), and those
+    stay separate votes."""
+    day = _day(vote)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        return False
+    if key != other_key + "_" + day and other_key != key + "_" + day:
+        return False
+    return all(_day(line.get("vote_event") or {}) == day for line in _under_key(existing, other_key))
+
+
+def _renamed_key(key: str, other_key: str, vote: dict[str, Any], existing: list[dict[str, Any]],
+                 tonight: list[dict[str, Any]]) -> bool:
+    """Whether the logged `other_key` is `key`'s old name: the scraper renamed the key of one roll call by adding
+    to it (PR, 2026-12-29: "...measures#29083" became "...#29083-0003"; NJ's dated keys). All of:
+    - one key is the other plus a part that starts with a separator ("-", "_", "#"...), not a letter or digit:
+      neighbouring roll calls have keys of one form that differ in the middle (RI's votereport.asp?id=22710 and
+      22716, checked at the source; PA's committee rollcallid=1628 and 1629), and "id=2271" isn't "id=22710";
+    - `other_key` is gone from tonight's scrape (`tonight`, every vote it holds for the bill): two real roll
+      calls with identical substance are both in it (RI's votereport.asp?id=22710 and 22716);
+    - its newest logged version is identical to `vote` (vote_substance), and every line under it is of the
+      vote's day, so a key that named votes of two days is never taken for one;
+    - only this one of tonight's votes is identical to it, so two new votes never fold into one old one.
+    `key` itself isn't logged: _find_vote matches a logged key to its own line first."""
+    short, long_ = sorted((key, other_key), key=len)
+    if not long_.startswith(short) or len(long_) == len(short) or long_[len(short)].isalnum():
+        return False
+    if any(_dedupe_key(v) == other_key for v in tonight):
+        return False
+    old = _under_key(existing, other_key)
+    if not old or any(_day(line.get("vote_event") or {}) != _day(vote) for line in old):
+        return False
+    substance = vote_substance(old[-1].get("vote_event") or {})
+    if vote_substance(vote) != substance:
+        return False
+    return sum(1 for v in tonight if vote_substance(v) == substance) == 1
+
+
+def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any],
+               tonight: Optional[list[dict[str, Any]]] = None) -> Optional[dict[str, Any]]:
     """The last line recording the same vote, or None. Two votes that both carry a
     `dedupe_key` are the same exactly when it matches: IL's 2026-12-05 re-scrape
     renamed committee motions ("Executive" -> "Do Pass"), and matched on the motion
@@ -449,14 +500,23 @@ def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional
     two votes (IL HB 4340: two committee roll call PDFs of a day with equal counts); a
     key that changed form is the scraper renaming its keys (NC moved from `[H]-285` to
     the transcript's URL), and the vote is matched as before. Readers apply the same
-    rule (actions/govbot/src/logs_jsonl.rs, vote_identity)."""
+    rule (actions/govbot/src/logs_jsonl.rs, vote_identity). A key the scraper renamed by
+    adding to it is the same vote too (the readers don't know this rule yet): one that is a
+    logged key plus a separated part, on an identical vote, whose old key is gone from
+    tonight's scrape (`tonight`, every vote it holds for the bill; without it, this rule is
+    off), see _renamed_key; or one that gained or lost the vote's own day, corrected or not,
+    see _dated_rename. A key that is logged always matches its own line first."""
     key = _dedupe_key(vote)
     identifier, fallback = vote_keys(vote)
+    logged = bool(key) and any(_dedupe_key(line.get("vote_event") or {}) == key for line in existing)
     for line in reversed(existing):
         other = line.get("vote_event") or {}
         other_key = _dedupe_key(other)
         if key and other_key:
             if key == other_key:
+                return line
+            if not logged and (_dated_rename(key, other_key, vote, existing) or (
+                    tonight is not None and _renamed_key(key, other_key, vote, existing, tonight))):
                 return line
             if _key_form(key) == _key_form(other_key):
                 continue
@@ -479,7 +539,10 @@ def vote_key_finding(
       the old key is gone from tonight's scrape. The scraper renamed its keys on the same
       website (http to https, a path change), and readers would read the vote twice
       (different keys of one form are two votes). Two real votes with identical substance
-      would both be in tonight's scrape, so they are not taken for a rename.
+      would both be in tonight's scrape, so they are not taken for a rename. Since
+      2027-01 _find_vote takes a plain rename for the same vote (_renamed_key,
+      _dated_rename), so this is noted only for one it declined: an old key with lines
+      of other days, or two of tonight's votes identical to the old one.
     - "key_names_another_vote": the key matched a logged vote of another day, motion and
       counts. The key is a place in a list that moved (CA's "#6"; NY's holds "Vote N", the
       vote's place among the day's), and the correction merges two votes. A move within
@@ -656,13 +719,14 @@ def select_new_votes(
     new_lines = list(new_lines)
     test = SCRAPER_FAILURES.get(state or "")
     # Which logged vote each of tonight's versions is, and tonight's substances.
-    tonight = [(_find_vote(existing, l["vote_event"]), vote_substance(l["vote_event"])) for l in new_lines]
+    votes_tonight = [l["vote_event"] for l in new_lines]
+    tonight = [(_find_vote(existing, v, votes_tonight), vote_substance(v)) for v in votes_tonight]
     tonight_keys = frozenset(_dedupe_key(l["vote_event"]) for l in new_lines) - {""}
     to_add: list[dict[str, Any]] = []
     for line in new_lines:
         vote = line["vote_event"]
         lines = existing + to_add
-        match = _find_vote(lines, vote)
+        match = _find_vote(lines, vote, votes_tonight)
         if findings is not None:
             finding = vote_key_finding(lines, vote, match, tonight_keys)
             if finding is not None:
