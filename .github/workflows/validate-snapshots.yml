@@ -7,6 +7,16 @@ on:
     branches:
       - main
 
+# Nothing here pushes or comments; the MCP step runs npm packages, so the token can only read.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that PR's older run. Every other run (main, schedule, manual) gets
+# its own group, so none is queued or cancelled.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('validate-snapshots-{0}', github.ref) || format('validate-snapshots-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   detect-changes:
     name: Detect Changes
@@ -257,6 +267,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
+          persist-credentials: false
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -290,6 +301,23 @@ jobs:
           cargo run -q --bin generate-locale-enum
           git diff --exit-code src/locale_generated.rs || {
             echo "::error::locale_generated.rs is stale: run 'just generate' in actions/govbot"; exit 1; }
+
+      # The MCP server's test that reads locale_generated.rs (folderLocale agrees with the CLI on every repo
+      # folder). The rest of the MCP tests run in windows.yml, which a session PR doesn't start.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: MCP folderLocale matches locale_generated.rs
+        run: |
+          cd actions/mcp
+          npm ci
+          npm run build
+          set -o pipefail
+          node --test --test-reporter=tap --test-name-pattern=folderLocale dist/tools.test.js | tee folderlocale.tap
+          # a renamed test would pass with nothing run (Node 22 counts the file as a pass when no name matches)
+          grep -qE '^ *ok [0-9]+ - folderLocale agrees with the CLI on every repo folder it lists$' folderlocale.tap \
+            || { echo "::error::the folderLocale test didn't run"; exit 1; }
 
   scrape-tests:
     runs-on: ubuntu-latest

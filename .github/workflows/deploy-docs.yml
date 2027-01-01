@@ -24,9 +24,10 @@ permissions:
 # Real deploys share one "pages" queue. PR build-checks never deploy, so they get their
 # own per-PR group — otherwise a PR's check queued into "pages" replaces (cancels) a
 # pending main-branch deploy, as happened to the #182 deploy.
+# A new push to a PR cancels that PR's older build-check; "pages" never cancels.
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || 'pages' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
