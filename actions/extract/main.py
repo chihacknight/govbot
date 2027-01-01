@@ -1,7 +1,6 @@
 import click
 from pathlib import Path
 import sys
-import json
 
 # Add the current directory to the path
 sys.path.append(str(Path(__file__).parent))
@@ -9,7 +8,6 @@ sys.path.append(str(Path(__file__).parent))
 from utils.text_extraction import process_bills_in_batch
 from utils.files_branch import FilesView, GitFailed, Refused
 from utils.two_branch import StepFailed, TwoBranch
-from utils import unavailable_list
 
 
 @click.command()
@@ -124,14 +122,6 @@ def main(state: str, data_folder: Path, incremental: bool = False, files_view: P
         if failed_before:
             print(f"Rebuild failed on an earlier run (old substance kept, not tried again for this token): "
                   f"{len(failed_before)} ({', '.join(failed_before[:10])}{', ...' if len(failed_before) > 10 else ''})")
-
-        # Every bill still marked unavailable, from the marks in metadata.json (not only this run's)
-        try:
-            listed = unavailable_list.write(data_folder)
-            print(f"📝 {unavailable_list.FILE}: {listed} bills still marked unavailable"
-                  + ("" if listed else " (file removed)"))
-        except Exception as e:
-            print(f"⚠️ Could not write {unavailable_list.FILE}: {e}")
 
         if stats["errors"] > 0:
             print(f"⚠️ {stats['errors']} bills had errors during processing")

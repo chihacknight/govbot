@@ -147,7 +147,9 @@ if [ -f "$VIEW/extract-unbuilt.txt" ]; then
   rm -f "$VIEW/extract-unbuilt.txt"
 fi
 
-# 1. Commit main (never an original).
+# 1. Commit main (never an original). The unavailable list is rebuilt from the marks as they'll be committed
+# (after step 0), so it's right on every outcome; a list that can't be rebuilt doesn't stop the save.
+python3 "$HERE/../utils/unavailable_list.py" . || echo "::warning::couldn't rebuild .extraction_unavailable.json"
 git add country:us/
 [ -d .windycivi ] && git add .windycivi/
 if [ -f .extraction_unavailable.json ] || git ls-files --error-unmatch .extraction_unavailable.json >/dev/null 2>&1; then

@@ -619,7 +619,6 @@ def process_bills_in_batch(
     rebuild_failed_before = []  # bills whose rebuild failed under this token on an earlier run (not tried again)
     failed_bills_rebuild = []  # bills a rebuild couldn't read (an error tonight; tried again next run)
     unavailable_count = 0
-    unavailable_bills = []
 
     print(f"📊 Found {total_bills} bills to process for text extraction")
 
@@ -687,13 +686,6 @@ def process_bills_in_batch(
                         stamp = lambda mf=metadata_file, why=unavailable_reason, at=handled_at, v=from_logs, c=from_content: mark_bill_unavailable(mf, why, at, v, c)
                     else:
                         mark_bill_unavailable(metadata_file, unavailable_reason)
-                    unavailable_bills.append(
-                        {
-                            "bill_id": metadata_file.parent.name,
-                            "reason": unavailable_reason,
-                            "metadata_file": str(metadata_file),
-                        }
-                    )
                 else:
                     error_count += 1
 
@@ -790,7 +782,6 @@ def process_bills_in_batch(
         "rebuilt_versions_not_held": not_held_count,
         "rebuild_failed_before": rebuild_failed_before,
         "failed_bills": failed_bills,
-        "unavailable_bills": unavailable_bills,
     }
 
 
