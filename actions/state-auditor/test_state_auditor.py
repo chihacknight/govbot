@@ -2839,19 +2839,63 @@ class VoteKeyReturns(unittest.TestCase):
         first, later = self.ret(1, vote="differs"), self.ret(1, night="2027-01-09T10:00:00Z", vote="identical")
         vr, _ = self.read(self.vk.jsonl([later, first, self.REAL]))
         self.assertEqual((vr["open"], vr["keys"], vr["returns"], vr["since"]),
-                         ({"identical": 2}, 2, 3, self.NIGHT))  # the key's latest open night gives its kind
+                         ({"identical": 1, "differs": 1}, 2, 3, self.NIGHT))  # S1's earlier "differs" counts
         self.assertEqual(vr["examples"][0], {"bill": "S1", "old_key": "S1_SBA", "new_key": "S1_SBA_2026-06-24",
-                                             "vote": "identical", "night": "2027-01-09T10:00:00Z", "nights": 2})
+                                             "vote": "differs", "night": "2027-01-09T10:00:00Z", "nights": 2})
         _, rep = audit([self.nj(vr, runs_end="2027-01-09T05:00:00")], now=at("2027-01-09T20:00:00"))
         item = rep["new_items"][0]
         self.assertEqual(item["what"], "NJ 222: 2 old vote keys came back after the relabel, for a person to decide "
-                         "(2 the same vote)")
-        self.assertIn("`'S1'`: `'S1_SBA'` → `'S1_SBA_2026-06-24'` (the same vote, last 2027-01-09T10:00:00Z, 2 "
+                         "(1 the same vote, 1 different)")
+        self.assertIn("`'S1'`: `'S1_SBA'` → `'S1_SBA_2026-06-24'` (different, last 2027-01-09T10:00:00Z, 2 "
                       "nights)", item["check"])
         # The first night settled: the key is open for its later night only
         vr, _ = self.read(self.vk.jsonl([first, later]), {self.M1: self.vk.jsonl([self.settle(first)])})
         self.assertEqual((vr["open"], vr["since"], vr["examples"][0]["nights"], vr["settled"]),
                          ({"identical": 1}, "2027-01-09T10:00:00Z", 1, 1))
+
+    def test_a_key_is_the_same_vote_only_when_every_open_return_is(self):
+        # #702 at 3543453 relabels a key again only when every return since its last settle was identical (Sartaj's
+        # automatic review of #702: 5 nj-222 keys were shown as "identical" by their latest night alone)
+        n1, n2 = self.NIGHT, "2027-01-08T10:00:00Z"
+        first, later = self.ret(1, vote="differs"), self.ret(1, night=n2, vote="identical")
+        vr, _ = self.read(self.vk.jsonl([first, later]))  # unsettled: night 1's differs counts
+        self.assertEqual((vr["open"], vr["examples"][0]["vote"], vr["keys"]), ({"differs": 1}, "differs", 1))
+        # A settle between the two nights: only night 2 is open, so the key is the same vote
+        between = {self.M1: self.vk.jsonl([self.settle(first, night="2027-01-07T10:00:00Z")])}
+        vr, _ = self.read(self.vk.jsonl([first, later]), between)
+        self.assertEqual((vr["open"], vr["examples"][0]["vote"], vr["settled"]), ({"identical": 1}, "identical", 1))
+        # Any open differs wins over no_line, which wins over identical; every after_settle of the key counts too
+        cases = [(["identical", "no_line"], "no_line"), (["no_line", "differs", "identical"], "differs"),
+                 (["identical", "identical"], "identical"), (["no_line"], "no_line")]
+        for votes, label in cases:
+            lines = [self.ret(1, night=f"2027-01-0{i + 6}T10:00:00Z", vote=v) for i, v in enumerate(votes)]
+            vr, _ = self.read(self.vk.jsonl(lines))
+            self.assertEqual(vr["open"], {label: 1}, votes)
+        a = "2027-01-05-vote-keys-e8d5347.jsonl"
+        vr, _ = self.read(self.vk.jsonl([self.ret(1, vote="differs"), self.ret(1, vote="identical", after_settle=a)]))
+        self.assertEqual((vr["open"], vr["returns"]), ({"differs": 1}, 2))
+        # Settling isn't changed: each return is settled by its own line as before
+        vr, _ = self.read(self.vk.jsonl([first, later]), {self.M1: self.vk.jsonl([self.settle(later)])})
+        self.assertEqual((vr["open"], vr["settled"]), ({}, 2))
+
+    def test_a_different_key_adds_the_corrected_later_note(self):
+        # #702 reports a "differs" return that's the same vote as an earlier version of the new key (corrected after
+        # the return): keeping it would record the vote twice. The check says so only while a "different" is open.
+        note = ("A \"different\" can also be the same vote as an earlier version of the new key's roll call (it was "
+                "corrected later): before keeping one, compare it with the new key's earlier lines in the bill's vote "
+                "log, as keeping the same vote records it twice")
+        for votes, shown in ((["identical"], False), (["no_line"], False), (["identical", "no_line"], False),
+                             (["differs"], True), (["identical", "differs"], True)):
+            vr, _ = self.read(self.vk.jsonl([self.ret(n, vote=v) for n, v in enumerate(votes)]))
+            _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+            check = rep["new_items"][0]["check"]
+            self.assertEqual(note in check, shown, votes)
+            if shown:
+                self.assertTrue(check.endswith("that manifest's name). " + note), check)
+        # A key back as differs, then identical, is "different" (every open return counts): the note shows
+        vr, _ = self.read(self.vk.jsonl([self.ret(1, vote="differs"), self.ret(1, night="2027-01-06T11:00:00Z")]))
+        _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+        self.assertIn(note, rep["new_items"][0]["check"])
 
     def test_counts_by_vote_in_plain_words_at_most_five_examples_values_in_code(self):
         lines = ([self.ret(n) for n in range(4)] + [self.ret(n, vote="differs") for n in range(4, 6)]
