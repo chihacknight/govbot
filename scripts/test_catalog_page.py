@@ -18,7 +18,8 @@ PAGE = Path(__file__).resolve().parent.parent / "docs" / "src" / "catalog" / "in
 MUST_HAVE = [
     "Rules we build by",
     "The legislature's own record is the only source.",
-    "Never delete; keep every original.",
+    "Never delete; keep every original we fetch.",
+    "documents a bill only links to (committee reports, vote PDFs and the like) aren't saved yet",
     "Name every gap, in public.",
     "Silence never means",
     "One list of sessions feeds everything",

@@ -163,7 +163,7 @@ Each bill directory contains:
 - `action_logs.jsonl` – every action on the bill, one JSON object per line, appended the night it was first seen (`first_seen`); the last lines are the newest
 - `vote_event_logs.jsonl` – every roll call, one per line; a correction repeats the vote's `id` on a later line
 - (a repo not yet converted to this layout has a `logs/` folder with one file per action or vote instead)
-- `files/` – original documents and extracted text
+- `files/` – the bill texts' originals and their extracted text
 
 **Example `metadata.json` structure:**
 
@@ -191,7 +191,7 @@ Each bill directory contains:
 
 When text extraction is enabled, each bill directory also includes:
 
-- `files/` – original documents and extracted text
+- `files/` – the bill texts' originals and their extracted text
   - `*.pdf` – Original PDF documents
   - `*.xml` – Original XML bill text
   - `*.html` – Original HTML documents
