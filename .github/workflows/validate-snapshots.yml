@@ -302,6 +302,9 @@ jobs:
       - name: scrape.sh session / scrapers arguments (offline, fake docker)
         run: bash actions/scrape/test_scrape_args.sh
 
+      - name: no Actions cache for scrapers with an API key in their URLs (offline)
+        run: bash actions/scrape/test_scrape_cache_keys.sh
+
       - name: scrape-ca.sh copies nothing from a failed scrape (offline, fake docker)
         run: bash actions/scrape/test_scrape_ca.sh
 

@@ -69,15 +69,45 @@ runs:
         echo "Working root: ${RUNNER_TEMP}"
 
     # A UTC day stamp so the scrape cache below can only be reused within the
-    # same calendar day (see the "Cache scrapes" step for the full rationale).
+    # same calendar day (see the "Cache scrapes" step for the full rationale),
+    # and whether this scrape may use that cache at all.
     - name: Compute cache day stamp
       id: cache-stamp
       if: inputs.use-scrape-cache != 'true'
       shell: bash
-      run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      env:
+        STATE: ${{ inputs.state }}
+        SCRAPE_SCRAPERS: ${{ inputs.scrapers }}
+        # Scrapers that put an API key in their URLs. scrapelib's cache names its files by
+        # URL, query string included, so the key would be stored in this repo's Actions
+        # cache, which a pull request's workflow from a fork can restore. These run with no
+        # Actions cache. One entry per line: <state> (all its scrapers) or <state>:<scraper>.
+        # Checked 2027-01-01 against OpenStates 372608d7b:
+        #   ny          apiclient.py and events.py send NEW_YORK_API_KEY as ?key=
+        #   usa:events  events.py sends CONGRESS_GOV_API_KEY as ?api_key=
+        # DC and IN send their keys as headers, which aren't in the cache's file names.
+        KEY_IN_URL: |
+          ny
+          usa:events
+      run: |
+        set -euo pipefail
+        echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+        scrapers=" ${SCRAPE_SCRAPERS:-bills} "
+        use=true
+        while read -r entry; do
+          [ -n "$entry" ] || continue
+          st="${entry%%:*}"; sc=""
+          [ "$st" = "$entry" ] || sc="${entry#*:}"
+          [ "$st" = "$STATE" ] || continue
+          if [ -z "$sc" ] || [[ "$scrapers" == *" $sc "* ]]; then
+            use=false
+            echo "No Actions cache for this scrape: ${entry} puts an API key in its URLs."
+          fi
+        done <<< "$KEY_IN_URL"
+        echo "use=${use}" >> "$GITHUB_OUTPUT"
 
     - name: Cache scrapes (best-effort)
-      if: inputs.use-scrape-cache != 'true'
+      if: inputs.use-scrape-cache != 'true' && steps.cache-stamp.outputs.use == 'true'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/_working/_cache
