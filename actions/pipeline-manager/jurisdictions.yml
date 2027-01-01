@@ -554,6 +554,35 @@ states:
     sessions:
     - id: '2025'
       seed: true
+      # Our image: an overlay on OpenStates' published image (Docker Hub, built 2026-12-31 from
+      # upstream 372608d7b), with scrapers/nc from the patch entry's fix_commit copied over it:
+      #   FROM openstates/scrapers@sha256:af966b4fc09667fc80a9d884a11a052e40a4e85faea0d306861017635fd439d0
+      #   COPY scrapers/nc/ /opt/openstates/openstates/scrapers/nc/
+      # ncleg.gov lists the "2027-2028 Session" since ~2027-01-01, and without it in the session list
+      # OpenStates' session check stops every NC scrape (run 53142273486 on 2027-01-01 fell back to
+      # the nightly data). Its start, 2027-01-13, is ncleg.gov's convening date; the end, 2028-07-01,
+      # is a placeholder following 2025's. Stays on the proxy runner, as before.
+      # Two fixes in one fix_commit (pipeline-manager/README.md, "Checked"). Each goes upstream on its
+      # own, as its own issue and PR: the session entry from nc-2027-session 43fefbb13, the
+      # Unaffiliated voters from fix/nc-unaffiliated-voters e80424d96 (one fix per PR). This entry's
+      # `checked` waits for both parts.
+      # Stage 1 on Ida 2027-01-01: the session check passes (upstream's image fails it); a full 2025
+      # scrape with the session part matched 12-31's field by field (2,343 bills and 783 votes, only
+      # _id and scraped_at differ). The voters part: the same 2,343 bills and 783 votes; only `votes`
+      # differs, on 124 House roll calls that gain the two members listed as Unaffiliated (govbot-notes
+      # claude-chats/patched-scrapers/nc-unaffiliated-stage1-2027-01-01.md).
+      # Rollback: remove docker_image and patch: (back to openstates/scrapers:latest) once upstream
+      # lists the 2027-2028 Session; before that, a rollback means the nightly fallback again.
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:3f3b376c0c647e1938a20a7b26a43be600ba38817796c55dea881300c6eda756
+      patch:
+        stage: running-patched
+        fixes: adds the 2027-2028 Session to the session list, so the scrape passes OpenStates'
+          session check now that ncleg.gov lists it; reads the members listed as Unaffiliated on
+          each roll-call vote page, who were left out of the voter list
+        fork_branch: tamara-builds/openstates-scrapers:nc-2027-build
+        fix_commit: 'ced4073369c5a64061de0c44e5f7dfda7318c90e'
+        base_upstream: '372608d7b02bdf13cf650fd69353f4773ae62afd'
+        since: '2027-01-01'
     old_repos:
       status: history
       scraper: govbot-history/nc-legislation-scraper
