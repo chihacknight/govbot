@@ -339,6 +339,9 @@ jobs:
       - name: the nightly release is updated in place, with its errors shown (offline, fake gh)
         run: bash actions/scrape/test_nightly_release.sh
 
+      - name: the runner's IP address never reaches the scrape log (offline, fake docker)
+        run: bash actions/scrape/test_mask_ip.sh
+
   format-snapshots:
     runs-on: ubuntu-latest
     needs: detect-changes

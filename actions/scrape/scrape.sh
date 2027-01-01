@@ -73,7 +73,16 @@ SCRAPE_LOG="${OUTPUT_DIR}/scrape-output.log"
 # (docker's output is teed to it *before* this filter below), since scrape.sh's
 # own parsing further down greps that file and shouldn't have to account for
 # ::group::/::endgroup:: markers. See fold_scrape_log.awk for the folding rule.
+# Run with LC_ALL=C: under a UTF-8 locale macOS awk stops ("multibyte conversion failure")
+# on the first byte that isn't UTF-8, which failed the attempt and cut the log short.
 FOLD_LOG="${SCRIPT_DIR}/fold_scrape_log.awk"
+
+# Hides the runner's IP address: the scraper image prints it at the start of every run
+# (two "external IP" lines), and on a proxy run urllib3 names the proxy's address on every
+# request; the step log is public. Runs first in the pipe, so neither the step log nor
+# $SCRAPE_LOG ever holds it. LC_ALL=C: BSD sed stops on a non-UTF-8 byte otherwise. Under
+# pipefail the pipe still fails when docker does (sed itself exits 0). See mask_ip.sed.
+MASK_IP="${SCRIPT_DIR}/mask_ip.sed"
 
 # --- Incremental auto-commit, mirroring actions/extract's 30-minute auto-save ---
 #
@@ -169,6 +178,30 @@ if [ -n "$API_KEYS_JSON" ] && [ "$API_KEYS_JSON" != "{}" ]; then
     if [ -n "$key_value" ] && [ "$key_value" != "null" ]; then
       # Add to array with proper quoting for values with spaces
       DOCKER_ENV_FLAGS+=(-e "${key_name}=${key_value}")
+      # GitHub hides a secret only as the whole string: hide the proxy URL, its host and its
+      # password on their own too, in case any turns up in the scraper's output. Only on a
+      # GitHub runner, which reads these lines and never shows them: run by hand, they would
+      # print the proxy value in the clear.
+      if { [ "$key_name" = "HTTPS_PROXY" ] || [ "$key_name" = "HTTP_PROXY" ]; } && \
+          [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+        echo "::add-mask::${key_value}"
+        proxy_host="${key_value#*://}"     # scheme
+        proxy_host="${proxy_host%%/*}"     # path
+        proxy_pass=""
+        if [[ "$proxy_host" == *@* ]]; then
+          proxy_user_info="${proxy_host%@*}"
+          if [[ "$proxy_user_info" == *:* ]]; then proxy_pass="${proxy_user_info#*:}"; fi
+        fi
+        proxy_host="${proxy_host##*@}"     # user:password@
+        if [[ "$proxy_host" == \[* ]]; then
+          proxy_host="${proxy_host#\[}"; proxy_host="${proxy_host%%]*}"  # [IPv6]:port
+        else
+          proxy_host="${proxy_host%%:*}"   # :port
+        fi
+        if [ -n "$proxy_host" ]; then echo "::add-mask::${proxy_host}"; fi
+        if [ -n "$proxy_pass" ]; then echo "::add-mask::${proxy_pass}"; fi
+        unset proxy_host proxy_pass proxy_user_info
+      fi
       echo "  ✓ Set ${key_name}"
     fi
   done
@@ -253,7 +286,7 @@ for i in 1 2 3; do
       -v "$(pwd)/_working/_cache":/opt/openstates/openstates/_cache \
       "${DOCKER_ENV_FLAGS[@]+"${DOCKER_ENV_FLAGS[@]}"}" \
       ${DOCKER_IMAGE} \
-      ${STATE} "${SCRAPER_ARGS[@]}" --scrape ${FASTMODE_FLAG} "${RATE_FLAGS[@]+"${RATE_FLAGS[@]}"}" 2>&1 | tee -a "$SCRAPE_LOG" | awk -f "$FOLD_LOG"
+      ${STATE} "${SCRAPER_ARGS[@]}" --scrape ${FASTMODE_FLAG} "${RATE_FLAGS[@]+"${RATE_FLAGS[@]}"}" 2>&1 | LC_ALL=C sed -u -E -f "$MASK_IP" | tee -a "$SCRAPE_LOG" | LC_ALL=C awk -f "$FOLD_LOG"
   then
     exit_code=0
     break
