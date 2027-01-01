@@ -49,7 +49,8 @@ def commit_all(repo):
     git(repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "seed")
 
 
-class AnyRepo(unittest.TestCase):
+class RepoCase(unittest.TestCase):
+    """A made-up repo and out folder, and how to build and read them."""
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo, self.out = f"{self.tmp.name}/repo", f"{self.tmp.name}/out"
@@ -67,6 +68,9 @@ class AnyRepo(unittest.TestCase):
 
     def codes(self, l):
         return {c["code"] for c in l["not_checked"]}
+
+
+class AnyRepo(RepoCase):
 
     def test_a_crashed_check_leaves_no_old_checks(self):
         """Review #480, 1: the run's checks.json is removed before the checks run, so a crash in them (here a
@@ -774,6 +778,136 @@ class ForExtract(unittest.TestCase):
         self.assertEqual([(l["status"], l["text"]) for l in ls if l["source"] == "state_summary"], [("have", "A new synopsis.")])
         stats = json.load(open(f"{self.tmp.name}/il-out3/il.stats.json"))
         self.assertEqual(stats["carried_over_superseded"], ["il~104th~HB1 state_summary:earlier:0"])
+
+
+class BuiltRepoSettings(RepoCase):
+    """states.json's settings for sc, ms, mt, me, ut, nv and ok (2027-01-01): each label found in their data (or
+    their last finished session) goes to the source it really is, and a dropped field says so."""
+
+    def one_bill(self, st, sess, versions=(), documents=(), **fields):
+        make_bill(self.repo, st, sess, "B1", with_text=False)
+        d = f"{self.repo}/country:us/state:{st}/sessions/{sess}/bills/B1"
+        md = json.load(open(f"{d}/metadata.json"))
+        link = lambda i, ext="pdf": [{"url": f"https://example.org/{st}/{i}.{ext}", "media_type": "application/pdf"}]
+        md["versions"] = [{"note": n, "date": "", "links": link(f"v{i}")} for i, n in enumerate(versions)]
+        md["documents"] = [{"note": n, "date": "", "links": link(f"d{i}")} for i, n in enumerate(documents)]
+        md.update(fields)
+        write(f"{d}/metadata.json", json.dumps(md))
+        return d
+
+    def sorted_lines(self, st, sess):
+        r = self.build(st)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{self.out}/{st}.checks.json"))["ok"])
+        return self.lines(st, sess, "B1")
+
+    def assert_sorted(self, st, sess, versions=(), documents=(), **fields):
+        """versions/documents: (label, the source it must go to, or None when left out)."""
+        self.one_bill(st, sess, [n for n, _ in versions], [n for n, _ in documents], **fields)
+        commit_all(self.repo)
+        ls = self.sorted_lines(st, sess)
+        by_label = {}
+        for l in ls:
+            if l["label"]:
+                by_label.setdefault(l["label"], []).append(l["source"])
+        for label, want in list(versions) + list(documents):
+            self.assertEqual(by_label.get(label), [want] if want else None, f"{st}: {label!r}")
+        return ls
+
+    def test_sc_long_title_is_a_title_not_a_summary_and_page_words_are_named(self):
+        self.assertEqual(json.load(open(f"{HERE}/states.json"))["sc"]["checked_on"], "2027-2028")
+        d = self.one_bill("sc", "2027-2028", title="Homestead Exemption",
+                          abstracts=[{"note": "description", "abstract": "A BILL TO AMEND THE SOUTH CAROLINA CODE OF LAWS ..."}])
+        md = json.load(open(f"{d}/metadata.json"))
+        url = "https://www.scstatehouse.gov/sess127_2027-2028/prever/3257_20261210.htm"
+        md["versions"] = [{"note": "12/10/2026", "date": "", "links": [{"url": url, "media_type": "text/html"}]}]
+        write(f"{d}/metadata.json", json.dumps(md))
+        # every SC page has the strike style and legend, so the builder's check fires (the note says so)
+        write(f"{d}/files/3257_20261210_12102026.htm", "<style>span.scstrike {text-decoration:line-through;}</style>"
+              "<p><s>Indicates Matter Stricken</s></p><p>A bill TO AMEND ...</p>")
+        write(f"{d}/files/3257_20261210_12102026_extracted.txt", "Extracted With: BeautifulSoup html.parser\n\n" + "=" * 80
+              + "\n\nSouth Carolina General Assembly127th Session, 2027-2028 STATUS INFORMATION ... " + "A bill TO AMEND words. " * 20)
+        commit_all(self.repo)
+        ls = self.sorted_lines("sc", "2027-2028")
+        titles = [(l["label"], l["text"]) for l in ls if l["source"] == "state_title"]
+        self.assertEqual(titles, [("subject label", "Homestead Exemption"),
+                                  ("long title", "A BILL TO AMEND THE SOUTH CAROLINA CODE OF LAWS ...")])
+        long = next(l for l in ls if l["label"] == "long title")
+        self.assertIn("state_mislabels", {c["code"] for c in long["caveats"]})
+        self.assertEqual([l["status"] for l in ls if l["source"] == "state_summary"], ["not_published"])
+        text = next(l for l in ls if l["source"] == "state_text")
+        self.assertEqual(text["status"], "have")
+        self.assertEqual({c["code"] for c in text["caveats"]} & {"page_text_mixed_in", "deleted_words_unmarked"},
+                         {"page_text_mixed_in", "deleted_words_unmarked"})
+        self.assertIn("class 'scstrike'", text["state_note"])
+
+    def test_ms_committee_names_are_not_subjects_and_amendments_are_not_bill_text(self):
+        ls = self.assert_sorted("ms", "20262E", versions=[
+            ("As Introduced", "pdf_text"), ("Committee Substitute", "pdf_text"), ("Current version", "pdf_text"),
+            ("Amendment No 1 (Adopted) (Voice Vote)", "amendment_text"),
+            ("Committee Amendment No 1 (Adopted) (Voice Vote)", "amendment_text"),
+            ("Substitute No 1 for Committee Amendment No 1 (Adopted) (Voice Vote)", "amendment_text"),
+            ("Amendment Report for Senate Bill No. 2272", "amendment_text")],
+            documents=[("Veto", None)], subject=["Judiciary B", "Judiciary, Division A"])
+        tags = [l for l in ls if l["source"] == "state_tags"]
+        self.assertEqual([(l["status"], l["items"]) for l in tags], [("not_published", None)])
+        self.assertIn("committee names", tags[0]["state_note"])
+        self.assertEqual(next(l for l in ls if l["source"] == "state_title")["label"], "short title")
+
+    def test_mt_amendments_notes_and_veto_letters(self):
+        self.assert_sorted("mt", "2027", versions=[
+            ("LC0532.pdf", "pdf_text"), ("HB0136_1.pdf", "pdf_text"), ("HB0794_X(1).pdf", "pdf_text"),
+            ("HB0002_X-pre_veto.pdf", "pdf_text"), ("HB0259_2.2.pdf", "pdf_text"),
+            ("HB0304.001.001_Amendments-in-Context_final-full.pdf", "amendment_text"),
+            ("SB0113.001.001_Amendments-in Context_final-not condensed(1).pdf", "amendment_text"),
+            ("HB0013.001.008_combo_final-condensed.pdf", "amendment_text"),
+            ("HB0638.001.004.pdf", "amendment_text"), ("HB0002.AP.003.pdf", "amendment_text"),
+            ("HB0555 Legal Review Note.pdf", None), ("HB0368GovVeto.pdf", None), ("SB-188-Veto-Poll.pdf", None),
+            ("25.05.05 - Ltr. to Speaker Ler, President Regier - HB 283.pdf", None)],
+            documents=[("Fiscal Note: HB0552_1.pdf", "fiscal_note")])
+
+    def test_me_amendments_and_fiscal_notes(self):
+        self.assert_sorted("me", "133", versions=[
+            ("LD 17 HP 10", "pdf_text"), ("Chapter 631", "pdf_text"),
+            ("Amendment C-A (H-843)", "amendment_text"), ("Amendment S-A to C-A (S-482)", "amendment_text")],
+            documents=[("LD 1 SP 8 - Fiscal Note", "fiscal_note"), ("Amendment C-A (H-843) - Fiscal Note", "fiscal_note"),
+                       ("Fiscal Status - Fiscal Note", "fiscal_note")])
+
+    def test_nv_long_title_amendments_and_work_sessions(self):
+        ls = self.assert_sorted("nv", "84", versions=[
+            ("As Introduced", "pdf_text"), ("Reprint 1", "pdf_text"), ("As Enrolled", "pdf_text"),
+            ("Amendment 13", "amendment_text")],
+            documents=[("Fiscal Note: Department of Tourism and Cultural Affairs  (As Introduced)", "fiscal_note"),
+                       ("AB3 Work Session Document", "committee_report"),
+                       ("AB 5 Work Session Document with Amendments", "amendment_summary"),
+                       ("AB4 Support Letter - submitted by someone", None)],
+            other_titles=[{"title": "AN ACT relating to legislative records; ...", "note": ""}])
+        self.assertEqual([l["label"] for l in ls if l["source"] == "state_title"], ["one-line summary", "long title"])
+
+    def test_ok_amendments_but_not_substitutes(self):
+        self.assert_sorted("ok", "2027", versions=[
+            ("Introduced", "pdf_text"), ("Engrossed", "pdf_text"), ("Floor (House)", "pdf_text"),
+            ("Amended And Engrossed", "pdf_text"), ("House Committee Substitute", "pdf_text"),
+            ("Policy Committee Recommendation", "pdf_text"),
+            ("SB1237 (3-04-26) (BULLARD) FS FA1.PDF", "pdf_text"),  # a floor substitute: the bill's whole text
+            ("Committee Amendment 1", "amendment_text"), ("1 Floor Amendment by KANE", "amendment_text"),
+            ("Proposed Policy Committee Substitute 1 - Amendment 1", "amendment_text"),
+            ("SB2040 (3-17-26) (JETT) FA1.PDF", "amendment_text"), ("HB3467 (4-27-26) (PUGH) RT FA2.PDF", "amendment_text"),
+            ("SB2071 (3-04-26) (MURDOCK) WDFA1.PDF", "amendment_text")],
+            documents=[("House Committee Report", "committee_report"), ("Scheduled House CCR 1(A)", "committee_report"),
+                       ("HB2728 HCR2.PDF", "committee_report")])
+
+    def test_ut_comparisons_left_out_and_sections_read(self):
+        ls = self.assert_sorted("ut", "2027", versions=[
+            ("Introduced", "pdf_text"), ("Substitute #1", "pdf_text"), ("Amended 1/26/2026 10:01:198", "pdf_text"),
+            ("Comparison to Original Bill", None), ("Comparison to Sub #1", None),
+            ("House Amendment 1", "amendment_text"), ("Senate Amendment 2", "amendment_text"),
+            ("Amended Excerpts 1/26/2026 10:01:198", "amendment_text"), ("Dynamic Fiscal Note", "fiscal_note")],
+            documents=[("Fiscal Note", "fiscal_note"), ("House Committee Report", "committee_report"),
+                       ("Senate Transmittal Letter 1", None)],
+            citations=[{"citation": "53G-8-203", "citation_type": "proposed", "publication": "Utah Code"}])
+        cites = [l for l in ls if l["source"] == "state_statutes"]
+        self.assertEqual([(l["status"], l["items"]) for l in cites], [("have", ["53G-8-203"])])
 
 
 if __name__ == "__main__":
