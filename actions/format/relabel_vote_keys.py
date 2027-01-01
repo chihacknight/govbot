@@ -50,14 +50,19 @@ key stays its own roll call; after the rewrite, a kept key whose id another key 
 writer's _unique_id makes one, "<plain id>~<hash>", always with the key in the hash. Before any edit, every
 decision is checked: its superseded lines are under K, each once; K, D and the kept keys are distinct and all have
 lines; K has no line after D's first; D isn't already relabelled; no settled manifest line or other pending pair
-involves its keys, and every pending pair of K is (K, D) or (K, a kept key); no --keep line names K; and, with the
-current scrape known (always on --apply), K isn't in it and D and every kept key are. On purpose, a decision skips
-the checks a plain pair gets from the renames file: it needs no --rules for an opt-in rule, and no pair's night
-(the person checked the source). Any failure, a line that doesn't round-trip, a readers'
-count that doesn't drop by one per decision, or an id still shared refuses the whole run. The manifest gets one
+involves its keys (but an earlier --keep of (K, a kept key), which agrees), and every pending pair of K is (K, D)
+or (K, a kept key); no --keep line names K; K's first id is no other key's; each kept key's lines are under one
+id; (K, D) is pending, or D's first line's night is one the renames file or this run's seed notes (a decision
+marks its night relabelled, and a relabelled night is never seeded, so deciding before the seed would leave the
+night's other pairs doubled); and, with the current scrape known (always on --apply), K isn't in it and D and
+every kept key are. On purpose, a decision skips the other checks a plain pair gets from the renames file: it
+needs no --rules for an opt-in rule (the person checked the source). Any failure, a line to change that doesn't
+round-trip, a readers' count that doesn't drop by one per decision, or an id still shared refuses the whole run;
+a plain pair in the same bill whose line doesn't round-trip is declined instead, and the decisions go on. An
+old-key line left as D's (not superseded) that is a vote of another day than D's is a warning. The manifest gets one
 "relabelled" (K, D) line with "decided_by": "person", "superseded_lines", "superseded_reason", the note and
 "checked" (superseded is a field, never an action), and one "kept" (K, D2) line per kept key, even when the
-renames file never noted (K, D2). A decision already recorded in full is skipped, so a re-run does nothing.
+renames file never noted (K, D2), but not again for a key kept earlier with --keep unless its id changes now. A decision already recorded in full is skipped, so a re-run does nothing.
 
 Which pairs: the pending ones in `.windycivi/vote_key_renames.jsonl`, which the nightly writer fills with each
 likely rename it saw with the whole night's scrape in view (utils/bill_guards.py; rules "added_day" and
@@ -382,6 +387,8 @@ def check_decision(d: dict[str, Any], lines: list[dict[str, Any]], settled: list
     mine = {k, dk, *keeps}
     for e in settled:
         if e["path"] == d["path"] and ({e["old_key"], e["new_key"]} & mine):
+            if e["action"] == "kept" and e["old_key"] == k and e["new_key"] in keeps:
+                continue  # kept earlier (--keep), as the decision keeps it: it agrees
             if e["action"] == "relabelled" and e["new_key"] == dk:
                 return f"{dk} is already relabelled ({e['_manifest']})"
             return f"it conflicts with {e['action']} {e['old_key']} -> {e['new_key']} in {e['_manifest']}"
@@ -1148,6 +1155,10 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     settled = [e for e in manifest_lines_of(repo) if e["action"] in ("relabelled", "kept")]
     report["decided"], report["already_decided"], by_bill = [], [], {}
     refused = []
+    # A decision's relabelled line marks its night relabelled, and a relabelled night is never seeded again (its
+    # lines changed). So a decision waits until its night is seeded, in this run or an earlier one: else the
+    # night's other pairs could never be found.
+    noted_nights = {_instant(e.get("night")) for e in [*noted_lines, *seeded]} - {None}
     for d in decisions:
         done_in = _already_decided(d, settled)
         if done_in:
@@ -1158,8 +1169,18 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
             continue
         why = check_decision(d, all_lines[d["path"]][1], settled, todo.get(d["path"], []), keys,
                              tuple(_triple(e) for e in wanted))
+        pair = next((p for p in todo.get(d["path"], []) if (p["old_key"], p["new_key"]) == (d["old_key"], d["relabel_to"])), None)
+        night = _night_of(all_lines[d["path"]][1], d["relabel_to"])
+        if not why and pair is None and _instant(night) not in noted_nights:
+            why = (f"its night {night} hasn't been seeded: seed it first, in this run or an earlier one "
+                   f"(--seed-from with --night {night}); a decision marks its night relabelled, and a relabelled "
+                   f"night is never seeded, so the night's other pairs would stay doubled")
         if why:
             refused.append(f"{d['path']} {d['old_key']}: {why}")
+        d["kept_before"] = [e["_manifest"] for e in settled if e["action"] == "kept" and e["path"] == d["path"]
+                            and e["old_key"] == d["old_key"] and e["new_key"] in d["keep"]]
+        d["kept_before_keys"] = sorted({e["new_key"] for e in settled if e["action"] == "kept" and e["path"] == d["path"]
+                                        and e["old_key"] == d["old_key"] and e["new_key"] in d["keep"]})
         by_bill.setdefault(d["path"], []).append(d)
     if refused:
         raise SystemExit("--decide refused (nothing written): " + "; ".join(refused))
@@ -1189,6 +1210,17 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
                 after, change = decided(after, d)
                 done.append({**d, **change})
             data = _planned(path, lines, after)
+            if ds and data is None and accepted:
+                # A plain pair that can't be rewritten exactly is declined, and the decisions go on alone.
+                alone, done_alone = lines, []
+                for d in ds:
+                    alone, change = decided(alone, d)
+                    done_alone.append({**d, **change})
+                data_alone = _planned(path, lines, alone)
+                if data_alone is not None:
+                    report["declined"] += [{"path": bill, **p, "code": "no_round_trip", "reason": REASONS["no_round_trip"]}
+                                           for p in accepted]
+                    accepted, changes, after, done, data = [], {}, alone, done_alone, data_alone
             if ds:
                 if data is None:
                     raise SystemExit(f"--decide refused (nothing written): {bill}: a line to change doesn't round-trip")
@@ -1198,6 +1230,14 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
                 shared = shared_ids(after, [key for d in ds for key in (d["relabel_to"], *d["keep"])])
                 if shared:
                     raise SystemExit(f"--decide refused (nothing written): {bill}: ids still shared: {', '.join(shared)}")
+                day_of = lambda line: str((line.get("vote_event") or {}).get("start_date") or "")[:10]
+                for d in done:
+                    d_day = next(day_of(l) for l in lines if L._dedupe_key(l.get("vote_event") or {}) == d["relabel_to"])
+                    other = [n for n in d["relabelled_lines"] if n not in d["superseded"] and day_of(lines[n - 1]) != d_day]
+                    if other:
+                        report.setdefault("decision_warnings", []).append(
+                            f"{bill} {d['old_key']}: old-key line(s) {other}, not superseded, are votes of another day "
+                            f"than {d['relabel_to']}'s ({d_day}): check they are that roll call")
                 read = {L._dedupe_key(v): v for v in L.read_votes_of(after)}
                 last_id = {L._dedupe_key(l.get("vote_event") or {}): l.get("id") for l in after}
                 for d in done:
@@ -1303,6 +1343,8 @@ def _decision_lines(d: dict[str, Any], lines: list[dict[str, Any]]) -> list[dict
             "relabelled_lines": d["relabelled_lines"], "reided_lines": d["reided_lines"]}]
     for key in d["keep"]:
         k = d["kept"][key]
+        if key in d.get("kept_before_keys", []) and not k["reided_lines"]:
+            continue  # kept earlier (--keep), and its id stays: that line still holds
         out.append({**base(key, "kept"), "reason": KEEP_REASON, **({"note": d["note"]} if d["note"] else {}),
                     "decided_by": "person", "id": k["id"], **noted(key), "reided_lines": k["reided_lines"]})
     return out
@@ -1329,6 +1371,8 @@ def summary(report: dict[str, Any]) -> str:
         out.append(f"  seed: {n['night']} is already relabelled (manifest {n['manifest']}); not seeded")
     if report.get("seed_warning"):
         out.append(f"  WARNING: seed: {report['seed_warning']}")
+    for w in report.get("decision_warnings") or []:
+        out.append(f"  WARNING: decision: {w}")
     sd = report.get("seed")
     if sd:
         for n in sd["nights"]:
