@@ -120,10 +120,11 @@ if ! tar --mode=755 -cf /dev/null -C "$TMP" bin >/dev/null 2>&1; then
 fi
 
 # Both scripts run under a UTF-8 locale, as on a Mac runner, so a missing LC_ALL=C shows.
+# GITHUB_ACTIONS is "true" only when ON_ACTIONS=true, even when this test runs in CI.
 run_scrape() {  # <name> [api_keys_json] -> RC, D (stdout.log, out/scrape-output.log, github_env)
   D="$TMP/$1"; mkdir -p "$D/work" "$D/out"; : > "$D/github_env"
   local keys="${2:-}"; [ -n "$keys" ] || keys='{}'
-  LC_ALL=en_US.UTF-8 PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 GITHUB_ENV="$D/github_env" \
+  GITHUB_ACTIONS="${ON_ACTIONS:-}" LC_ALL=en_US.UTF-8 PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 GITHUB_ENV="$D/github_env" \
     bash "$HERE/scrape.sh" wy openstates/scrapers:latest "$D/work" "$D/out" "$keys" main "" "" \
     > "$D/stdout.log" 2>&1
   RC=$?
@@ -151,12 +152,23 @@ expect "urllib3's warning, masked" "$(count "made to host '<hidden>'" "$D/out/sc
 expect "the line with a byte that isn't UTF-8 is kept as is" "$(count "$HIGH_LINE" "$D/out/scrape-output.log")" 1
 expect "bill count still read from the log" "$(jq .objects.bill "$D/out/scrape-summary.json")" 3
 
-echo "scrape.sh with a proxy: GitHub is told to hide its URL and its host"
-FAKE_BILLS=3 run_scrape proxy '{"HTTPS_PROXY": "http://user:pw@203.0.113.8:3128", "HTTP_PROXY": "http://[2001:db8::8]:3128/"}'
+# Made-up proxy values: documentation addresses, a made-up user and password.
+PROXY_KEYS='{"HTTPS_PROXY": "http://fakeuser:FakePass-42@203.0.113.8:3128", "HTTP_PROXY": "http://[2001:db8::8]:3128/"}'
+echo "scrape.sh with a proxy, on a GitHub runner: GitHub is told to hide its URL, host and password"
+FAKE_BILLS=3 ON_ACTIONS=true run_scrape proxy "$PROXY_KEYS"
 expect "exit 0" "$RC" 0
 expect "::add-mask:: lines, in order" "$(grep '^::add-mask::' "$D/stdout.log" | tr '\n' ' ')" \
-  "::add-mask::http://user:pw@203.0.113.8:3128 ::add-mask::203.0.113.8 ::add-mask::http://[2001:db8::8]:3128/ ::add-mask::2001:db8::8 "
+  "::add-mask::http://fakeuser:FakePass-42@203.0.113.8:3128 ::add-mask::203.0.113.8 ::add-mask::FakePass-42 ::add-mask::http://[2001:db8::8]:3128/ ::add-mask::2001:db8::8 "
 expect "the proxy is in no other line of the step log" "$(grep -v '^::add-mask::' "$D/stdout.log" | leaks)" ""
+expect "nor its password" "$(grep -v '^::add-mask::' "$D/stdout.log" | grep -c 'FakePass-42')" 0
+
+echo "scrape.sh with a proxy, run by hand: nothing about the proxy is printed"
+FAKE_BILLS=3 run_scrape proxy-by-hand "$PROXY_KEYS"
+expect "exit 0" "$RC" 0
+expect "no ::add-mask:: lines" "$(grep -c '::add-mask::' "$D/stdout.log")" 0
+expect "the proxy's address, host and URL appear nowhere" "$(leaks "$D/stdout.log" "$D/out/scrape-output.log")" ""
+expect "its password appears nowhere" "$(cat "$D/stdout.log" "$D/out/scrape-output.log" | grep -c 'FakePass-42')" 0
+expect "its user appears nowhere" "$(cat "$D/stdout.log" "$D/out/scrape-output.log" | grep -c 'fakeuser')" 0
 
 echo "scrape.sh, docker fails every time"
 FAKE_RUN_EXIT=7 run_scrape failed

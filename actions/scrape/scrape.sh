@@ -178,12 +178,20 @@ if [ -n "$API_KEYS_JSON" ] && [ "$API_KEYS_JSON" != "{}" ]; then
     if [ -n "$key_value" ] && [ "$key_value" != "null" ]; then
       # Add to array with proper quoting for values with spaces
       DOCKER_ENV_FLAGS+=(-e "${key_name}=${key_value}")
-      # GitHub hides a secret only as the whole string: hide the proxy URL and its host on
-      # their own too, in case either turns up in the scraper's output.
-      if [ "$key_name" = "HTTPS_PROXY" ] || [ "$key_name" = "HTTP_PROXY" ]; then
+      # GitHub hides a secret only as the whole string: hide the proxy URL, its host and its
+      # password on their own too, in case any turns up in the scraper's output. Only on a
+      # GitHub runner, which reads these lines and never shows them: run by hand, they would
+      # print the proxy value in the clear.
+      if { [ "$key_name" = "HTTPS_PROXY" ] || [ "$key_name" = "HTTP_PROXY" ]; } && \
+          [ "${GITHUB_ACTIONS:-}" = "true" ]; then
         echo "::add-mask::${key_value}"
         proxy_host="${key_value#*://}"     # scheme
         proxy_host="${proxy_host%%/*}"     # path
+        proxy_pass=""
+        if [[ "$proxy_host" == *@* ]]; then
+          proxy_user_info="${proxy_host%@*}"
+          if [[ "$proxy_user_info" == *:* ]]; then proxy_pass="${proxy_user_info#*:}"; fi
+        fi
         proxy_host="${proxy_host##*@}"     # user:password@
         if [[ "$proxy_host" == \[* ]]; then
           proxy_host="${proxy_host#\[}"; proxy_host="${proxy_host%%]*}"  # [IPv6]:port
@@ -191,6 +199,8 @@ if [ -n "$API_KEYS_JSON" ] && [ "$API_KEYS_JSON" != "{}" ]; then
           proxy_host="${proxy_host%%:*}"   # :port
         fi
         if [ -n "$proxy_host" ]; then echo "::add-mask::${proxy_host}"; fi
+        if [ -n "$proxy_pass" ]; then echo "::add-mask::${proxy_pass}"; fi
+        unset proxy_host proxy_pass proxy_user_info
       fi
       echo "  ✓ Set ${key_name}"
     fi
