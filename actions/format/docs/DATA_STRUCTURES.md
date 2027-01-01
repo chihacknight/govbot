@@ -447,8 +447,10 @@ new key's lines the old id (so a consumer keyed on the new id sees it change onc
 `last_processed_sha`). `action` is `relabelled` (with `id`, `relabelled_lines`, `reided_lines`), `kept` (a
 person said it is not a rename, so the new key stays its own roll call; reason `person_separate` by default)
 or `declined` (the tool couldn't decide, so a person does: `ambiguous`, `old_key_two_ids`, `old_key_returned`,
-`n_has_earlier_lines`, `old_id_third_key`, `chain`, `twins`, and the others in the tool's `REASONS`). Only
-`relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
+`n_has_earlier_lines`, `old_id_third_key`, `chain`, `twins`, and the others in the tool's `REASONS`). A
+person's `--decide` adds `decided_by: "person"` to its `relabelled` and `kept` lines, and `superseded_lines`
+(the glued lines, now earlier versions of the chosen key), `superseded_reason` and `checked` to its `relabelled`
+line; its `kept` lines can name a pair the renames file never noted, and a pair kept earlier with `--keep` gets no second `kept` line unless the decision gives its key a new id. A decision waits until its night is seeded (its `relabelled` line marks the night relabelled, and such a night is never seeded). `relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
 pair's latest decline is the one in the last manifest by name. A repo gets at most one manifest per UTC day, so
 names sort by time. When a person decides an ambiguous group, the chosen candidate is relabelled and each other
 one kept. For a rename from before the nightly kept the renames file
