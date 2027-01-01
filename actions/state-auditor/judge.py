@@ -24,7 +24,8 @@ from collections import Counter, defaultdict
 
 import cause as cause_mod
 import settings as settings_mod
-from fetch import RELABELS_DIR, RENAMES_FILE, RENAMES_READ, patch_fetched
+from fetch import (RELABELS_DIR, RENAMES_FILE, RENAMES_READ, RETURNS_FILE, RETURNS_READ, _cap as _code,
+                   patch_fetched)
 
 LIMIT_LINE = ("Limit: these checks catch what *we* lose (runs, updates, bills), not what the OpenStates "
               "scraper never collects. A quiet line means \"no problem this auditor can detect\", never \"verified\".")
@@ -738,6 +739,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
 
     _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
     _vote_key_renames(repos, items, unreadable, candidate, report)
+    _vote_key_returns(repos, items, unreadable, candidate, report)
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
@@ -1129,6 +1131,56 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
                       what=f"{name}: {_plural(p, 'likely vote-key rename')} for a person to decide ({why}){done}",
                       evidence=evidence, check=f"in {r['data']}, {decide}")
 
+
+# A return's vote (format: against the new key's newest line) in plain words, in this order
+RETURN_WORDS = {"identical": "the same vote", "differs": "different", "no_line": "nothing under the new key to compare"}
+
+
+def _vote_key_returns(repos, items, unreadable, candidate, report):
+    """Needs you for a data repo where an old vote key came back after the relabel (RETURNS_FILE) and no manifest line
+    settles it yet (fetch.open_returns): the scraper logged a roll call under its old key again, so a person decides
+    whether it's the relabelled vote again or a roll call of its own. One item per repo, `vote_key_returns:`, open
+    while any return is; it clears when every one is settled, and one back within same_item_within_runs runs is "Back"
+    (the general rule). It counts keys, not nights (fetch.open_returns), and, as every item, keeps its first start
+    while it's open. A read that failed, or the file gone while the item is open (it is never removed), keeps the item
+    as it was; no file and no item open is nothing."""
+    for r in repos:
+        key, name = r["scraper"], r["name"]
+        if key in unreadable:
+            continue
+        k = f"vote_key_returns:{key}"
+        vr = r.get("vote_key_returns")
+        failed = any(e.startswith(RETURNS_READ) for e in r.get("errors") or [])  # named in "Couldn't read"
+        if failed or vr is None:
+            if k in items:
+                if not failed:
+                    report["unreadable"].append(f"{name}: {RETURNS_READ}: {RETURNS_FILE} is gone from {r['data']}, "
+                                                f"though it's never removed and an item is open: kept as it was")
+                candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
+            continue
+        by_vote = vr.get("open") or {}
+        n = sum(by_vote.values())
+        if not n:
+            continue
+        kinds = [f"{by_vote[v]:,} {words}" for v, words in RETURN_WORDS.items() if by_vote.get(v)]  # fetch's votes only
+        shown = vr.get("examples") or []
+
+        def example(x):
+            when = x["night"] if x.get("nights", 1) == 1 else f"last {x['night']}, {x['nights']} nights"
+            if x.get("after_settle"):
+                when += f", again after the settle in {_code(x['after_settle'], 80)}"
+            return (f"{_code(x['bill'], 80)}: {_code(x['old_key'], 80)} → {_code(x['new_key'], 80)} "
+                    f"({RETURN_WORDS[x['vote']]}, {when})")
+        more = f" and {n - len(shown):,} more" if n > len(shown) else ""
+        candidate(k, repo=key, name=name, kind="vote_key_returns", since=vr.get("since"), count=n,
+                  what=f"{name}: {_plural(n, 'old vote key')} came back after the relabel, for a person to decide "
+                       f"({', '.join(kinds)})",
+                  evidence=f"https://github.com/{r['data']}/blob/HEAD/{RETURNS_FILE}",
+                  check=f"in {r['data']}, each key in {RETURNS_FILE} (old_key → new_key, the night it came back) "
+                        f"that no manifest in {RELABELS_DIR}/ settles, e.g. {'; '.join(map(example, shown))}{more}: "
+                        f"decide whether it's the relabelled roll call logged again or a roll call of its own; a "
+                        f"manifest line for the same keys with `settles_return`, relabelled or kept, and that night "
+                        f"or later settles it (one after a settle also needs `settles_after`: that manifest's name)")
 
 # #688's decline codes (its REASONS, at 70ab3d4) in plain words, each to follow "where". A code not here is shown as
 # written, in a code span.

@@ -13,6 +13,11 @@ replayed. Shape:
                                      "manifests": n} | null (see
                                     pending_renames; null: the data repo has no vote_key_renames.jsonl, or a
                                     file couldn't be read),
+                "vote_key_returns": {"open": {vote: keys}, "since": night | null, "examples": [{"bill", "old_key",
+                                     "new_key", "vote", "night", "nights", ["after_settle"]}] (at most 5), "keys": n,
+                                     "returns": n,
+                                     "settled": n} | null
+                                    (see open_returns; null: no vote_key_returns.jsonl, or a file couldn't be read),
                 "errors": ["what couldn't be read: why", ...]}]}
 
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
@@ -182,6 +187,16 @@ RELABELS_NOTE = "vote-key relabels"  # a file in RELABELS_DIR that isn't read: n
 MAX_MANIFESTS = 200  # more than this is a ValueError, not hundreds of calls on the token's rate limit
 RENAME_RULE = re.compile(r"[a-z_]{1,40}")  # a rule goes into the posted line: never a mention, link or long text
 RENAME_VOTES = ("identical", "differs", "ambiguous")
+# An old key that came back after the relabel (format, #699, actions/format/utils/bill_guards.py RETURNS_FILE): one
+# JSON line per (path, old_key, new_key, night), appended to and never removed. new_key is the key the relabel gave
+# (the last one, for a key relabelled twice). A return is settled only by a manifest line for the same (path, old_key,
+# new_key) marked "settles_return": true, relabelled or kept, whose night is the return's or later (agreed with format
+# fixes, 2027-01-01): the relabel's own lines never settle one.
+RETURNS_FILE = ".windycivi/vote_key_returns.jsonl"
+RETURNS_READ = "vote-key returns"  # how a read of it that failed starts its error line (judge keeps the item)
+RETURN_VOTES = ("identical", "differs", "no_line")  # against the new key's newest line; no_line: it has none
+RETURN_NIGHT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+MAX_EXAMPLES = 5
 
 
 def _cap(value, n=40):
@@ -216,6 +231,33 @@ RELABEL_ACTIONS = ("relabelled", "kept", "declined")
 DECLINE_REASON = re.compile(r"[a-z_]{1,40}")  # a reason goes into the posted line, as a rule does
 
 
+def _manifest_lines(manifests):
+    """(the line's (path, old_key, new_key), its action, the line) of every manifest line, manifests by name and lines
+    in file order. A line with an action other than RELABEL_ACTIONS, or a kept or declined line without a reason in
+    [a-z_]{1,40}, is a ValueError naming the file and line."""
+    for name, text in sorted(manifests.items()):
+        where = f"{RELABELS_DIR}/{name}"
+        for n, ident, e in _jsonl(text, where, ("path", "old_key", "new_key", "action")):
+            if e["action"] not in RELABEL_ACTIONS:
+                raise ValueError(f"{where} line {n}: unknown action {_cap(e['action'])}")
+            if e["action"] != "relabelled":  # a reason on a relabelled line, if any, isn't read
+                reason = e.get("reason")
+                if not isinstance(reason, str) or not DECLINE_REASON.fullmatch(reason):
+                    raise ValueError(f"{where} line {n}: {e['action']} with no readable reason ({_cap(reason)})")
+            yield ident, e["action"], e
+
+
+def _utc_night(value):
+    """A night as a UTC datetime (no offset: UTC), or None when it doesn't read (not a string, not ISO, out of range)."""
+    if not isinstance(value, str):
+        return None
+    try:
+        t = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
 def pending_renames(renames_text, manifests):
     """{"pending": {night: {rule: n}}, "person": {night: {reason: pairs}}, "groups": {night: n}, "largest_group": n,
     "pairs": n, "done": n, "kept": n, "manifests": n} from vote_key_renames.jsonl's text and the manifests' texts ({file
@@ -242,28 +284,19 @@ def pending_renames(renames_text, manifests):
             raise ValueError(f"{RENAMES_FILE} line {n}: unknown rule {_cap(e['rule'])}")
         if e["vote"] not in RENAME_VOTES:
             raise ValueError(f"{RENAMES_FILE} line {n}: unknown vote {_cap(e['vote'])}")
-        try:
-            t = dt.datetime.fromisoformat(e["night"].replace("Z", "+00:00"))
-            night = _iso((t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc))
-        except (ValueError, OverflowError):
-            raise ValueError(f"{RENAMES_FILE} line {n}: unreadable night {_cap(e['night'])}") from None
+        t = _utc_night(e["night"])
+        if t is None:
+            raise ValueError(f"{RENAMES_FILE} line {n}: unreadable night {_cap(e['night'])}")
+        night = _iso(t)
         pairs.setdefault(ident, (night, e["rule"], e["vote"] == "ambiguous"))
     relabelled, kept, declined = set(), set(), {}
-    for name, text in sorted(manifests.items()):
-        where = f"{RELABELS_DIR}/{name}"
-        for n, ident, e in _jsonl(text, where, ("path", "old_key", "new_key", "action")):
-            if e["action"] not in RELABEL_ACTIONS:
-                raise ValueError(f"{where} line {n}: unknown action {_cap(e['action'])}")
-            if e["action"] == "relabelled":  # a reason on it, if any, isn't read
-                relabelled.add(ident)
-                continue
-            reason = e.get("reason")
-            if not isinstance(reason, str) or not DECLINE_REASON.fullmatch(reason):
-                raise ValueError(f"{where} line {n}: {e['action']} with no readable reason ({_cap(reason)})")
-            if e["action"] == "kept":
-                kept.add(ident)
-            else:
-                declined[ident] = reason  # the last in manifest order is the one shown
+    for ident, action, e in _manifest_lines(manifests):
+        if action == "relabelled":
+            relabelled.add(ident)
+        elif action == "kept":
+            kept.add(ident)
+        else:
+            declined[ident] = e["reason"]  # the last in manifest order is the one shown
     done = relabelled | kept
     pending, person = defaultdict(Counter), defaultdict(Counter)
     groups = defaultdict(list)  # (path, old_key, night) -> its candidates
@@ -289,48 +322,154 @@ def pending_renames(renames_text, manifests):
             "kept": len(pairs.keys() & (kept - relabelled)), "manifests": len(manifests)}
 
 
+def open_returns(returns_text, manifests):
+    """{"open": {vote: keys}, "since": night | None, "examples": [...], "keys": n, "returns": n, "settled": n} from
+    vote_key_returns.jsonl's text and the manifests' texts ({file name: text}). A return is a line's (path, old_key,
+    new_key, night): the old key came back after the relabel, at that night (UTC, YYYY-MM-DDTHH:MM:SSZ). It's settled
+    only by a manifest line for the same (path, old_key, new_key), as written (a key relabelled twice, K→N→M, has its
+    return written as K→M, and its settling line too), marked "settles_return": true (JSON true; a string or 1 isn't),
+    relabelled or kept, whose night is the return's or later. The relabel's own lines carry no settles_return and
+    never settle one: a return's night is a scrape's commit time, which needn't come after the relabel's. A manifest
+    line without a night that reads settles nothing (the return stays open, never cleared by mistake). A return the
+    writer noted after it was already settled (an old scrape formatted again) carries "after_settle": the settling
+    manifest's name (RELABEL_MANIFEST; anything else is a ValueError naming the line). It's settled only by such a line
+    that also carries "settles_after" equal to it, exactly (no ordering of names); a return without after_settle only
+    by one without settles_after, and a settles_after that isn't a string settles nothing (agreed with format fixes,
+    2027-01-01, "settles_after: exact match"). A return is (path, old_key, new_key, night, after_settle), a missing
+    after_settle a value of its own.
+    Open returns count per key, (path, old_key, new_key), however many nights it came back on: "open" counts the keys
+    by the vote of their latest open night (identical, differs, or no_line: the new key has no line to compare);
+    "since" is the oldest open night; "examples" the first MAX_EXAMPLES keys by their oldest open night, then path and
+    keys, each with its latest open night and its open nights. "returns" and "settled" count lines. A line without
+    path, old_key, new_key, night or vote as strings, a vote outside RETURN_VOTES or a night in another form is a
+    ValueError naming the line (the item is kept as it was); the same return written twice counts once."""
+    returns = {}
+    for n, (path, old, new), e in _jsonl(returns_text, RETURNS_FILE, ("path", "old_key", "new_key", "night", "vote")):
+        if e["vote"] not in RETURN_VOTES:
+            raise ValueError(f"{RETURNS_FILE} line {n}: unknown vote {_cap(e['vote'])}")
+        night = _utc_night(e["night"]) if RETURN_NIGHT.fullmatch(e["night"]) else None
+        if night is None:
+            raise ValueError(f"{RETURNS_FILE} line {n}: unreadable night {_cap(e['night'])}")
+        after = e.get("after_settle")
+        if "after_settle" in e and not (isinstance(after, str) and RELABEL_MANIFEST.fullmatch(after)):
+            raise ValueError(f"{RETURNS_FILE} line {n}: after_settle isn't a manifest's name ({_cap(after)})")
+        bill = e.get("bill") if isinstance(e.get("bill"), str) else path.rsplit("/", 1)[-1]
+        returns.setdefault((path, old, new, night, after), (e["vote"], bill))
+    settled_at = {}  # ((path, old_key, new_key), its settles_after or None) -> the latest night of a settling line
+    for ident, action, e in _manifest_lines(manifests):
+        if e.get("settles_return") is not True or action not in ("relabelled", "kept"):
+            continue
+        after = e.get("settles_after")
+        if "settles_after" in e and not isinstance(after, str):
+            continue  # settles nothing
+        night = _utc_night(e.get("night"))
+        if night is not None and ((ident, after) not in settled_at or night > settled_at[(ident, after)]):
+            settled_at[(ident, after)] = night
+    keys = defaultdict(list)  # (path, old_key, new_key) -> its open returns, (night, after_settle, vote, bill)
+    for (path, old, new, night, after), (vote, bill) in returns.items():
+        at = settled_at.get(((path, old, new), after))
+        if at is None or at < night:
+            keys[(path, old, new)].append((night, after, vote, bill))
+    still = []  # (its oldest open night, the key, its latest open return), oldest first
+    for ident, nights in keys.items():
+        nights.sort(key=lambda x: (x[0], x[1] or ""))
+        still.append((nights[0][0], ident, nights[-1]))
+    still.sort(key=lambda x: (x[0], x[1]))
+    return {"open": dict(Counter(latest[2] for _, _, latest in still)),
+            "since": _iso(still[0][0]) if still else None,
+            "examples": [{"bill": latest[3], "old_key": old, "new_key": new, "vote": latest[2],
+                          "night": _iso(latest[0]), "nights": len(keys[(path, old, new)]),
+                          **({"after_settle": latest[1]} if latest[1] is not None else {})}
+                         for _, (path, old, new), latest in still[:MAX_EXAMPLES]],
+            "keys": len(still), "returns": len(returns),
+            "settled": len(returns) - sum(len(v) for v in keys.values())}
+
+
 MAX_FILE_BYTES = 20 * 2**20  # one renames file or manifest; nj-222's renames file is 938 KB, nj-221's ~2 MB
 MAX_REPO_BYTES = 50 * 2**20  # the renames file and every manifest of one repo
 
 
-def _read_renames(api, data):
+def _size(what, text, total, together="the renames file and manifests"):
+    """total + text's size in bytes; a ValueError over MAX_FILE_BYTES, or with total over MAX_REPO_BYTES."""
+    n = len(text.encode("utf-8"))
+    if n > MAX_FILE_BYTES:
+        raise ValueError(f"{what} is {n:,} bytes (over {MAX_FILE_BYTES:,}): not read")
+    if total + n > MAX_REPO_BYTES:
+        raise ValueError(f"{together} are over {MAX_REPO_BYTES:,} bytes: not read")
+    return total + n
+
+
+def _read_manifests(api, data, total, together="the renames file and manifests"):
+    """({name: text} of the manifests in RELABELS_DIR, the .jsonl files there not named as a manifest, the total
+    bytes): 1 call for the listing (no folder is no manifests) and 1 per manifest, at most MAX_MANIFESTS. Sizes are
+    checked from the listing before any manifest is read, and each read again."""
+    listing = _maybe(api.get, f"repos/{data}/contents/{RELABELS_DIR}")
+    if listing is not None and not isinstance(listing, list):
+        raise ValueError(f"{RELABELS_DIR} is not a folder")
+    files = {str(e.get("name")): e.get("size") for e in listing or [] if isinstance(e, dict) and e.get("type") == "file"}
+    names = sorted(n for n in files if RELABEL_MANIFEST.fullmatch(n))
+    if len(names) > MAX_MANIFESTS:
+        raise ValueError(f"{len(names)} manifests in {RELABELS_DIR} (over {MAX_MANIFESTS}): not read")
+    listed = total
+    for n in names:  # before any download, from the listing's sizes
+        if isinstance(files[n], int) and files[n] > MAX_FILE_BYTES:
+            raise ValueError(f"{RELABELS_DIR}/{n} is {files[n]:,} bytes (over {MAX_FILE_BYTES:,}): not read")
+        listed += files[n] if isinstance(files[n], int) else 0
+    if listed > MAX_REPO_BYTES:
+        raise ValueError(f"{together} are over {MAX_REPO_BYTES:,} bytes: not read")
+    manifests = {}
+    for n in names:
+        manifests[n] = api.raw(data, f"{RELABELS_DIR}/{n}", None, MAX_FILE_BYTES)
+        total = _size(f"{RELABELS_DIR}/{n}", manifests[n], total, together)
+    return manifests, sorted(n for n in files if n.endswith(".jsonl") and not RELABEL_MANIFEST.fullmatch(n)), total
+
+
+def _read_returns(api, data, seen):
+    """(the data repo's open returns (open_returns) or None when it has no RETURNS_FILE, the misnamed .jsonl files in
+    RELABELS_DIR when this read listed them, else []): 1 call; the manifests the renames read read (seen) are used
+    as they are, and a listing or download of them that failed there fails here too, never tried again. Only when
+    the renames read didn't get to the manifests (a repo without a renames file) 1 for the listing and 1 per manifest.
+    Same limits as the renames read, the returns file counted in the repo's total."""
+    try:
+        text = _maybe(api.raw, data, RETURNS_FILE, None, MAX_FILE_BYTES)
+        if text is None:
+            return None, []
+        together = "the returns file, renames file and manifests"
+        total = _size(RETURNS_FILE, text, seen.get("total", 0), together)
+        if "failed" in seen:
+            raise ValueError(f"the manifests didn't read ({seen['failed']})")
+        ignored = []
+        if "manifests" in seen:
+            manifests = seen["manifests"]
+        else:
+            manifests, ignored, _ = _read_manifests(api, data, total, together)
+        return open_returns(text, manifests), ignored
+    except (OverflowError, RecursionError) as e:
+        raise ValueError(f"{type(e).__name__} reading it") from None
+
+
+def _read_renames(api, data, seen=None):
     """(the data repo's pending likely renames or None when it has no renames file, the .jsonl files in RELABELS_DIR
     not named as a manifest). 1 call for a repo without the file (most); with it, 1 more for the relabels listing and
     1 per manifest (at most MAX_MANIFESTS). A file over MAX_FILE_BYTES, or over MAX_REPO_BYTES together, is a
     ValueError: the manifests' sizes are checked from the listing before any is read, and each read is checked too
     (github_api.raw stops reading past the limit). OverflowError and RecursionError (a night out of range, JSON nested
-    too deep) become a ValueError, so a broken file is named and never stops the audit."""
-    def size(what, text, total):
-        n = len(text.encode("utf-8"))
-        if n > MAX_FILE_BYTES:
-            raise ValueError(f"{what} is {n:,} bytes (over {MAX_FILE_BYTES:,}): not read")
-        if total + n > MAX_REPO_BYTES:
-            raise ValueError(f"the renames file and manifests are over {MAX_REPO_BYTES:,} bytes: not read")
-        return total + n
+    too deep) become a ValueError, so a broken file is named and never stops the audit. What was read whole goes into
+    seen ("manifests", "total"; "failed": why the manifests didn't read), so the returns read never reads them
+    again."""
     try:
         text = _maybe(api.raw, data, RENAMES_FILE, None, MAX_FILE_BYTES)
         if text is None:
             return None, []
-        total = size(RENAMES_FILE, text, 0)
-        listing = _maybe(api.get, f"repos/{data}/contents/{RELABELS_DIR}")
-        if listing is not None and not isinstance(listing, list):
-            raise ValueError(f"{RELABELS_DIR} is not a folder")
-        files = {str(e.get("name")): e.get("size") for e in listing or [] if isinstance(e, dict) and e.get("type") == "file"}
-        names = sorted(n for n in files if RELABEL_MANIFEST.fullmatch(n))
-        if len(names) > MAX_MANIFESTS:
-            raise ValueError(f"{len(names)} manifests in {RELABELS_DIR} (over {MAX_MANIFESTS}): not read")
-        listed = total
-        for n in names:  # before any download, from the listing's sizes
-            if isinstance(files[n], int) and files[n] > MAX_FILE_BYTES:
-                raise ValueError(f"{RELABELS_DIR}/{n} is {files[n]:,} bytes (over {MAX_FILE_BYTES:,}): not read")
-            listed += files[n] if isinstance(files[n], int) else 0
-        if listed > MAX_REPO_BYTES:
-            raise ValueError(f"the renames file and manifests are over {MAX_REPO_BYTES:,} bytes: not read")
-        manifests = {}
-        for n in names:
-            manifests[n] = api.raw(data, f"{RELABELS_DIR}/{n}", None, MAX_FILE_BYTES)
-            total = size(f"{RELABELS_DIR}/{n}", manifests[n], total)
-        ignored = sorted(n for n in files if n.endswith(".jsonl") and not RELABEL_MANIFEST.fullmatch(n))
+        total = _size(RENAMES_FILE, text, 0)
+        seen = {} if seen is None else seen
+        seen["total"] = total
+        try:
+            manifests, ignored, seen["total"] = _read_manifests(api, data, total)
+        except (ApiError, ValueError, OverflowError, RecursionError) as e:
+            seen["failed"] = e  # the returns read fails the same way, without listing or downloading them again
+            raise
+        seen["manifests"] = manifests  # before they're parsed: a bad line in one fails both reads, each on its own
         return pending_renames(text, manifests), ignored
     except (OverflowError, RecursionError) as e:
         raise ValueError(f"{type(e).__name__} reading it") from None
@@ -389,7 +528,7 @@ def _data_bills_before(api, data, state, session, before, summary_before=None):
 def fetch_repo(api, repo, now, since, known_ids):
     """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
     r = dict(repo, cron_live=None, workflow_state=None, runs=[], warning_history=None,
-             new_bills_seen=None, format_runs=None, vote_key_renames=None, errors=[])
+             new_bills_seen=None, format_runs=None, vote_key_renames=None, vote_key_returns=None, errors=[])
     scr, data = repo["scraper"], repo["data"]
 
     def attempt(what, fn):
@@ -452,14 +591,23 @@ def fetch_repo(api, repo, now, since, known_ids):
         r["new_bills_seen"] = json.loads(lts).get("new_bills_seen") or {}
     # No renames file (a 404) or no relabels folder is none; a line that isn't what format or the relabel writes, or
     # a read that failed, is named in errors, and the repo's item is kept as it was.
-    got = attempt(RENAMES_READ, lambda: _read_renames(api, data))
-    if got is not None:
-        r["vote_key_renames"], ignored = got
-        if ignored:  # the first 5 named, the rest counted
+    seen = {}  # the manifests, once the renames read has read them whole
+    def misnamed(ignored):  # the first 5 named, the rest counted
+        if ignored:
             more = f" and {len(ignored) - 5:,} more" if len(ignored) > 5 else ""
             r["errors"].append(f"{RELABELS_NOTE}: {', '.join(f'{RELABELS_DIR}/{_cap(n, 80)}' for n in ignored[:5])}"
                                f"{more} not read (a manifest is named <YYYY-MM-DD>-vote-keys-<commit7>.jsonl), so "
                                f"{'they relabel' if len(ignored) > 1 else 'it relabels'} nothing")
+    got = attempt(RENAMES_READ, lambda: _read_renames(api, data, seen))
+    if got is not None:
+        r["vote_key_renames"], ignored = got
+        misnamed(ignored)
+    # No returns file (a 404) is none; a line that isn't what format writes, or a read that failed, is named in errors
+    # and the repo's returns item is kept as it was. Misnamed manifests are named by whichever read listed them.
+    got = attempt(RETURNS_READ, lambda: _read_returns(api, data, seen))
+    if got is not None:
+        r["vote_key_returns"], ignored = got
+        misnamed(ignored)
     fsince = _iso(now - dt.timedelta(days=3))[:10]
     fruns = attempt("format runs", lambda: api.get_pages(
         f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))
