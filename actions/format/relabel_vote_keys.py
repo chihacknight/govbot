@@ -49,7 +49,8 @@ is dropped, so a glued line becomes an earlier version of D and D's newest line 
 key stays its own roll call; after the rewrite, a kept key whose id another key has gets a fresh one, made as the
 writer's _unique_id makes one, "<plain id>~<hash>", always with the key in the hash. Before any edit, every
 decision is checked: its superseded lines are under K, each once; K, D and the kept keys are distinct and all have
-lines; K has no line after D's first; D isn't already relabelled; no settled manifest line or other pending pair
+lines (a kept key with no lines left may be a pending or earlier kept pair of K's: it gets a kept line alone);
+K has no line after D's first; D isn't already relabelled; no settled manifest line or other pending pair
 involves its keys (but an earlier --keep of (K, a kept key), which agrees), and every pending pair of K is (K, D)
 or (K, a kept key); no --keep line names K; K's first id is no other key's; each kept key's lines are under one
 id; (K, D) is pending, or D's first line's night is one the renames file or this run's seed notes (a decision
@@ -373,8 +374,13 @@ def check_decision(d: dict[str, Any], lines: list[dict[str, Any]], settled: list
         return "the old key, relabel_to and the kept keys must be distinct keys"
     if not at(k):
         return f"the old key {k} has no lines here"
+    # A kept key with no lines left (say, relabelled on to another key) can only be a pending or earlier kept
+    # pair of K's: the decision settles it with a kept line alone.
+    known = {p["new_key"] for p in pairs if p["old_key"] == k} | {
+        e["new_key"] for e in settled if e["path"] == d["path"] and e["action"] == "kept" and e["old_key"] == k}
+    gone = {key for key in keeps if not at(key) and key in known}
     for key in (dk, *keeps):
-        if not at(key):
+        if not at(key) and key not in gone:
             return f"{key} has no lines under this bill"
     for n in d["superseded"]:
         if n > len(lines) or key_of[n - 1] != k:
@@ -382,7 +388,7 @@ def check_decision(d: dict[str, Any], lines: list[dict[str, Any]], settled: list
     if max(at(k)) > min(at(dk)):
         return "the old key has lines after relabel_to's first line"
     for key in keeps:
-        if len({lines[i].get("id") for i in at(key)}) != 1:
+        if key not in gone and len({lines[i].get("id") for i in at(key)}) != 1:
             return f"the kept key {key}'s lines are under more than one id"
     mine = {k, dk, *keeps}
     for e in settled:
@@ -405,7 +411,7 @@ def check_decision(d: dict[str, Any], lines: list[dict[str, Any]], settled: list
         if k in keys:
             return "the old key is still in the current scrape: the next nightly would log it again as its own vote"
         for key in (dk, *keeps):
-            if key not in keys:
+            if key not in keys and key not in gone:
                 return f"{key} isn't in the current scrape"
     first_id = lines[at(k)[0]].get("id")
     if any(line.get("id") == first_id and key_of[i] not in mine for i, line in enumerate(lines)):
@@ -448,7 +454,9 @@ def decided(lines: list[dict[str, Any]], d: dict[str, Any]) -> tuple[list[dict[s
     for key in d["keep"]:
         mine = [i for i, x in enumerate(key_of) if x == key]
         others = {line.get("id") for i, line in enumerate(out) if key_of[i] != key}
-        if out[mine[0]]["id"] in others:
+        if not mine:  # no lines left under it: a kept line alone
+            kept[key] = {"id": None, "reided_lines": [], "no_lines": True}
+        elif out[mine[0]]["id"] in others:
             new = _fresh_id(out[mine[0]], others)
             kept[key] = {"id": new, "reided_lines": [{"line": i + 1, "old_id": out[i]["id"]} for i in mine]}
             for i in mine:
@@ -1345,7 +1353,8 @@ def _decision_lines(d: dict[str, Any], lines: list[dict[str, Any]]) -> list[dict
         k = d["kept"][key]
         if key in d.get("kept_before_keys", []) and not k["reided_lines"]:
             continue  # kept earlier (--keep), and its id stays: that line still holds
-        out.append({**base(key, "kept"), "reason": KEEP_REASON, **({"note": d["note"]} if d["note"] else {}),
+        note = "; ".join(x for x in (d["note"], "no lines under this key now" if k.get("no_lines") else "") if x)
+        out.append({**base(key, "kept"), "reason": KEEP_REASON, **({"note": note} if note else {}),
                     "decided_by": "person", "id": k["id"], **noted(key), "reided_lines": k["reided_lines"]})
     return out
 

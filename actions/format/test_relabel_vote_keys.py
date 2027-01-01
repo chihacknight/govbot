@@ -784,6 +784,21 @@ class Decide(Repo):
                          ("relabelled", "kept", self.D2, [{"line": 3, "old_id": "A"}]))
         self.assertEqual(R.shared_ids(self.log("S1270"), [self.D, self.D2]), [])
 
+    def test_a_pending_pair_whose_new_key_has_no_lines_left_can_be_kept_by_the_decision(self):
+        # (K, X) pending, X since relabelled on to another key: keep X, and it gets a kept line alone.
+        self.glued()
+        gone = self.K + "_gone"
+        self._note(new_key=gone, new_keys=[gone])
+        self.assert_refused(f"the pending pair {self.K} -> {gone} isn't in the decision", decide=self.decision())
+        # a key with no lines that isn't a pair of K's is still refused
+        self.assert_refused(f"{self.K}_never has no lines under this bill", decide=self.decision(keep=[self.D2, gone, self.K + "_never"]))
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(keep=[self.D2, gone]))
+        lines = {l["new_key"]: l for l in L.read_lines(self.repo / done["manifest"])}
+        self.assertEqual((lines[gone]["action"], lines[gone]["id"], lines[gone]["reided_lines"]), ("kept", None, []))
+        self.assertIn("no lines under this key now", lines[gone]["note"])
+        self.assertEqual(R.pending(self.repo), {})
+        self.assertEqual(len(self.votes("S1270")), 2)
+
     def test_an_old_key_whose_first_id_another_key_has_is_refused(self):
         self.glued()
         path = self.bill("S1270") / L.VOTE_EVENT_LOG_FILE
