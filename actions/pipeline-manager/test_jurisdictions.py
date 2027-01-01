@@ -647,16 +647,29 @@ class Patches(unittest.TestCase):
                       "(https://github.com/tamara-builds/openstates-scrapers/commit/1a2b3c4d5)", text)
         self.assertIn("/openstates-scrapers/tree/fix/nj-codification-citations)", text)
 
-    def test_a_manual_sessions_notice_names_its_last_scrape(self):
-        # Review of #676, 1: a manual session (nj 221) runs our image for its last scrape only, and never goes back.
+    def test_a_manual_sessions_notice_says_since_when(self):
+        # Reviews of #676: a manual session with a patch runs our image only by hand (nj 221's last scrape, or a
+        # finished session set to manual), so no "goes back to" sentence; the notice says since when.
         manual = self.readme(self.pair(self.tx(self.entry(), schedule="manual")))
-        self.assertIn("**The last scrape of this session runs govbot's fix of the OpenStates scraper**", manual)
-        self.assertIn("Data from earlier scrapes came from OpenStates' own image (see PROVENANCE.md).", manual)
+        self.assertIn("**Scrapes of this session since 2027-01-02 run govbot's fix of the OpenStates scraper**", manual)
+        self.assertIn("Where the data from earlier scrapes came from is in PROVENANCE.md.", manual)
         self.assertIn("**At OpenStates:** not sent yet.\n", manual)
         self.assertNotIn("goes back to", manual)
         daily = self.readme(self.pair(self.tx(self.entry())))
         self.assertIn("**This session runs govbot's fix of the OpenStates scraper**", daily)
         self.assertIn("goes back to OpenStates' own image once the fix is merged and released.", daily)
+
+    def test_a_finished_session_set_to_manual_keeps_a_true_notice(self):
+        # Sartaj's review of #676: finishing a session sets it to manual and re-applies (README, "Finishing a
+        # session"). MA 194th (our image since 2026-12-12, stage watching) rendered that way must stay true.
+        cfg = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
+        (ma,) = [s for s in cfg["states"]["ma"]["sessions"] if s["id"] == "194th"]
+        ma["schedule"] = "manual"
+        text = self.readme(self.pair(cfg, key="ma-194th"))
+        self.assertIn(f"**Scrapes of this session since {ma['patch']['since']} run govbot's fix", text)
+        self.assertNotIn("The last scrape", text)
+        self.assertNotIn("goes back to", text)
+        self.assertIn(ma["patch"]["our_pr"], text)
 
     def test_unquoted_values_are_refused(self):
         import datetime

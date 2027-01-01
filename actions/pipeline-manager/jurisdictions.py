@@ -226,12 +226,15 @@ def patch_notice(pair):
             links.append(f"{what} [{p[key]}](https://github.com/{repo}/{kind}/{number})")
     fixes = p["fixes"]
     fixes = fixes[0].upper() + fixes[1:] + ("" if fixes[-1] in ".!?" else ".")
-    # A manual session (one last catch-up scrape, then it ends, e.g. nj 221) runs our image once: its earlier
-    # data came from OpenStates' image, and it never goes back to it (review of #676, 1).
+    # A manual session runs our image only when it's started by hand, and never goes back to OpenStates' image
+    # on a schedule: a last catch-up scrape (nj 221), or a finished session set to manual (README, "Finishing a
+    # session": MA 194th, usa 119). So no "goes back" sentence, and the notice says from when (reviews of #676).
+    # `since` is when the entry entered its stage, not always the first day on our image (a stage change or a
+    # rebase moves it), so where earlier data came from is left to PROVENANCE.md.
     manual = pair["schedule"] == "manual"
     if manual:
-        lead = ("**The last scrape of this session runs govbot's fix of the OpenStates scraper**, not OpenStates' own "
-                "image. Data from earlier scrapes came from OpenStates' own image (see PROVENANCE.md).")
+        lead = (f"**Scrapes of this session since {p['since']} run govbot's fix of the OpenStates scraper**, not "
+                "OpenStates' own image. Where the data from earlier scrapes came from is in PROVENANCE.md.")
     else:
         lead = ("**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until "
                 "OpenStates releases the fix.")
