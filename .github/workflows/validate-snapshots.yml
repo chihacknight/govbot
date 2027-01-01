@@ -372,6 +372,9 @@ jobs:
           python3 test_bill_nightly.py
           python3 test_events.py
 
+      - name: commit_and_push.sh never commits conflict markers (offline, git repos)
+        run: bash actions/format/test_commit_and_push.sh
+
       - name: Validate snapshots against schemas
         run: |
           cd actions/format
