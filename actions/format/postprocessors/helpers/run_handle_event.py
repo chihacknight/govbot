@@ -48,6 +48,8 @@ def run_handle_event(
             session_id=session_id,
             referenced_bill_id=bill_id,
         )
+        # handle_event's only False here is a missing start_date: its other one (no
+        # bill_identifier) can't happen, since the linker always passes the bill.
         return None if saved else "not saved: missing start_date"
     except Exception as e:
         print(f"❌ Failed to handle event {filename}: {e}")

@@ -488,7 +488,9 @@ The slugified name is cut at 40 characters, so it isn't unique on its own (on us
 hearing of one committee on one day shares it). `name_hash` is the first 8 hex characters of
 the SHA-1 of the event's full `name`, so each event keeps its own file, under the same name
 every night. An event is saved to the session of the first bill in its agenda that this repo
-holds; one whose bill isn't here yet waits in `.windycivi/errors/event_archive/`. One that
+holds. An event naming several bills is saved once, under that first bill's session only (the
+other bills' sessions don't get a copy). One whose bill isn't here yet waits in
+`.windycivi/errors/event_archive/`. One that
 found its bill but couldn't be saved is listed in `.windycivi/errors/event_failed/` (tonight's
 failures only), counted in the run's summary, and flagged with an error annotation.
 
