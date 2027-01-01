@@ -660,10 +660,10 @@ states:
     - working
     scraper_labels:
     - working
-    # Every nj session needs 222's docker_image and patch: until our NJ fix is in
-    # openstates/scrapers:latest. On OpenStates' own image a session has no codification cites,
-    # while actions/substance (states.json, source_map.csv) says nj collects them. Don't rebuild
-    # 221 until it runs the fix.
+    # Our NJ citations fix is in OpenStates' own image since 2027-01-01 (openstates-scrapers#6226,
+    # merged as 2d424d154; openstates/scrapers:latest built 15:52Z), so every nj session gets the
+    # codification cites on the default image. Before that it had none, while actions/substance
+    # (states.json, source_map.csv) says nj collects them.
     sessions:
     - id: '221'
       schedule: manual
@@ -681,11 +681,12 @@ states:
       # `citations` (174 in 98 bills) and `extras` (116) differ. Stays on GitHub's runner.
       # At OpenStates since 2027-01-01: our issue openstates/issues#1477 and PR
       # openstates/openstates-scrapers#6226 (branch pr/nj-codification-citations: this fix_commit's
-      # bills.py on upstream main 372608d7b, plus a test commit). Stays on our image until the PR is
-      # merged and in openstates/scrapers:latest.
-      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:5539e4ab4e79fd75de54847c4b37debc226738f39ddfda9b451dfc890eb1ca1e
+      # bills.py on upstream main 372608d7b, plus a test commit). Merged 2027-01-01 15:49Z as
+      # 2d424d154 and in openstates/scrapers:latest (sha256:79a42f72…, built 15:52Z): its
+      # nj/bills.py is byte for byte this fix_commit's. So back on the default image: one run
+      # compared with the current data, then the patch entry is deleted.
       patch:
-        stage: watching
+        stage: back
         fixes: adds the New Jersey Statutes an enacted law is codified at (the Legislature's
           Codification column) as the bill's citations
         fork_branch: tamara-builds/openstates-scrapers:fix/nj-codification-citations
