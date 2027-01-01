@@ -361,14 +361,14 @@ states:
     - working
     sessions:
     - id: 194th
-      schedule: manual
       seed: true
       extract_runner: self-hosted
       # Our MA API scraper (2026-12-12, Tamara's call): upstream openstates/scrapers of 2026-12-04
       # + scrapers/ma/bills.py from the patch entry's fix_commit, pinned by digest. Bills only
       # until a timed votes run on Ida (votes.py reads the journal PDFs; never run here).
       # Ran on Ida with this image 2026-12-30 (run 52724370532): 12,084 bills, none new since the
-      # run before. `schedule: manual` stays until Tamara decides on daily runs.
+      # run before. Daily again from 2027-01-01 (Tamara, 01-01), was manual: nightly on Ida on MA's
+      # scrape_cron. Daily until the session is archived (12-06 rule).
       docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:8d2feb8277cb9f9f201c0702bcb9fa833a473f3796044e97363d5af7bb923ce2
       patch:
         stage: watching
