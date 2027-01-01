@@ -51,8 +51,10 @@ Returns (#699): after the relabel, the nightly logs each old key the scraper sen
 reads the open ones as pending pairs (rule "returned") and settles each old key K in one of two ways:
 - relabelled again: every line under K gets K's key now (the new key, or the end of its chain, as the nightly
   reads the manifests) and that key's id, so each becomes a later version of it; only dedupe_key and id change.
-  Only when it's the same vote: every open return of K was "identical" on its night and K's latest line is
-  identical to the key's newest now; a "differs" or "no_line" return stays open for a person (--keep, or name it).
+  Only when it's the same vote: every return of K since its last settle was "identical" on its night, every line
+  under K is a version of the key's vote, and K's latest line is identical to the key's newest now; a "differs" or "no_line" return stays open: a person can --keep it (a roll call of its own) or leave it open.
+  Known limit: nothing yet lets a person name such a return as the same vote (a corrected count), or relabel K into
+  another key whose vote it holds; that is a follow-up. Until then it stays open and readers count it twice.
   Checked first: K's lines all come after the key's first line, the key's lines are under one id, and with the
   current scrape, K isn't in it and the key is; this run relabels neither K nor the key in a plain pair; and the
   readers' count drops by one per returned vote. Its edits are listed once, on the line for the key they went
@@ -66,9 +68,9 @@ why. A returns file line that doesn't read makes --apply refuse.
 A kept return's line drops K whatever key it maps to by then, so K is its own again even after N -> M.
 
 One relabel commit per repo: that is Tamara's exception to never-edited logs. A later run that would edit a repo's
-vote logs again (a --decide, or a renamed key, after the relabel) refuses unless --relabel-again is given, and that flag needs her own
-typed OK for that repo. Without it, a return that would be relabelled again is left open ("waiting_relabel_again")
-and the rest of the run goes on. Keeping (--keep, or a decision's keep alone) writes only manifest lines and needs
+vote logs again (a --decide after the relabel) refuses unless --relabel-again is given, and that flag needs her own
+typed OK for that repo. Without it, a return that would be relabelled again is left open, and a renamed key the
+nightly noted after the relabel stays pending ("waiting_relabel_again"), and the rest of the run goes on. Keeping (--keep, or a decision's keep alone) writes only manifest lines and needs
 no flag.
 
 A person's decisions (--decide): one line per old key K that named two (or more) real roll calls, one of
@@ -206,10 +208,11 @@ REASONS = {
     "return_before_new_key": "the returned old key has a line before the new key's first line",
     "new_key_two_ids": "the new key's lines are under more than one id",
     "return_differs": "the returned old key's vote isn't identical to the new key's newest: it may be another roll "
-                      "call (a person decides: --keep it if it's a roll call of its own)",
+                      "call (a person decides: --keep it if it's a roll call of its own, else it stays open; naming it as the "
+                      "same vote isn't in this tool yet)",
     "new_key_relabelled_now": "this run relabels the new key itself: settle the return in a later run",
-    "waiting_relabel_again": "would be relabelled again, which edits the logs a second time: only with "
-                             "--relabel-again, on Tamara's own typed OK for this repo",
+    "waiting_relabel_again": "would edit the logs again after the relabel commit: only with --relabel-again, on "
+                             "Tamara's own typed OK for this repo",
 }
 KEEP_REASON = "person_separate"  # a person's --keep: not a rename; the new key stays its own roll call
 CODE = re.compile(r"[a-z_]{1,40}")
@@ -622,20 +625,24 @@ def unsettled_returns(repo: Path, returns: list[dict[str, Any]]) -> list[dict[st
     night is a scrape's commit time, which needn't come after the rename night). A return logged again after its
     settle ("after_settle": that manifest's name, #699) is settled only by a line with "settles_after" equal to it;
     one without after_settle only by a line without settles_after. One per (triple, after_settle)."""
+    return [max(rs, key=lambda r: _instant(r["night"])) for rs in open_returns_by(repo, returns).values()]
+
+
+def open_returns_by(repo: Path, returns: list[dict[str, Any]]) -> dict:
+    """{(path, old_key, new_key, after_settle): every return of it no manifest settles yet, in file order}."""
     settled: dict = {}
     for e in manifest_lines_of(repo):
         when = _instant(e.get("night"))
         if e["action"] in ("relabelled", "kept") and e.get("settles_return") is True and when is not None:
             ident = (*_triple(e), e.get("settles_after"))
             settled[ident] = max(when, settled.get(ident, when))
-    latest: dict = {}
+    out: dict = {}
     for r in returns:
         ident, when = (*_triple(r), r.get("after_settle")), _instant(r["night"])
         if ident in settled and settled[ident] >= when:
             continue
-        if ident not in latest or when > _instant(latest[ident]["night"]):
-            latest[ident] = r
-    return list(latest.values())
+        out.setdefault(ident, []).append(r)
+    return out
 
 
 def check_return(lines: list[dict[str, Any]], r: dict[str, Any], keys: Optional[set]) -> Optional[str]:
@@ -1303,6 +1310,10 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     # An old key that came back after its relabel (the nightly's returns file) is pending again, to relabel into the
     # new key again or for a person to keep (--keep).
     report["returns"] = unsettled_returns(repo, returns_read)
+    every_open = open_returns_by(repo, returns_read)  # an earlier "differs" return isn't hidden by a later one
+    # Tamara's exception to never-edited logs is one relabel commit per repo: after it, a log edit needs her typed OK.
+    report["relabelled_before"] = any(e["action"] == "relabelled" for e in manifest_lines_of(repo))
+    again_needed = report["relabelled_before"] and not relabel_again
     for r in report["returns"]:
         todo.setdefault(r["path"], []).append({**r, "rule": "returned", "returned": True})
     report["pending"] = sum(len(v) for v in todo.values())
@@ -1360,6 +1371,12 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         pairs = todo.get(bill, []) + (detect_extra(lines) if extra and seed_from is None else [])
         accepted, declined = check(path, lines, pairs, keys) if pairs else ([], [])
         report["declined"] += [{"path": bill, **p} for p in declined]
+        if accepted and again_needed:
+            # After the relabel commit a renamed key waits for --relabel-again, as a return does; a --keep goes on.
+            report["waiting"] = report.get("waiting", []) + [
+                {"path": bill, **p, "code": "waiting_relabel_again", "reason": REASONS["waiting_relabel_again"]}
+                for p in accepted]
+            accepted = []
         data = None
         ds = by_bill.get(bill, [])
         rs, dropped = [], 0
@@ -1377,10 +1394,15 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
             key_of = [L._dedupe_key(line.get("vote_event") or {}) for line in lines]
             newest = next(lines[i] for i in reversed(range(len(lines))) if key_of[i] == target)
             last_k = next(lines[i] for i in reversed(range(len(lines))) if key_of[i] == k)
+            versions = {L.vote_substance(lines[i].get("vote_event") or {}) for i, x in enumerate(key_of) if x == target}
+            every = [x for r in open_ for x in every_open.get((*_triple(r), r.get("after_settle")), [r])]
             why = None
-            # Each return was identical to the new key's newest on its own night, and the old key's latest line still
-            # is now: anything else may be another roll call, never merged without a person.
-            if (any(r.get("vote") != "identical" for r in open_)
+            # Every return since its last settle was identical to the new key's newest on its own night, every line
+            # under K is a version of the key's vote, and K's latest line is its newest now: anything else may be
+            # another roll call, never merged without a person.
+            if (any(x.get("vote") != "identical" for x in every)
+                    or any(L.vote_substance(lines[i].get("vote_event") or {}) not in versions
+                           for i, x in enumerate(key_of) if x == k)
                     or L.vote_substance(last_k.get("vote_event") or {}) != L.vote_substance(newest.get("vote_event") or {})):
                 why = "return_differs"
             elif any(target in (p["old_key"], p["new_key"]) or k in (p["old_key"], p["new_key"]) for p in accepted):
@@ -1502,10 +1524,9 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     same_day = sorted(m.name for m in (repo / MANIFEST_DIR).glob(f"{today}-vote-keys-*.jsonl") if MANIFEST_NAME.match(m.name))
     report["same_day_manifest"] = same_day[0] if same_day and report["manifest_lines"] else None
     # Tamara's exception to never-edited logs is one relabel commit per repo. Another commit that edits a log here
-    # (a --decide, or a renamed key, after the relabel) needs her own typed OK for this repo. Returns never reach here
+    # (a --decide after the relabel) needs her own typed OK for this repo. Returns and renamed keys never reach here
     # without it: they wait ("waiting_relabel_again").
-    report["relabelled_before"] = any(e["action"] == "relabelled" for e in manifest_lines_of(repo))
-    if apply and edits and report["relabelled_before"] and not relabel_again:
+    if apply and edits and again_needed:
         raise SystemExit(AGAIN_GATE)
     if apply and report["same_day_manifest"]:
         raise SystemExit(f"not applied: {MANIFEST_DIR / same_day[0]} was written today (UTC). One manifest per day keeps "
@@ -1626,6 +1647,8 @@ def summary(report: dict[str, Any]) -> str:
     for r in report.get("settled_returns") or []:
         out.append(f"  return relabelled again: {r['path'].rsplit('/', 1)[-1]} {r['old_key']} -> {r['new_key']} "
                    f"(lines {r['relabelled_lines']}, under {r['id']}; returned {r['night']})")
+    for p in report.get("waiting") or []:
+        out.append(f"  renamed key waiting: {p['path'].rsplit('/', 1)[-1]} {p['old_key']} -> {p['new_key']}: {p['reason']}")
     for r in report.get("returns_declined") or []:
         out.append(f"  return left open: {r['path'].rsplit('/', 1)[-1]} {r['old_key']} -> {r['new_key']} (into "
                    f"{r['into']}): {r['reason']}")
@@ -1682,7 +1705,7 @@ def main() -> None:
                     "optional reason and note): written as \"kept\"; keeping all but one candidate of an ambiguous group decides it")
     ap.add_argument("--relabel-again", action="store_true",
                     help="allow a second log-editing relabel commit on a repo that already has one (settling returned "
-                         "old keys, or a --decide after the relabel): only on Tamara's own typed OK for that repo")
+                         "old keys that are the same vote, a renamed key noted after it, or a --decide after the relabel): only on Tamara's own typed OK for that repo")
     ap.add_argument("--decide", type=Path, help="a person's decisions for an old key that named more than one roll call "
                     "(JSONL of path, old_key, relabel_to, keep, superseded, reason, note, checked)")
     args = ap.parse_args()
