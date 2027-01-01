@@ -13,9 +13,9 @@ run set them: one entry per bill (bill_id, reason, checked_at, metadata_file rel
 repo), sorted by path. With no current marks the file is removed. It is written only when its
 bytes change, so a run with no change leaves it as it was.
 
-Run by the action's saves in both layouts (scripts/save.sh, and the old layout's Commit Changes
-step), after the save has put back any stamps it must, so the list matches what is committed on
-every outcome, a failed or timed-out extraction included:
+Run by every save (scripts/save.sh: the 30-minute checkpoints and the action's last step), after
+the save has put back any stamps it must, so the list matches what is committed on every outcome,
+a failed or timed-out extraction included:
 
     python3 utils/unavailable_list.py <repo>
 

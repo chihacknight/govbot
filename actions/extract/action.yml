@@ -141,6 +141,12 @@ runs:
         MADE_BY: ${{ steps.layout.outputs.made-by }}
         FORCE_UPDATE: ${{ inputs.force-update }}
       run: |
+        # Two-branch mode only: the layout step refuses any other layout, and this step never runs without it
+        if [ "$LAYOUT" != "two_branch" ]; then
+          echo "::error::Layout is '$LAYOUT', not two_branch; the layout step should have stopped this run. Nothing was extracted."
+          exit 1
+        fi
+
         echo "📄 Extracting text from PDFs and XMLs for ${{ inputs.state }}"
 
         # Check if the data directory exists in the calling repo (v2.0 structure)
@@ -198,11 +204,6 @@ runs:
         # zero progress in the log until the entire thing finished (or hung),
         # making a slow-but-working run indistinguishable from a stuck one.
         export PYTHONUNBUFFERED=1
-        # Two-branch mode only: the layout step refuses any other layout, and this step never runs without it
-        if [ "$LAYOUT" != "two_branch" ]; then
-          echo "::error::Layout is '$LAYOUT', not two_branch; the layout step should have stopped this run. Nothing was extracted."
-          exit 1
-        fi
         TWO_BRANCH_ARGS=(--files-view "$RUNNER_TEMP/files-view" --scratch "$RUNNER_TEMP/files-scratch"
                          --made-by "$MADE_BY" --save-script "$ACTION_DIR/scripts/save.sh")
         EXTRACTION_LOG="$(mktemp)"

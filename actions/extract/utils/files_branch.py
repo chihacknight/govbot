@@ -75,8 +75,8 @@ def layout(workspace: Path) -> str:
       REF may not exist yet (a new repo: extract's first save makes it), unless main's substance.jsonl already
       points at it: then it refuses, since originals never go back on main.
     - "old_layout": no marker (every repo not made fresh, whether or not it has originals on main yet):
-      the action refuses it (the old layout is retired, 2027-01-01). Refuses when the server has REF or main's substance.jsonl points at it anyway:
-      something made the repo two-branch without its marker.
+      the action refuses it (the layout is retired, 2027-01-01). Refuses when the server has REF or main's
+      substance.jsonl points at it anyway: something made the repo two-branch without its marker.
     Either way it refuses while the server has a `files` branch (OLD_BRANCH) that REF doesn't match, naming
     the command that moves it (scripts/files_ref_move.sh): not moved yet, or a move that stopped halfway after
     which extract wrote to REF. A branch at REF's own commit (stopped halfway, nothing written since) is only
