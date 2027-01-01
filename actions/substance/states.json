@@ -510,5 +510,36 @@
     "label": "Fiscal Note (a section of the Statement of Purpose PDF, also written by the bill's proponent)"
    }
   ]
+ },
+ "or": {
+  "checked_on": "2026R1",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "relating clause",
+    "note": "Oregon's title is the relating clause ('Relating to health care.'), not the one-sentence catchline, which OpenStates doesn't collect."
+   },
+   "abstracts": {
+    "by_note": {
+     "summary": {
+      "source": "state_summary",
+      "label": "measure summary (OpenStates drops its plain-language 'Digest' sentence)"
+     }
+    }
+   }
+  },
+  "version_sources": [
+   {
+    "match": "Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "Proposed Amendment",
+    "source": "amendment_text",
+    "label_note": "a committee amendment that was proposed and, when OpenStates last read the bill, not adopted (adopted ones are listed as versions)"
+   }
+  ]
  }
 }
