@@ -37,10 +37,13 @@ GOOD = "text_extraction_latest_update"
 
 
 def _when(t):
-    """A stamp as a datetime, or None (parsed as in actions/substance/build.py current_unavailable)."""
+    """A stamp as a datetime, or None (parsed as in actions/substance/build.py current_unavailable). A stamp that
+    isn't a string (only hand-edited data) is None too, so it can't stop the rebuild."""
+    if not isinstance(t, str):
+        return None
     try:
-        return datetime.datetime.fromisoformat((t or "").rstrip("Z"))
-    except (TypeError, ValueError):
+        return datetime.datetime.fromisoformat(t.rstrip("Z"))
+    except ValueError:
         return None
 
 

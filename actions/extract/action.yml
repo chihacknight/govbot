@@ -205,6 +205,12 @@ runs:
                     # Find all conflicted metadata.json files
                     CONFLICTED_FILES=$(git diff --name-only --diff-filter=U | grep metadata.json || true)
 
+                    # KNOWN BUG, old layout only (this resolver and the retry below it): it reads and writes
+                    # `.metadata._processing`, but `_processing` is top-level in metadata.json, so on a conflict it
+                    # takes theirs and extract's stamps and unavailable marks are lost (the bill is extracted again
+                    # next run). No repo ran this layout on 2027-01-01: seed and the fresh-repo tool write the
+                    # two-branch marker (.windycivi/layout), so only a repo with no marker falls back to it. Fix
+                    # this before any repo uses the old layout again (two-branch: scripts/save.sh resolve).
                     # For each conflicted metadata.json: preserve our _processing object
                     for file in $CONFLICTED_FILES; do
                       echo "  Resolving conflict in: $file"
@@ -490,6 +496,12 @@ runs:
             # Find all conflicted metadata.json files
             CONFLICTED_FILES=$(git diff --name-only --diff-filter=U | grep metadata.json || true)
 
+            # KNOWN BUG, old layout only (this resolver and the retry below it): it reads and writes
+            # `.metadata._processing`, but `_processing` is top-level in metadata.json, so on a conflict it
+            # takes theirs and extract's stamps and unavailable marks are lost (the bill is extracted again
+            # next run). No repo ran this layout on 2027-01-01: seed and the fresh-repo tool write the
+            # two-branch marker (.windycivi/layout), so only a repo with no marker falls back to it. Fix
+            # this before any repo uses the old layout again (two-branch: scripts/save.sh resolve).
             # For each conflicted metadata.json: preserve our _processing object
             for file in $CONFLICTED_FILES; do
               echo "  Resolving conflict in: $file"

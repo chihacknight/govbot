@@ -99,6 +99,13 @@ class UnavailableList(unittest.TestCase):
         self.assertEqual(U.write(self.repo), (2, False))
         self.assertEqual([e["bill_id"] for e in self.listed()], ["HB24-1", "HB24-3"])
 
+    def test_a_stamp_that_isnt_a_string_doesnt_stop_the_rebuild(self):
+        self.bill("HB24-1", {"reason": "dead_link", "checked_at": 5})  # hand-edited data
+        self.bill("HB24-2", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"}, good=["2027-01-01"])
+        self.bill("HB24-3", {"reason": "dead_link", "checked_at": 5}, good="2026-12-28T02:00:00Z")
+        self.assertEqual(U.write(self.repo), (2, False))  # no good stamp to go by: still listed; with one: stale
+        self.assertEqual([e["bill_id"] for e in self.listed()], ["HB24-1", "HB24-2"])
+
     def test_a_file_it_cant_read_is_skipped_with_a_warning_and_the_rest_listed(self):
         self.bill("HB24-1", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"})
         bills = self.repo / "country:us" / "state:mp" / "sessions" / "24" / "bills"
