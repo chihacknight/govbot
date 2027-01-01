@@ -43,7 +43,9 @@ that the builder works. For it: the last bill of the session built this run, els
 token, else another, up to CONTROL_TRIES of them. A control builds: the failure is the bill's, and it's marked. They
 all fail, or the session has no other bill: extract stops with an error and marks nothing, and the next run tries
 again. A builder killed by a signal (an OOM kill, or the job's stop reaching it first) stops extract at once, marking
-nothing.
+nothing. And at most MAX_MARKS_PER_TOKEN bills are marked under one token, over all its runs: a mistake that breaks
+only some bills (a bad pattern in a rule only bills with text reach) would otherwise mark them all, with later nights
+green. Past that, extract stops with an error every night until the settings are fixed and the token changed.
 
 A rebuild downloads nothing, but it may find versions in the bill's metadata that `files` holds no copy of (a
 version the scraper added, or a corrected URL, with no new action). Those bills are marked in the flush (a stamp,
@@ -86,6 +88,10 @@ REBUILD_FAILED_KEY = "substance_rebuild_failed"  # ...and the token a rebuild of
 VERSIONS_NOT_HELD = "versions-not-held"
 UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files a flush has stamped, until it ends
 CONTROL_TRIES = 3  # a bill's rebuild failed: this many other bills failing too is the builder, not the bill
+# At most this many bills marked substance_rebuild_failed under one token, this run and earlier ones together. More
+# is a settings or builder mistake that breaks only some bills (a control shows the builder works on one bill, not on
+# bills like the one that failed): extract stops with an error, and the rest stay unmarked for the next run.
+MAX_MARKS_PER_TOKEN = int(os.environ.get("EXTRACT_MAX_MARKS", 10))
 BILL_RE = re.compile(r"^country:us/state:([^/]+)/sessions/([^/]+)/bills/([^/]+)$")
 
 
@@ -185,6 +191,7 @@ class TwoBranch:
         self.rebuild_failed = []  # (bill, why): rebuilds the builder failed on this run, marked with the token
         self.last_built = {}  # (state, session) -> the last bill built this run: the first choice of control bill
         self.control_failed = set()  # control bills the builder failed on this run: not tried as controls again
+        self.marks = collections.Counter()  # token -> bills marked substance_rebuild_failed under it (earlier runs too)
 
     def rel(self, metadata_file: Path) -> str:
         bill = Path(metadata_file).parent.resolve().relative_to(self.workspace).as_posix()
@@ -207,6 +214,11 @@ class TwoBranch:
             proc = json.load(f).get("_processing") or {}
         token = self.token_for(metadata_file)
         return bool(token) and proc.get(REBUILD_FAILED_KEY) == token and str(proc.get(REBUILD_KEY) or "") != token
+
+    def marked_before(self, metadata_file: Path):
+        """Extract skipped a bill whose rebuild failed under this run's token on an earlier run: it counts towards
+        MAX_MARKS_PER_TOKEN."""
+        self.marks[self.token_for(metadata_file)] += 1
 
     def record_token(self, metadata_file: Path):
         """Called in the flush, after the stamps: this run's token on a bill it builds (only if it differs, so a
@@ -274,9 +286,18 @@ class TwoBranch:
                     self.stamps.pop(bill, None)
                     self.view.release(bill, self.scratch)
                     self.touched = bills[i + 1:]  # what's left, if this stops extract
+                    metadata_file = self.workspace / bill / "metadata.json"
+                    token = self.token_for(metadata_file)
+                    if self.marks[token] >= MAX_MARKS_PER_TOKEN:
+                        raise StepFailed(
+                            f"the substance builder failed on {bill} alone, and {self.marks[token]} bills are marked "
+                            f"already for this token ({token}), the most there may be: that many is likely a mistake "
+                            "in the settings or the builder that breaks only some bills. No more are marked, and "
+                            "extract stops; the rest are tried again next run. Fix the settings and change the "
+                            f"token: a new token tries every bill again. The error: {one}") from None
                     self.control_build(bill, str(one))
                     self.touched = []
-                    metadata_file = self.workspace / bill / "metadata.json"
+                    self.marks[token] += 1
                     print(f"   ❌ {bill}: its rebuild failed; its old substance.jsonl stays, and it isn't rebuilt "
                           "again for this token")
                     _set_processing(metadata_file, **{REBUILD_FAILED_KEY: self.token_for(metadata_file)})
@@ -300,8 +321,11 @@ class TwoBranch:
             b = f"country:us/state:{st}/sessions/{sess}/bills/{d.name}"
             if b in skip or not (d / "metadata.json").is_file():
                 continue
-            with open(d / "metadata.json", "r", encoding="utf-8") as f:
-                proc = json.load(f).get("_processing") or {}
+            try:
+                with open(d / "metadata.json", "r", encoding="utf-8") as f:
+                    proc = json.load(f).get("_processing") or {}
+            except (OSError, ValueError, AttributeError):  # a file that can't be read is no control
+                continue
             if REBUILD_FAILED_KEY in proc:
                 continue
             if token and str(proc.get(REBUILD_KEY) or "") == token:
