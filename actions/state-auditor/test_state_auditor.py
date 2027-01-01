@@ -2878,6 +2878,24 @@ class VoteKeyReturns(unittest.TestCase):
         vr, _ = self.read(self.vk.jsonl([first, later]), {self.M1: self.vk.jsonl([self.settle(later)])})
         self.assertEqual((vr["open"], vr["settled"]), ({}, 2))
 
+    def test_a_different_key_adds_the_corrected_later_note(self):
+        # #702 reports a "differs" return that's the same vote as an earlier version of the new key (corrected after
+        # the return): keeping it would record the vote twice. The check says so only while a "different" is open.
+        note = ("A \"different\" can also be the same vote as an earlier version of the new key's roll call (it was "
+                "corrected later); the relabel tool's report says which, and such a key isn't kept")
+        for votes, shown in ((["identical"], False), (["no_line"], False), (["identical", "no_line"], False),
+                             (["differs"], True), (["identical", "differs"], True)):
+            vr, _ = self.read(self.vk.jsonl([self.ret(n, vote=v) for n, v in enumerate(votes)]))
+            _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+            check = rep["new_items"][0]["check"]
+            self.assertEqual(note in check, shown, votes)
+            if shown:
+                self.assertTrue(check.endswith("that manifest's name). " + note), check)
+        # A key back as differs, then identical, is "different" (every open return counts): the note shows
+        vr, _ = self.read(self.vk.jsonl([self.ret(1, vote="differs"), self.ret(1, night="2027-01-06T11:00:00Z")]))
+        _, rep = audit([self.nj(vr)], now=at("2027-01-06T20:00:00"))
+        self.assertIn(note, rep["new_items"][0]["check"])
+
     def test_counts_by_vote_in_plain_words_at_most_five_examples_values_in_code(self):
         lines = ([self.ret(n) for n in range(4)] + [self.ret(n, vote="differs") for n in range(4, 6)]
                  + [self.ret(6, vote="no_line")])

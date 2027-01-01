@@ -148,7 +148,9 @@ this auditor can detect", never "verified".
   adds "again after the settle in `<manifest>`". Open returns count per key (path, old_key, new_key), however
   many nights it came back on. It's "the same vote" only when every open return of it (every one since its last
   settle) was `identical`, as #702 relabels a key again only then; otherwise "different" when any was `differs`,
-  else "nothing under the new key to compare" (`no_line`). One item per repo, `vote_key_returns:`,
+  else "nothing under the new key to compare" (`no_line`). While any key is "different", the check adds that a
+  "different" can also be the same vote as an earlier version of the new key's roll call (corrected later); the
+  relabel tool's report (#702) says which, and such a key isn't kept. One item per repo, `vote_key_returns:`,
   while any key is open: "NJ 222: 3 old vote keys came back after the relabel, for a person to decide (2 the same
   vote, 1 different)" (`no_line` reads "nothing under the new key to compare"), with up to 5 keys in code spans in
   its check, each with its full night stamp. It never asks for a relabel OK. It's posted with the oldest open night
