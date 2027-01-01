@@ -527,9 +527,9 @@ class VoteLogTests(Tmp):
         both = (self.NJ_D, self.NJ_D + "_2")
         self.assertEqual(self.ambiguous(found), [("added_day", self.NJ, self.NJ_D, both), ("added_part", self.NJ, self.NJ_D + "_2", both)])
         self.assertEqual([f for f in found if f.get("rule") and f["vote"] != "ambiguous"], [])
-        # new_id is only a hint: main's ids leave the key out, so the twins share one. Each new line is found by
-        # (new_key, night) instead.
-        self.assertEqual(len({f["new_id"] for f in found if f.get("rule")}), 1)
+        # new_id is only a hint (main's ids leave the key out). Since #685 a new vote's ~hash id is checked to be
+        # free, so the twins get one id each; each new line is still found by (new_key, night).
+        self.assertEqual(len({f["new_id"] for f in found if f.get("rule")}), 2)
         logged = lines(self.bill / L.VOTE_EVENT_LOG_FILE)
         for key in both:
             self.assertEqual(len([l for l in logged if l["vote_event"]["dedupe_key"] == key and l["first_seen"] == SEEN_2]), 1)
