@@ -113,14 +113,15 @@ def _jsonl_rows(text: str) -> list[str]:
     return rows
 
 
-def read_relabelled(folder: Path) -> dict[str, dict[str, str]]:
+def read_relabelled(folder: Path, settled: Optional[dict] = None) -> dict[str, dict[str, str]]:
     """{bill path: {old_key: new_key}}: the old keys a relabel renamed, each with the key its lines are under now.
     The manifests (named as the tool names them) are read by name, so by date, and their lines applied in order:
     a "relabelled" (K -> N) maps K to N, every key that mapped to K then maps to N, and N is live again (so K -> N,
     then N -> M gives K and N the final key M; K -> N, then N -> K leaves N -> K); a "kept" (K, X) drops K while K
     maps to X (a person kept it as a roll call of its own). A file or line that doesn't read, or a relabelled or
     kept line without its path and keys, is skipped with a ::warning::, never fatal: the night's data still gets
-    committed."""
+    committed. With `settled` (a dict), it is also filled with each returned pair's settling lines ("relabelled"
+    or "kept" with "settles_return": true): {(path, old_key, new_key): [(night as a UTC stamp, manifest name)]}."""
     out: dict[str, dict[str, str]] = {}
     bad = 0
     try:
@@ -147,6 +148,14 @@ def read_relabelled(folder: Path) -> dict[str, dict[str, str]]:
                 if bad <= 5:
                     print(f"::warning::{RELABELS_DIR}/{manifest.name} line {n} doesn't read ({raw[:60]!r}); skipped")
                 continue
+            if settled is not None and e.get("action") in ("relabelled", "kept") and e.get("settles_return") is True:
+                try:
+                    night = datetime.fromisoformat(str(e.get("night")).replace("Z", "+00:00"))
+                except ValueError:
+                    night = None
+                if night is not None:
+                    settled.setdefault((e["path"], e["old_key"], e["new_key"]), []).append(
+                        (_utc(night), manifest.name))
             if e.get("action") == "relabelled":
                 olds, old, new = out.setdefault(e["path"], {}), e["old_key"], e["new_key"]
                 for key in [k for k, v in olds.items() if v == old]:
@@ -211,8 +220,9 @@ class BillGuards:
         self.returns_path = Path(errors_folder).parent / RETURNS_FILE
         # Once per run: the relabelled old keys, for the writer to flag one that comes back (append_votes). Never
         # fatal: the night's data still gets committed.
+        self.settled: dict = {}  # the returns already settled, to log one that comes back after it again
         try:
-            self.relabelled = read_relabelled(Path(errors_folder).parent / RELABELS_DIR)
+            self.relabelled = read_relabelled(Path(errors_folder).parent / RELABELS_DIR, settled=self.settled)
         except Exception as e:
             print(f"::warning::{RELABELS_DIR}/ couldn't be read ({type(e).__name__}); a relabelled key that comes back "
                   f"tonight goes unseen")
@@ -319,7 +329,8 @@ class BillGuards:
         if returned:
             try:
                 back = self._append_new(self.returns_path, RETURNS_FILE, [self._return_entry(f) for f in returned],
-                                        lambda e: (e.get("path"), e.get("old_key"), e.get("new_key"), e.get("night")),
+                                        lambda e: (e.get("path"), e.get("old_key"), e.get("new_key"), e.get("night"),
+                                                   e.get("after_settle")),
                                         noun="return")
             except Exception as e:  # never fatal: the night's data still gets committed
                 print(f"::warning::.windycivi/{RETURNS_FILE} couldn't be written ({type(e).__name__}): tonight's "
@@ -336,6 +347,12 @@ class BillGuards:
         path = str(entry["path"] or "")
         entry["session"] = path.split("/sessions/", 1)[1].split("/", 1)[0] if "/sessions/" in path else None
         entry["night"] = _utc(f.get("first_seen"), self.night, self.started)
+        # Already settled (a re-format of an older scrape after the settle, as a rebuild does): logged again,
+        # naming the latest manifest that settled it, so the return is open again until a later one does.
+        after = [name for night, name in self.settled.get((entry["path"], entry["old_key"], entry["new_key"]), [])
+                 if night >= entry["night"]]
+        if after:
+            entry["after_settle"] = max(after)
         return entry
 
     def _record_renames(self, likely: list[dict[str, Any]]) -> int:

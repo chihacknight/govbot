@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -766,6 +767,51 @@ class RelabelledKeyReturns(Nights):
         self.manifest(self.relabelled(new=self.N + "_2", action="kept"), self.relabelled(),
                       name="2026-12-03-vote-keys-ccccccc.jsonl")
         self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: self.N}})
+
+    def rebuilt(self, votes, night=1):
+        """NIGHTS[night]'s scrape formatted again, as a rebuild does."""
+        module = sys.modules[type(self).__module__]
+        with mock.patch.object(module, "NIGHTS", [NIGHTS[night]] * len(NIGHTS)):
+            return self.night(bill(), votes=votes)
+
+    def test_a_return_logged_again_after_its_settle_names_the_settling_manifest(self):
+        self.night(bill(), votes=[self.vote(self.N)])
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        old_scrape = [self.vote(self.N), self.vote(self.K, yes=5)]
+        self.night(bill(), votes=old_scrape)
+        [r] = self.returns()
+        self.assertNotIn("after_settle", r)
+
+        def settle(name):  # as the relabel tool does: K's lines go to N under N's id, and a settles_return line
+            path = self.bill_dir() / "vote_event_logs.jsonl"
+            lines = [json.loads(l) for l in path.read_text().split("\n") if l]
+            n_id = next(l["id"] for l in lines if l["vote_event"]["dedupe_key"] == self.N)
+            for l in lines:
+                if l["vote_event"]["dedupe_key"] == self.K:
+                    l["vote_event"]["dedupe_key"], l["id"] = self.N, n_id
+            path.write_text("".join(L.dumps(l) + "\n" for l in lines))
+            self.manifest(dict(self.relabelled(), settles_return=True, night=r["night"]), name=name)
+
+        settle("2026-12-05-vote-keys-bbbbbbb.jsonl")
+        self.assertEqual(len(L.read_votes(self.bill_dir() / "vote_event_logs.jsonl")), 1)
+        self.rebuilt(old_scrape)  # a rebuild re-formats the same old scrape: the same night
+        self.assertEqual(len(L.read_votes(self.bill_dir() / "vote_event_logs.jsonl")), 2)  # read twice again
+        again = self.returns()
+        self.assertEqual([x.get("after_settle") for x in again], [None, "2026-12-05-vote-keys-bbbbbbb.jsonl"])
+        self.assertEqual({k: v for k, v in again[1].items() if k != "after_settle"}, {**r, "id": again[1]["id"]})
+        self.rebuilt(old_scrape)  # once more, before another settle: nothing new
+        self.assertEqual(len(self.returns()), 2)
+        settle("2026-12-07-vote-keys-ccccccc.jsonl")  # a second settle, then the same re-format
+        self.rebuilt(old_scrape)
+        self.assertEqual([x.get("after_settle") for x in self.returns()],
+                         [None, "2026-12-05-vote-keys-bbbbbbb.jsonl", "2026-12-07-vote-keys-ccccccc.jsonl"])
+
+    def test_a_later_night_after_a_settle_is_a_plain_return(self):
+        self.night(bill(), votes=[self.vote(self.N)])
+        self.manifest(self.relabelled(), dict(self.relabelled(), settles_return=True, night="2026-12-01T10:00:00Z"))
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])  # 12-02: after the settle's night
+        [r] = self.returns()
+        self.assertNotIn("after_settle", r)
 
     def test_only_manifest_named_files_are_read(self):
         self.manifest(self.relabelled(), name="hand-fix.jsonl")

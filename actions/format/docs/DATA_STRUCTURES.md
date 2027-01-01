@@ -469,7 +469,11 @@ line's `first_seen` as `YYYY-MM-DDTHH:MM:SSZ`, `id` = the new line's, `vote` = `
 `no_line` against the new key's newest line), one per (`path`, `old_key`, `new_key`, `night`), append-only, never
 removed. The log is written as before. A return is settled only by a manifest line for the same (`path`,
 `old_key`, `new_key`) with `"settles_return": true` whose `night` is at or after the return's: `relabelled` (the
-old key relabelled into the new key again) or `kept` (a person kept it). The relabel's own lines never settle a
+old key relabelled into the new key again) or `kept` (a person kept it). A return logged again after it was
+settled (a rebuild re-formats an older scrape, and the old key's lines come back) gets `after_settle`: the file
+name of the latest manifest that settled it. It is open again until a settling line with `"settles_after"` equal
+to that name (exact, no name ordering); a return without `after_settle` is settled only by a line without
+`settles_after`. The returns file's lines are unique by (`path`, `old_key`, `new_key`, `night`, `after_settle`). The relabel's own lines never settle a
 return: a return's night is a scrape's commit time, which needn't come after the rename night (a re-format of
 an older scrape, or commit times out of order). A manifest, a manifest line, or a returns-file line that doesn't
 read is skipped with a `::warning::`, never fatal: the night's data still gets committed.
