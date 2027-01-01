@@ -600,19 +600,22 @@ def unsettled_returns(repo: Path, returns: list[dict[str, Any]]) -> list[dict[st
     """The returns no manifest settles yet, one per (path, old_key, new_key), with its latest night. A return is
     settled only by a relabelled or kept manifest line for its triple with "settles_return": true and a night at
     or after the return's, as the state auditor reads it: the relabel's own lines never settle one (a return's
-    night is a scrape's commit time, which needn't come after the rename night)."""
+    night is a scrape's commit time, which needn't come after the rename night). A return logged again after its
+    settle ("after_settle": that manifest's name, #699) is settled only by a line with "settles_after" equal to it;
+    one without after_settle only by a line without settles_after. One per (triple, after_settle)."""
     settled: dict = {}
     for e in manifest_lines_of(repo):
         when = _instant(e.get("night"))
         if e["action"] in ("relabelled", "kept") and e.get("settles_return") is True and when is not None:
-            settled[_triple(e)] = max(when, settled.get(_triple(e), when))
+            ident = (*_triple(e), e.get("settles_after"))
+            settled[ident] = max(when, settled.get(ident, when))
     latest: dict = {}
     for r in returns:
-        t, when = _triple(r), _instant(r["night"])
-        if t in settled and settled[t] >= when:
+        ident, when = (*_triple(r), r.get("after_settle")), _instant(r["night"])
+        if ident in settled and settled[ident] >= when:
             continue
-        if t not in latest or when > _instant(latest[t]["night"]):
-            latest[t] = r
+        if ident not in latest or when > _instant(latest[ident]["night"]):
+            latest[ident] = r
     return list(latest.values())
 
 
@@ -1375,6 +1378,7 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
                     same = r["new_key"] == b["new_key"]
                     report["settled_returns"].append({
                         "path": bill, **{k: r.get(k) for k in ("old_key", "new_key", "vote", "night")}, "id": b["id"],
+                        **({"settles_after": r["after_settle"]} if r.get("after_settle") else {}),
                         "relabelled_lines": b["relabelled_lines"] if same else [],
                         "reided_lines": b["reided_lines"] if same else [],
                         **({} if same else {"note": f"{r['new_key']} is {b['new_key']} now: the old key's lines went "
@@ -1433,13 +1437,16 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     tail = lambda p: {k: p.get(k) for k in ("rule", "vote", "night")}
     written = declined_before(repo)
     report["manifest_lines"] = (
-        [{**first(p, "relabelled"), "settles_return": True, **({"note": p["note"]} if p.get("note") else {}),
+        [{**first(p, "relabelled"), "settles_return": True,
+          **({"settles_after": p["settles_after"]} if p.get("settles_after") else {}),
+          **({"note": p["note"]} if p.get("note") else {}),
           "rule": "returned", **{k: p.get(k) for k in ("id", "vote", "night", "relabelled_lines", "reided_lines")}}
          for p in report["settled_returns"]]
         + [{**first(p, "relabelled"), **({"note": p["decided"]} if p.get("decided") else {}),
           **{k: p.get(k) for k in ("id", "rule", "vote", "night", "relabelled_lines", "reided_lines")}} for p in report["accepted"]]
         + [{**first(p, "kept"), "reason": p["reason"], **({"note": p["note"]} if p.get("note") else {}), **tail(p),
-            **({"settles_return": True} if p.get("returned") else {})}
+            **({"settles_return": True} if p.get("returned") else {}),
+            **({"settles_after": p["after_settle"]} if p.get("returned") and p.get("after_settle") else {})}
            for p in report["kept"]]
         + [{**first(p, "declined"), "reason": p["code"],
             "note": p["reason"] + (f" (a person kept the other candidate(s) ({', '.join(p['others'])}); this one "

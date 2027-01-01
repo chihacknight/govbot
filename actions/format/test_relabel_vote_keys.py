@@ -1038,6 +1038,43 @@ class Returns(Repo):
         self.assertEqual(R.unsettled_returns(self.repo, self.returns()), [])
         self.assertEqual(G.read_relabelled(self.repo / R.MANIFEST_DIR), {self.PATH: {NJ: M, NJ_D: M}})
 
+    def test_a_return_logged_again_after_its_settle_is_settled_again(self):
+        # A rebuild re-formats the old scrape after the settle: the return is logged again with after_settle, and
+        # a second settle closes it with settles_after, the exact manifest name.
+        self.relabelled_then_back()
+        first = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        git(self.repo, "push", "-q", "origin", "main")
+        self.back([vote(NJ_D), vote(NJ, counts=[{"option": "yes", "value": 21}, {"option": "no", "value": 10}])],
+                  "2026-12-20T10:00:00+00:00")
+        self.publish()
+        name = Path(first["manifest"]).name
+        self.assertEqual([r.get("after_settle") for r in self.returns()], [None, name])
+        self.assertEqual(len(self.votes()), 2)
+        [open_] = R.unsettled_returns(self.repo, self.returns())
+        self.assertEqual(open_["after_settle"], name)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(3), relabel_again=True)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((line["settles_return"], line["settles_after"], line["night"]), (True, name, "2026-12-20T10:00:00Z"))
+        self.assertEqual((R.unsettled_returns(self.repo, self.returns()), len(self.votes())), ([], 1))
+        # A settling line without settles_after doesn't settle an after_settle return, nor the other way round.
+        lines = [{k: v for k, v in line.items() if k != "settles_after"}]
+        (self.repo / R.MANIFEST_DIR / Path(done["manifest"]).name).write_text("".join(L.dumps(l) + "\n" for l in lines))
+        self.assertEqual([r.get("after_settle") for r in R.unsettled_returns(self.repo, self.returns())], [name])
+
+    def test_a_kept_return_logged_again_is_kept_with_settles_after(self):
+        self.relabelled_then_back()
+        first = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2), relabel_again=True)
+        git(self.repo, "push", "-q", "origin", "main")
+        self.back([vote(NJ_D), vote(NJ, counts=[{"option": "yes", "value": 21}, {"option": "no", "value": 10}])],
+                  "2026-12-20T10:00:00+00:00")
+        self.publish()
+        keep = Path(self._tmp.name) / "keep.jsonl"
+        keep.write_text(json.dumps({"path": self.PATH, "old_key": NJ, "new_key": NJ_D}) + "\n")
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(3), keep=keep)
+        [line] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((line["action"], line["settles_after"]), ("kept", Path(first["manifest"]).name))
+        self.assertEqual(R.unsettled_returns(self.repo, self.returns()), [])
+
     def test_a_returns_file_that_doesnt_read_refuses_apply(self):
         self.relabelled_then_back()
         with open(self.repo / R.RETURNS, "a") as f:
