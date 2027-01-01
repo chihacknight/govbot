@@ -7,7 +7,8 @@ One-time relabel of renamed vote keys in a formatted data repo.
                                  [--report <file.json>] [--apply [--auditor-ready]]
 
 No --apply on any repo until #689 (the auditor's declined handling), #690 (the conflict guard), the
-returned-old-key follow-up to #684, and the auditor's returns reader have all merged.
+returned-old-key follow-up to #684, and the auditor's returns reader have all merged. The tool holds to it:
+every --apply refuses, and writes nothing, unless --auditor-ready says they have.
 
 When a scraper renames its vote keys within one form (NJ added the vote's day, 2026-12; PR added "-000N",
 2026-12-29), the nightly writer logs each vote again under the new key, as main always has, and notes a likely
@@ -35,10 +36,9 @@ reads only that name pattern, MANIFEST_NAME), has one line per pair: path, old_k
 Only "relabelled" and "kept" settle a pair. A declined pair stays pending, so a later run can settle it; a
 decline is written again only when its reason differs from the pair's latest one. An ambiguous candidate is
 decided when every other candidate of its group (the finding's new_keys) is kept, in this run or an earlier
-manifest: it is checked like any pair and relabelled if it passes, with a note that a person chose it. There is
+manifest: it is checked like any pair and relabelled if it passes, with a note that a person kept the others. There is
 no way yet to say that a declined pair is the same vote; the --decide PR adds it. Declined lines wait on the
-state auditor reading them as a person's to decide (#689): --apply refuses to write one unless --auditor-ready is
-given, and so refuses the whole run (it is all or nothing). One manifest per repo per UTC day: their names then
+state auditor reading them as a person's to decide (#689), like every --apply (the gate above). One manifest per repo per UTC day: their names then
 sort by time, for this tool and the auditor, which both read a pair's latest decline by name.
 
 Which pairs: the pending ones in `.windycivi/vote_key_renames.jsonl`, which the nightly writer fills with each
@@ -99,7 +99,7 @@ other byte), the seeded lines and the manifest, and makes one commit, not pushed
   plain folder can't be matched to that file: refused on a repo that has it, a loud warning on one that
   doesn't. A dry run lists what fails;
 - every line of the renames file reads, and the seed didn't stop;
-- no manifest was written today (UTC), and no declined line would be written without --auditor-ready.
+- --auditor-ready is given (the gate), and no manifest was written today (UTC).
 
 To publish: right before pushing, check that no format run of the repo is in progress or queued
 (`gh run list -R <repo> --workflow format.yml --status in_progress`, then `--status queued`). A nightly that started
@@ -314,7 +314,8 @@ def take_kept(todo: dict[str, list[dict[str, Any]]], wanted: list[dict[str, Any]
                 group = set(p.get("new_keys") or ()) | pending_group.get(p["old_key"], set())
                 others = group - {p["new_key"]}
                 if others and all((bill, p["old_key"], o) in kept_now for o in others):
-                    p = {**p, "decided": f"a person chose it of {len(group)} candidates; the others are kept"}
+                    p = {**p, "decided": f"a person kept the other candidate(s) ({', '.join(sorted(others))}); "
+                                         f"this one is the only one left", "others": sorted(others)}
             left.append(p)
         todo[bill] = left
     return kept
@@ -834,11 +835,11 @@ def _append_renames(repo: Path, entries: list[dict[str, Any]]) -> None:
         out.writelines(json.dumps(e, ensure_ascii=False, sort_keys=True) + "\n" for e in entries)
 
 
-DECLINED_GATE = ("not applied: this run would write {n} declined line(s) to the manifest. Until the state auditor "
-                 "reads \"action\": \"declined\" as a person's to decide (#689), it would count them as done and "
-                 "clear those pairs silently. No --apply at all until #689, #690 (the conflict guard), the "
-                 "returned-old-key follow-up to #684 and the auditor's returns reader have merged; then run again "
-                 "with --auditor-ready.")
+GATE_PRS = ("#689 (the state auditor's declined handling), #690 (the conflict guard), the returned-old-key "
+            "follow-up to #684 and the auditor's returns reader")
+APPLY_GATE = (f"not applied (nothing written): no --apply on any repo until {GATE_PRS} have all merged. Until then "
+              "the auditor would count declined pairs as done, and an old key that comes back after the relabel "
+              "would go unseen. Once they have, run again with --auditor-ready.")
 
 
 def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = False,
@@ -851,6 +852,8 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     if unknown:
         raise SystemExit(f"--rules: {', '.join(unknown)} isn't an opt-in rule ({', '.join(EXTRA_RULES)})")
     if apply:
+        if not auditor_ready:
+            raise SystemExit(APPLY_GATE)
         if extra:
             raise SystemExit("--apply never applies the extra rules: run it without --show-extra")
         if scrape is None and seed_from is None:
@@ -886,6 +889,12 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         if state is None:
             raise SystemExit("--seed-from: the repo must hold exactly one state")
         asked = nights or sorted({p["night"] for p in from_log if _triple(p) not in known})
+        if not asked and not nights and not noted_lines:
+            # The log-only replay finds only the applied rules' nights: an opt-in rule's night must be named.
+            report["seed_warning"] = ("the log-only replay found no night to seed, no --night was given and the "
+                                      "renames file has no pairs, so nothing was seeded; an opt-in rule's night "
+                                      "must be named (NC's: --night 2026-11-28T16:32:02Z)")
+            print(f"WARNING: --seed-from: {report['seed_warning']}", file=sys.stderr)
         # A night already relabelled can't be replayed (its lines changed), and needs no seed: its pairs were
         # added to the renames file in the same commit.
         done_nights = relabelled_nights(repo)
@@ -963,11 +972,10 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         + [{**first(p, "kept"), "reason": p["reason"], **({"note": p["note"]} if p.get("note") else {}), **tail(p)}
            for p in report["kept"]]
         + [{**first(p, "declined"), "reason": p["code"],
-            "note": p["reason"] + (f" ({p['decided']}: a person kept the other candidate(s))" if p.get("decided") else ""), **tail(p)}
+            "note": p["reason"] + (f" (a person kept the other candidate(s) ({', '.join(p['others'])}); this one "
+                                   f"stays unrelabelled)" if p.get("decided") else ""), **tail(p)}
            for p in report["declined"] if p["code"] != "extra_rule" and written.get(_triple(p)) != p["code"]])
     declined_lines = sum(1 for line in report["manifest_lines"] if line["action"] == "declined")
-    if apply and declined_lines and not auditor_ready:
-        raise SystemExit(DECLINED_GATE.format(n=declined_lines))
     report["applied"] = apply
     # One manifest per repo per UTC day, so the manifests' names (the date, then the commit before) sort by time,
     # for this tool and for the state auditor, which both read a pair's latest decline by name.
@@ -1024,6 +1032,8 @@ def summary(report: dict[str, Any]) -> str:
     out.append(f"  readers (read_votes): {report['votes_before']:,} votes before, {report['votes_after']:,} after")
     for n in report.get("already_relabelled") or []:
         out.append(f"  seed: {n['night']} is already relabelled (manifest {n['manifest']}); not seeded")
+    if report.get("seed_warning"):
+        out.append(f"  WARNING: seed: {report['seed_warning']}")
     sd = report.get("seed")
     if sd:
         for n in sd["nights"]:
@@ -1066,7 +1076,7 @@ def main() -> None:
     ap.add_argument("--seed-from", type=Path, help="a clone of the scraper repo (blobless is fine): seed rename nights from their own scrape")
     ap.add_argument("--night", action="append", help="a night to seed (first_seen); default: the nights the log-only replay finds")
     ap.add_argument("--auditor-ready", action="store_true",
-                    help="let --apply write declined lines: only once #689, #690, the returned-old-key follow-up to #684 and the auditor's returns reader have merged")
+                    help=f"the gate: every --apply refuses without it. Give it only once {GATE_PRS} have all merged")
     ap.add_argument("--rules", default="", help="opt-in rules to relabel too, comma-separated (nc_roll_call_number, "
                     "motion_classification_only): only on an OK after checking them at the source")
     ap.add_argument("--keep", type=Path, help="a person's pairs that are not renames (JSONL of path, old_key, new_key; "

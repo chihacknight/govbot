@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -98,6 +99,29 @@ class Repo(unittest.TestCase):
 
 
 class Relabel(Repo):
+    def test_every_apply_refuses_without_the_gate_flag_even_with_nothing_declined(self):
+        self.nights([vote(NJ)], [vote(NJ_D)])
+        self.publish()
+        self.scraped(NJ_D)
+        dry = R.run(self.repo, self.scrape)
+        self.assertEqual((len(dry["accepted"]), dry["declined"]), (1, []))  # 0 declined: the gate still holds
+        before = (self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes()
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True)
+        for pr in ("#689", "#690", "follow-up to #684", "returns reader", "--auditor-ready", "nothing written"):
+            self.assertIn(pr, str(e.exception))
+        self.assertEqual((git(self.repo, "status", "--porcelain"), git(self.repo, "rev-list", "--count", "origin/main..HEAD")), ("", "0"))
+        self.assertEqual((self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes(), before)
+        self.assertFalse((self.repo / R.MANIFEST_DIR).exists())
+        # The CLI too, and its help names the four.
+        cli = subprocess.run([sys.executable, str(Path(R.__file__)), str(self.repo), "--scrape", str(self.scrape), "--apply"],
+                             capture_output=True, text=True)
+        self.assertNotEqual(cli.returncode, 0)
+        self.assertIn("#690", cli.stderr)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        helped = subprocess.run([sys.executable, str(Path(R.__file__)), "--help"], capture_output=True, text=True).stdout
+        self.assertIn("returns reader", " ".join(helped.split()))
+
     def test_a_dated_rename_becomes_one_vote_under_its_old_id_and_key_the_scraper_sends(self):
         self.nights([vote(NJ)], [vote(NJ_D)])
         self.publish()
@@ -109,7 +133,7 @@ class Relabel(Repo):
                          [("added_day", "identical", NJ, NJ_D)])
         self.assertEqual((dry["votes_before"], dry["votes_after"]), (2, 1))
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # the dry run wrote nothing
-        done = R.run(self.repo, self.scrape, apply=True)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertEqual([(l["id"], l["vote_event"]["dedupe_key"]) for l in self.log()], [(first_id, NJ_D), (first_id, NJ_D)])
         self.assertEqual(len(self.votes()), 1)
         # One commit, not pushed, with the manifest; the old key is kept there.
@@ -132,7 +156,7 @@ class Relabel(Repo):
         self.nights([vote(NJ)], [vote(NJ_D, counts=FIX)])
         self.publish()
         self.scraped(NJ_D)
-        done = R.run(self.repo, self.scrape, apply=True)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertEqual([(p["rule"], p["vote"]) for p in done["accepted"]], [("added_day", "differs")])
         [shown] = self.votes()
         self.assertEqual(shown["counts"], FIX)
@@ -141,7 +165,7 @@ class Relabel(Repo):
         self.nights([vote(PR)], [vote(PR + "-0003")])
         self.publish()
         self.scraped(PR + "-0003")
-        done = R.run(self.repo, self.scrape, apply=True)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertEqual([(p["rule"], p["vote"]) for p in done["accepted"]], [("added_part", "identical")])
         self.assertEqual(len(self.votes()), 1)
 
@@ -152,7 +176,7 @@ class Relabel(Repo):
         self.publish()
         self.scraped(NJ_D, "A1_upper_3RDG", "S2_upper_3RDG", "S2_upper_CONCUR")
         before = {p: p.read_bytes() for p in R.bill_logs(self.repo)}
-        done = R.run(self.repo, self.scrape, apply=True)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         changed = git(self.repo, "diff", "--name-only", "HEAD~1", "HEAD").splitlines()
         self.assertEqual(sorted(changed), sorted([done["manifest"], str((self.bill() / L.VOTE_EVENT_LOG_FILE).relative_to(self.repo))]))
         for path, raw in before.items():
@@ -170,7 +194,7 @@ class Relabel(Repo):
         self.nights([vote(NJ, rows=X)], [vote(NJ_D, rows=Y), vote(NJ_D + "_2", rows=X)])
         self.publish()
         self.scraped(NJ_D, NJ_D + "_2")
-        done = R.run(self.repo, self.scrape, apply=True)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertEqual([(p["old_key"], p["new_key"]) for p in done["accepted"]], [(NJ, NJ_D + "_2")])
         self.assertEqual(sorted(v["votes"][0]["voter_name"] for v in self.votes()), ["Anderson", "Cole"])
 
@@ -268,7 +292,7 @@ class Manifest(Repo):
         self.publish()
         self.scraped(NJ_D)
         head = git(self.repo, "rev-parse", "HEAD")
-        done = R.run(self.repo, self.scrape, apply=True)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         name = Path(done["manifest"]).name
         self.assertRegex(name, self.AUDITOR)
         self.assertEqual(name, f"{datetime.now(timezone.utc).date().isoformat()}-vote-keys-{head[:7]}.jsonl")
@@ -322,11 +346,6 @@ class Lines(Repo):
         self.assertEqual(sorted(l["action"] for l in dry["manifest_lines"]), ["declined", "declined", "relabelled"])
         self.assertIn("manifest: 1 relabelled, 0 kept (a person's --keep), 2 declined", R.summary(dry))
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
-        # The gate: no declined line until the auditor reads them as a person's to decide.
-        with self.assertRaises(SystemExit) as e:
-            R.run(self.repo, self.scrape, apply=True)
-        self.assertIn("--auditor-ready", str(e.exception))
-        self.assertEqual((git(self.repo, "status", "--porcelain"), git(self.repo, "rev-list", "--count", "origin/main..HEAD")), ("", "0"))
         done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         lines = self.assert_manifest_lines(done["manifest"])
         by = {(l["action"], l["new_key"]): l for l in lines}
@@ -392,7 +411,7 @@ class Lines(Repo):
             seed.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
             seed.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28-05:00")  # an offset: the line still says Z
             seed.publish()
-            done = R.run(seed.repo, None, apply=True, seed_from=seed.scraper)
+            done = R.run(seed.repo, None, apply=True, auditor_ready=True, seed_from=seed.scraper)
             self.repo = seed.repo
             self.assert_renames_lines({"2026-12-16T05:43:28Z"})
             self.assertEqual([l["action"] for l in self.assert_manifest_lines(done["manifest"])], ["relabelled"])
@@ -417,13 +436,13 @@ class Keep(Repo):
         self.ambiguous()
         first_id = self.log()[0]["id"]
         keep = self.keep_file({"path": S1379, "old_key": NJ, "new_key": NJ_D + "_2", "note": "a second roll call that day"})
-        done = R.run(self.repo, self.scrape, apply=True, keep=keep)  # no declined line: no gate
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, keep=keep)
         lines = L.read_lines(self.repo / done["manifest"])
         self.assertEqual([(l["new_key"], l["action"], l.get("reason")) for l in lines],
                          [(NJ_D, "relabelled", None), (NJ_D + "_2", "kept", "person_separate")])
         self.assertEqual(list(lines[1])[:6], ["path", "old_key", "new_key", "action", "reason", "note"])
         self.assertEqual(lines[1]["note"], "a second roll call that day")
-        self.assertIn("a person chose it of 2 candidates", lines[0]["note"])
+        self.assertIn(f"a person kept the other candidate(s) ({NJ_D + '_2'}); this one is the only one left", lines[0]["note"])
         self.assertEqual(len(self.votes()), 2)  # the old vote and the chosen key are one; _2 stays its own
         self.assertEqual({l["vote_event"]["dedupe_key"] for l in self.log() if l["id"] == first_id}, {NJ_D})
         self.assertEqual(R.pending(self.repo), {})
@@ -436,7 +455,7 @@ class Keep(Repo):
         self.scraped(NJ_D)
         before = (self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes()
         keep = self.keep_file({"path": S1379, "old_key": NJ, "new_key": NJ_D, "reason": "checked_at_source"})
-        done = R.run(self.repo, self.scrape, apply=True, keep=keep)
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, keep=keep)
         [line] = L.read_lines(self.repo / done["manifest"])
         self.assertEqual((line["action"], line["reason"], "note" in line), ("kept", "checked_at_source", False))
         self.assertEqual((self.bill() / L.VOTE_EVENT_LOG_FILE).read_bytes(), before)  # no log line changed
@@ -450,10 +469,10 @@ class Keep(Repo):
         git(self.repo, "push", "-q", "origin", "main")
         keep = self.keep_file({"path": S1379, "old_key": NJ, "new_key": NJ_D + "_2"})
         with self.assertRaises(SystemExit) as e:  # one manifest per UTC day
-            R.run(self.repo, self.scrape, apply=True, keep=keep, now=day(0))
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True, keep=keep, now=day(0))
         self.assertIn("was written today (UTC)", str(e.exception))
         self.assertIn("--apply refuses until 00:00 UTC", R.summary(R.run(self.repo, self.scrape, keep=keep, now=day(0))))
-        later = R.run(self.repo, self.scrape, apply=True, keep=keep, now=day(1))
+        later = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, keep=keep, now=day(1))
         self.assertNotEqual(later["manifest"], first["manifest"])
         self.assertEqual(sorted(l["action"] for l in L.read_lines(self.repo / later["manifest"])), ["kept", "relabelled"])
         self.assertEqual(R.pending(self.repo), {})
@@ -467,7 +486,8 @@ class Keep(Repo):
         one = R.run(self.repo, self.scrape, apply=True, keep=keep, auditor_ready=True, now=day(0))
         self.assertEqual([(l["new_key"], l["action"], l.get("reason")) for l in one["manifest_lines"]],
                          [(NJ_D + "_2", "kept", "person_separate"), (NJ_D, "declined", "new_key_not_scraped")])
-        self.assertIn("a person kept the other candidate(s)", one["manifest_lines"][1]["note"])
+        self.assertEqual(one["manifest_lines"][1]["note"], "the new key isn't in the current scrape (a person kept the "
+                         f"other candidate(s) ({NJ_D + '_2'}); this one stays unrelabelled)")
         git(self.repo, "push", "-q", "origin", "main")
         # The data reviewer's order: run again without the keep file, the chosen key still not scraped. No stale
         # "ambiguous" line: the earlier keep still decides the group, and the same reason isn't written twice.
@@ -478,9 +498,10 @@ class Keep(Repo):
         for f in self.scrape.iterdir():
             f.unlink()
         self.scraped(NJ_D, NJ_D + "_2")
-        two = R.run(self.repo, self.scrape, apply=True, now=day(2))  # no keep file: the earlier keep decides the group
+        two = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, now=day(2))  # no keep file: the earlier keep decides the group
         self.assertEqual([(l["new_key"], l["action"]) for l in two["manifest_lines"]], [(NJ_D, "relabelled")])
-        self.assertIn("a person chose it of 2 candidates", two["manifest_lines"][0]["note"])
+        self.assertEqual(two["manifest_lines"][0]["note"],
+                         f"a person kept the other candidate(s) ({NJ_D + '_2'}); this one is the only one left")
         self.assertEqual(len(self.votes()), 2)
         self.assertEqual(R.pending(self.repo), {})
 
@@ -524,7 +545,7 @@ class Files(Repo):
         self.publish()
         self.scraped(NJ_D)
         shaped = path.read_bytes()
-        R.run(self.repo, self.scrape, apply=True)
+        R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         after = path.read_bytes()
         self.assertEqual((after.count(b"\n"), after[:1], after[-1:] != b"\n"), (shaped.count(b"\n"), b"\n", True))
         self.assertEqual(len(self.votes()), 1)
@@ -540,7 +561,7 @@ class CurrentScrape(Repo):
         self.assertIn("1 vote file(s) of the current scrape don't read", " ".join(dry["scrape_problems"]))
         self.assertIn("(--apply refuses)", R.summary(dry))
         with self.assertRaises(SystemExit) as e:
-            R.run(self.repo, self.scrape, apply=True)
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertIn("don't read", str(e.exception))
         self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..HEAD"), "0")
 
@@ -561,7 +582,7 @@ class CurrentScrape(Repo):
         self.publish()
         self.scraped(NJ_D)
         with self.assertRaises(SystemExit) as e:
-            R.run(self.repo, self.scrape, apply=True)
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertIn("plain folder", str(e.exception))
 
 
@@ -580,7 +601,7 @@ class CurrentScrapeMore(Repo):
         dry = R.run(self.repo, self.scrape)
         self.assertIn("the current scrape has no vote files", " ".join(dry["scrape_problems"]))
         with self.assertRaises(SystemExit):
-            R.run(self.repo, self.scrape, apply=True)
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
 
     def test_a_scraper_checkout_is_read_from_its_commit(self):
         self.nights([vote(NJ)], [vote(NJ_D)])
@@ -602,7 +623,7 @@ class CurrentScrapeMore(Repo):
         dry = R.run(self.repo, scraper)
         self.assertEqual((dry["scrape_problems"], len(dry["accepted"])), ([], 1))
         self.assertIn(git(scraper, "rev-parse", "HEAD")[:12], dry["scrape"])
-        self.assertEqual(len(R.run(self.repo, scraper, apply=True)["accepted"]), 1)
+        self.assertEqual(len(R.run(self.repo, scraper, apply=True, auditor_ready=True)["accepted"]), 1)
 
 
 class RenamesFile(Repo):
@@ -616,7 +637,7 @@ class RenamesFile(Repo):
         self.assertEqual((dry["renames_unreadable"], len(dry["accepted"])), (1, 1))
         self.assertIn("1 line(s) don't read (--apply refuses)", R.summary(dry))
         with self.assertRaises(SystemExit) as e:
-            R.run(self.repo, self.scrape, apply=True)
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertIn("don't read", str(e.exception))
 
     def test_a_key_holding_a_line_separator_reads_as_one_line(self):
@@ -640,7 +661,7 @@ class Extras(Repo):
         self.assertEqual([(p["rule"], p["reason"]) for p in shown["declined"]],
                          [("nc_roll_call_number", "an opt-in rule: not relabelled unless --rules enables it")])
         with self.assertRaises(SystemExit):
-            R.run(self.repo, self.scrape, extra=True, apply=True)
+            R.run(self.repo, self.scrape, extra=True, apply=True, auditor_ready=True)
 
     def test_nc_without_the_12_hour_shift_is_no_pair(self):
         # The writer already matches it by its fallback: one vote under one id.
@@ -702,7 +723,7 @@ class Seed(Repo):
         self.assertEqual([(p["old_key"], p["new_key"], p["source"]) for p in dry["accepted"]], [(NJ, NJ_D, "seed")])
         self.assertEqual(dry["log_only_not_noted"], [])
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")  # a dry run writes nothing
-        done = R.run(self.repo, None, apply=True, seed_from=self.scraper)
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
         self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..HEAD"), "1")
         changed = sorted(git(self.repo, "diff", "--name-only", "HEAD~1", "HEAD").splitlines())
         self.assertEqual(changed, sorted([done["manifest"], str(R.RENAMES), str((self.bill() / L.VOTE_EVENT_LOG_FILE).relative_to(self.repo))]))
@@ -713,6 +734,22 @@ class Seed(Repo):
         # Nothing is left: the pair is in a manifest, the seed finds only what the file already holds.
         again = R.run(self.repo, None, seed_from=self.scraper)
         self.assertEqual((again["accepted"], again["pending"], again["seed"]["new_pairs"]), ([], 0, 0))
+
+    def test_a_seed_that_finds_no_night_warns_unless_a_night_is_named(self):
+        nc_old, nc_new = "[S]-401", "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/S/401"
+        self.scrape_night([vote(nc_old, start="2025-06-25T02:38:00-04:00")], "2026-11-20T10:00:00+00:00")
+        night = self.scrape_night([vote(nc_new, start="2025-06-25T14:38:00-04:00")], "2026-11-28T16:32:02+00:00")
+        self.publish()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            dry = R.run(self.repo, None, seed_from=self.scraper)
+        self.assertEqual(dry["seed"]["nights"], [])
+        self.assertIn("--night 2026-11-28T16:32:02Z", dry["seed_warning"])
+        self.assertIn("WARNING: --seed-from", err.getvalue())
+        self.assertIn("WARNING: seed:", R.summary(dry))
+        named = R.run(self.repo, None, seed_from=self.scraper, nights=[night])
+        self.assertNotIn("seed_warning", named)
+        self.assertEqual([p["rule"] for p in named["seed"]["pairs"]], ["nc_roll_call_number"])
 
     def test_a_scrape_the_data_repo_hasnt_processed_or_a_clone_behind_its_origin_is_refused(self):
         self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
@@ -726,19 +763,19 @@ class Seed(Repo):
         self.assertEqual(len(dry["scrape_problems"]), 1)
         self.assertIn("a nightly is due, or the clone is stale", dry["scrape_problems"][0])
         with self.assertRaises(SystemExit):
-            R.run(self.repo, None, apply=True, seed_from=self.scraper)
+            R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
         git(self.scraper, "reset", "-q", "--hard", "HEAD~1")  # the processed scrape, but its origin has a newer one
         dry = R.run(self.repo, None, seed_from=self.scraper)
         self.assertEqual(dry["scrape_problems"], ["the scraper clone isn't its origin's newest commit: clone it again"])
         with self.assertRaises(SystemExit):
-            R.run(self.repo, None, apply=True, seed_from=self.scraper)
+            R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
         self.assertEqual(git(self.repo, "rev-list", "--count", "origin/main..HEAD"), "0")
 
     def test_a_night_already_relabelled_is_named_not_replayed(self):
         self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
         self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
         self.publish()
-        done = R.run(self.repo, None, apply=True, seed_from=self.scraper)
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
         git(self.repo, "push", "-q", "origin", "main")
         again = R.run(self.repo, None, seed_from=self.scraper, nights=["2026-12-16T00:43:28+00:00"])
         self.assertEqual((again["seed"]["stopped"], again["seed"]["nights"]), (None, []))
@@ -758,7 +795,7 @@ class Seed(Repo):
         self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
         self.scrape_night([vote(NJ_D)], "2026-12-16T00:43:28+00:00")
         self.publish()
-        done = R.run(self.repo, None, apply=True, seed_from=self.scraper)
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
         [line] = L.read_lines(self.repo / done["manifest"])
         head = git(self.scraper, "rev-parse", "HEAD")
         self.assertEqual((line["scrape_head"], line["last_processed_sha"]), (head, head))
@@ -769,7 +806,7 @@ class Seed(Repo):
         self.scrape_night([vote(nc_new, start="2025-06-25T14:38:00-04:00")], "2026-11-28T16:32:02+00:00")
         self.publish()
         night = ["2026-11-28T16:32:02Z"]  # the log-only replay finds only the applied rules' nights
-        done = R.run(self.repo, None, apply=True, seed_from=self.scraper, nights=night)
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper, nights=night)
         [line] = self.renames()
         self.assertEqual({k: line[k] for k in ("rule", "vote", "night", "source")},
                          {"rule": "nc_roll_call_number", "vote": "differs", "night": "2026-11-28T16:32:02Z", "source": "seed"})  # the clock fix
@@ -779,7 +816,7 @@ class Seed(Repo):
         git(self.repo, "push", "-q", "origin", "main")
         with self.assertRaises(SystemExit):
             R.run(self.repo, None, seed_from=self.scraper, rules=("no_such_rule",))
-        enabled = R.run(self.repo, None, apply=True, seed_from=self.scraper, rules=("nc_roll_call_number",))
+        enabled = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper, rules=("nc_roll_call_number",))
         self.assertEqual([(l["rule"], l["action"]) for l in L.read_lines(self.repo / enabled["manifest"])],
                          [("nc_roll_call_number", "relabelled")])
         self.assertEqual(len(self.votes()), 1)
@@ -810,7 +847,7 @@ class Seed(Repo):
         self.assertEqual((report["accepted"], report["seed"]["pairs"]), ([], []))
         self.assertEqual(report["seed"]["nights"][0]["differences"][0]["path"], "country:us/state:nj/sessions/222/bills/S1379")
         with self.assertRaises(SystemExit) as e:
-            R.run(self.repo, None, apply=True, seed_from=self.scraper)
+            R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper)
         self.assertIn("the seed stopped", str(e.exception))
 
     def test_a_night_with_no_single_scraper_commit_stops_the_seed(self):
@@ -851,12 +888,12 @@ class Refusals(Repo):
         report = R.run(self.repo, None)
         self.assertIn("unconfirmed", report["accepted"][0])
         with self.assertRaises(SystemExit):
-            R.run(self.repo, None, apply=True)
+            R.run(self.repo, None, apply=True, auditor_ready=True)
 
     def test_a_dirty_checkout(self):
         (self.repo / "note.txt").write_text("x")
         with self.assertRaises(SystemExit) as e:
-            R.run(self.repo, self.scrape, apply=True)
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertIn("uncommitted", str(e.exception))
 
     def test_a_checkout_behind_origin(self):
@@ -868,14 +905,14 @@ class Refusals(Repo):
         git(other, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "nightly")
         git(other, "push", "-q", "origin", "main")
         with self.assertRaises(SystemExit) as e:
-            R.run(self.repo, self.scrape, apply=True)
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertIn("isn't origin's main", str(e.exception))
         self.assertEqual(len(self.votes()), 2)
 
     def test_a_checkout_not_on_main(self):
         git(self.repo, "checkout", "-q", "-b", "other")
         with self.assertRaises(SystemExit) as e:
-            R.run(self.repo, self.scrape, apply=True)
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True)
         self.assertIn("isn't on main", str(e.exception))
 
 
