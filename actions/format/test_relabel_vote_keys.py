@@ -581,6 +581,81 @@ class Decide(Repo):
         again = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(), now=day(5))
         self.assertEqual((len(again["already_decided"]), again["manifest_lines"], again.get("commit")), (1, [], None))
 
+    def test_no_keep_and_nothing_superseded_relabels_every_old_key_line(self):
+        # NC's SB378 shape, as decided: every K line (both ids) goes to D under K's oldest id; nothing kept.
+        self.glued()
+        done = R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision(keep=[], superseded=[]))
+        key = lambda l: L._dedupe_key(l["vote_event"])
+        self.assertEqual([(key(l), l["id"]) for l in self.log("S1270")], [(self.D, "A"), (self.D, "A"), (self.D2, "B"), (self.D, "A")])
+        self.assertEqual((done["decided"][0]["votes_before"], done["decided"][0]["votes_after"]), (3, 2))
+        self.assertEqual(R.shared_ids(self.log("S1270"), [self.D, self.D2]), [])
+        [rel] = L.read_lines(self.repo / done["manifest"])
+        self.assertEqual((rel["action"], rel["superseded_lines"], rel["relabelled_lines"]), ("relabelled", [], [1, 2]))
+        self.assertEqual(R.pending(self.repo), {})
+
+    def rescrape(self, *keys):
+        for f in self.scrape.iterdir():
+            f.unlink()
+        self.scraped(*keys)
+
+    def assert_refused(self, because, **run):
+        head = git(self.repo, "rev-parse", "HEAD")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True, **run)
+        self.assertIn("--decide refused (nothing written)", str(e.exception))
+        self.assertIn(because, str(e.exception))
+        self.assertEqual((git(self.repo, "status", "--porcelain"), git(self.repo, "rev-parse", "HEAD")), ("", head))
+
+    def test_a_decision_is_checked_against_the_current_scrape(self):
+        self.glued()
+        self.rescrape(self.K, self.D, self.D2)  # K still scraped: the next nightly would bring it back
+        self.assert_refused("the old key is still in the current scrape", decide=self.decision())
+        self.rescrape(self.D)  # a kept key that isn't scraped
+        self.assert_refused(f"{self.D2} isn't in the current scrape", decide=self.decision())
+        self.rescrape(self.D2)
+        self.assert_refused(f"{self.D} isn't in the current scrape", decide=self.decision())
+        self.rescrape(self.D, self.D2)
+        self.assertEqual(len(R.run(self.repo, self.scrape, decide=self.decision())["decided"]), 1)
+
+    def test_a_keep_of_the_decided_old_key_is_refused(self):
+        self.glued()
+        keep = Path(self._tmp.name) / "keep-d.jsonl"
+        keep.write_text(json.dumps({"path": self.PATH, "old_key": self.K, "new_key": self.D}) + "\n")
+        self.assert_refused("--keep also names", decide=self.decision(), keep=keep)
+
+    def test_a_pending_pair_of_the_old_key_outside_the_decision_is_refused(self):
+        self.glued()
+        with open(self.repo / R.RENAMES, "a", encoding="utf-8") as f:  # (K, D2) pending too
+            f.write(json.dumps({"path": self.PATH, "old_key": self.K, "new_key": self.D2, "new_keys": [self.D2], "rule": "added_day",
+                                "vote": "identical", "night": "2026-12-16T00:43:28Z", "old_ids": ["A"]}) + "\n")
+        git(self.repo, "commit", "-qam", "renames")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.assert_refused(f"the pending pair {self.K} -> {self.D2} isn't in the decision", decide=self.decision(keep=[]))
+        self.assertEqual(len(R.run(self.repo, self.scrape, decide=self.decision())["decided"]), 1)  # in keep: fine
+
+    def test_superseded_may_not_name_a_line_twice(self):
+        self.glued()
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, decide=self.decision(superseded=[2, 2]))
+        self.assertIn("names a line twice", str(e.exception))
+
+    def test_the_fresh_id_always_has_the_key_in_its_hash(self):
+        line = {"id": "x", "vote_event": vote(self.D2, start="2026-06-28T04:00:00+00:00")}
+        twin = {"id": "x", "vote_event": vote(self.D2 + "_2", start="2026-06-28T04:00:00+00:00")}
+        plain = L.legacy_vote_id(line["vote_event"])
+        fresh = R._fresh_id(line, set())
+        self.assertTrue(fresh.startswith(plain + "~"))  # even when the plain id is free
+        self.assertNotEqual(fresh, R._fresh_id(twin, set()))  # identical votes, other keys: other ids
+        writer = {"id": plain}
+        L._unique_id(writer, {plain}, L.vote_keys(line["vote_event"]))
+        self.assertNotEqual(fresh, writer["id"])  # not the writer's id for an identical new vote
+        self.assertEqual(fresh, R._fresh_id(line, set()))  # the same on every run
+        self.assertNotEqual(R._fresh_id(line, {fresh}), fresh)
+
+    def test_the_summary_says_a_decisions_kept_lines_are_a_persons_decision(self):
+        self.glued()
+        self.assertIn("1 kept (a person's decision)", R.summary(R.run(self.repo, self.scrape, decide=self.decision())))
+
     def _keep_d2(self):
         path = Path(self._tmp.name) / "keep.jsonl"
         path.write_text(json.dumps({"path": self.PATH, "old_key": self.K, "new_key": self.D2}) + "\n")
