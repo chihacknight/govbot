@@ -207,16 +207,16 @@ class Commit(unittest.TestCase):
 
     # The originals' README (lean.py --readme-onto).
     def test_readme_is_tx_892s(self):
-        """lean.py writes, for tx-892, exactly this README (blob 1e967450): the reviewed pilot commit ac1c266f's (blob
+        """lean.py writes, for tx-892, exactly this README (blob 8cf6b8d1): the reviewed pilot commit ac1c266f's (blob
         923388e5) with its paragraph and fetch lines changed for refs/govbot/files (blob 9454fbc4), then its words
         on what is kept made true (the files listed as versions; other linked documents not saved yet, except under
-        files/documents/; no "byte for byte", which old saves don't all meet)."""
+        files/documents/; no "byte for byte" or "bytes as received", which old saves don't all meet)."""
         sys.path.insert(0, HERE)
         import lean
         body = lean.files_readme("Texas legislature: 89th Legislature, 2nd Called Session (2025) (892)",
                                  "govbot-archive/tx-892", "country:us/state:tx/sessions/892/bills", True,
                                  moved_from_main=True)
-        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "1e9674506432875864e18ee37c2f6b7789dcba6c")
+        self.assertEqual(hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest(), "8cf6b8d165443bad3e3efd6ac6c45eff0d6fa8bb")
 
     def test_readme_on_the_files_side(self):
         self.assertEqual(self.run_lean().returncode, 0)
@@ -244,6 +244,8 @@ class Commit(unittest.TestCase):
         self.assertIn("the files the jurisdiction's site lists as versions of this session's\nbills (mostly bill texts;", fresh)
         self.assertIn("Other documents a bill only links to aren't saved yet.\n", fresh)  # none fetched: no exception
         self.assertNotIn("byte for byte", fresh)
+        self.assertNotIn("bytes as received", fresh)
+        self.assertTrue(fresh.startswith("# T: originals\n\n**Originals only. For the data, use `main`.**\n"), fresh[:80])
         self.assertNotIn("state", fresh.replace("state:", ""))  # jurisdiction, not state (paths aside)
         self.refused(self.run_readme("r1", "r2", "--github", "example-org/tx-892"), "already has a README")
         self.refused(self.run_readme("lean-main", "r3", "--github", "example-org/tx-892"), "not a files side")
