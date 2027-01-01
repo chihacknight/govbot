@@ -493,17 +493,34 @@ states:
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/mp-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
-      # Our MP committee-reports fix: upstream openstates/scrapers eb7fcdccb (pinned by digest) +
-      # scrapers/mp/bills.py from the patch entry's fix_commit. Stage 1 on Ida 2026-12-31: the same
-      # 368 bills; only `documents` differ (106 committee reports on 85 bills). Stays on GitHub's runner.
-      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:d7cdc79bd32ff9a5dc03cb7a3a98f9b77a3a5b5f843acd8764b3b158fd429e63
+      # Our image: an overlay on OpenStates' published image (Docker Hub, built 2026-12-31 from
+      # upstream 372608d7b), with two files from the patch entry's fix_commit copied over it:
+      #   FROM openstates/scrapers@sha256:af966b4fc09667fc80a9d884a11a052e40a4e85faea0d306861017635fd439d0
+      #   COPY scrapers/mp/__init__.py scrapers/mp/bills.py /opt/openstates/openstates/scrapers/mp/
+      # That's our committee-reports fix (bills.py byte for byte as on the old image) plus the 25th
+      # in the session list: without it, OpenStates' session check stops every MP scrape once
+      # cnmileg.net lists 25. Stays on GitHub's runner.
+      # Stage 1 of the fix on Ida 2026-12-31 (on the old image): the same 368 bills; only
+      # `documents` differ (106 committee reports on 85 bills). The committee-reports part then ran
+      # clean on the old image from 2027-01-01 (run 53085018538).
+      # Moved to this image on the apply date below, from sha256:d7cdc79b… (eb7fcdccb + the fix),
+      # so the clean days start again from `since`. Tested on Ida 01-01: a full session 24 scrape
+      # matched live field by field (368 bills; only _id and scraped_at differ).
+      # Rollback: restore the whole old `patch:` block (fork_branch fix/mp-committee-reports,
+      # fix_commit b05f6e178…, base_upstream 1945e4427…) along with the old digest
+      # sha256:d7cdc79b…, which still resolves, and set `since` to the rollback day. It works only
+      # while cnmileg.net doesn't list 25.
+      # The session-list part has no issue or PR of ours yet: our own issue comes after 3 clean
+      # days (rules).
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:223146210f46915c1c8c2bb2a295c08d05719a139488fee645aa402269f53381
       patch:
         stage: running-patched
         fixes: adds each bill's House and Senate committee reports, with links to their PDFs, to
-          the bill's documents
-        fork_branch: tamara-builds/openstates-scrapers:fix/mp-committee-reports
-        fix_commit: 'b05f6e1781020ac2513f45f1195ddca762b43d21'
-        base_upstream: '1945e4427f2e85d610bc7dc9e74adac886e61002'
+          the bill's documents; adds the 25th Commonwealth Legislature to the session list, so the
+          scrape still passes OpenStates' session check once the site lists it
+        fork_branch: tamara-builds/openstates-scrapers:mp-25-session
+        fix_commit: '8e21442ff6d421791840289c115a6b47f23f5662'
+        base_upstream: '372608d7b02bdf13cf650fd69353f4773ae62afd'
         since: '2027-01-01'
     old_repos:
       status: history

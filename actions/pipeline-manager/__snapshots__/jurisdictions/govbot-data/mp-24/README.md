@@ -30,9 +30,9 @@ The documents as the states sent them (PDFs and web pages), and the text read fr
 
 **This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until OpenStates releases the fix.
 
-- **The fix:** Adds each bill's House and Senate committee reports, with links to their PDFs, to the bill's documents.
-- **Its code:** [`tamara-builds/openstates-scrapers` commit `b05f6e178`](https://github.com/tamara-builds/openstates-scrapers/commit/b05f6e1781020ac2513f45f1195ddca762b43d21) on branch [`fix/mp-committee-reports`](https://github.com/tamara-builds/openstates-scrapers/tree/fix/mp-committee-reports), built on OpenStates' [`1945e4427`](https://github.com/openstates/openstates-scrapers/commit/1945e4427f2e85d610bc7dc9e74adac886e61002).
-- **The image:** `ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:d7cdc79bd32ff9a5dc03cb7a3a98f9b77a3a5b5f843acd8764b3b158fd429e63`
+- **The fix:** Adds each bill's House and Senate committee reports, with links to their PDFs, to the bill's documents; adds the 25th Commonwealth Legislature to the session list, so the scrape still passes OpenStates' session check once the site lists it.
+- **Its code:** [`tamara-builds/openstates-scrapers` commit `8e21442ff`](https://github.com/tamara-builds/openstates-scrapers/commit/8e21442ff6d421791840289c115a6b47f23f5662) on branch [`mp-25-session`](https://github.com/tamara-builds/openstates-scrapers/tree/mp-25-session), built on OpenStates' [`372608d7b`](https://github.com/openstates/openstates-scrapers/commit/372608d7b02bdf13cf650fd69353f4773ae62afd).
+- **The image:** `ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:223146210f46915c1c8c2bb2a295c08d05719a139488fee645aa402269f53381`
 - **At OpenStates:** not sent yet. This session goes back to OpenStates' own image once the fix is merged and released.
 
 Sources, dates and known gaps: [PROVENANCE.md](PROVENANCE.md).
