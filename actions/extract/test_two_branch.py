@@ -14,6 +14,7 @@ import time
 from datetime import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -333,6 +334,60 @@ class SaveScript(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("0 bills still marked unavailable (file removed)", r.stdout)
         self.assertNotIn(".extraction_unavailable.json", self.repo.tree("main"))
+
+    def mark(self, where, bill, checked_at):
+        md = where / BILLS / bill / "metadata.json"
+        data = json.loads(md.read_text())
+        data["_processing"] = {"text_extraction_unavailable": {"reason": "dead_link", "checked_at": checked_at}}
+        return {f"{BILLS}/{bill}/metadata.json": json.dumps(data, indent=2)}
+
+    def pushed_list(self):
+        return [e["bill_id"] for e in json.loads(self.repo.show("main", ".extraction_unavailable.json"))]
+
+    def test_the_list_follows_a_mark_the_merge_with_main_brings(self):
+        # main moved on the server with a mark of its own (another run's), in a file this run didn't touch
+        self.scraper_writes(self.mark(self.repo.checkout("other"), "HB1", "2027-01-04T00:00:00Z"))
+        for path, text in self.mark(self.ws, "HB2", "2027-01-05T00:00:00Z").items():
+            write(self.ws / path, text)
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.pushed_list(), ["HB1", "HB2"])
+        self.assertIn("Extract: rebuild .extraction_unavailable.json after merging main",
+                      git(self.repo.bare, "log", "-1", "--format=%s", "main"))
+
+    def test_a_conflict_on_the_list_itself_is_resolved_by_rebuilding_it(self):
+        other = self.repo.checkout("other")
+        theirs = self.mark(other, "HB1", "2027-01-04T00:00:00Z")
+        theirs[".extraction_unavailable.json"] = json.dumps([{"bill_id": "HB1", "note": "their list"}]) + "\n"
+        self.scraper_writes(theirs)
+        for path, text in self.mark(self.ws, "HB2", "2027-01-05T00:00:00Z").items():
+            write(self.ws / path, text)
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("main changed on the server with conflicts", r.stdout)
+        self.assertEqual(self.pushed_list(), ["HB1", "HB2"])
+        self.assertNotIn(b"their list", self.repo.show("main", ".extraction_unavailable.json"))
+
+    def test_a_conflict_on_the_list_with_a_failed_rebuild_still_commits_a_list_that_parses(self):
+        other = self.repo.checkout("other")
+        theirs = self.mark(other, "HB1", "2027-01-04T00:00:00Z")
+        theirs[".extraction_unavailable.json"] = json.dumps([{"bill_id": "HB1", "note": "their list"}]) + "\n"
+        self.scraper_writes(theirs)
+        for path, text in self.mark(self.ws, "HB2", "2027-01-05T00:00:00Z").items():
+            write(self.ws / path, text)
+        ours = [{"bill_id": "HB2", "note": "our list"}]  # as an earlier checkpoint of this run wrote it
+        write(self.ws / ".extraction_unavailable.json", json.dumps(ours) + "\n")
+        # a python3 whose list rebuild fails (killed, a full disk); everything else runs as usual
+        real = shutil.which("python3")
+        fake = self.root / "bin" / "python3"
+        write(fake, f'#!/bin/sh\ncase "$1" in *unavailable_list.py) exit 1 ;; esac\nexec "{real}" "$@"\n')
+        fake.chmod(0o755)
+        r = save(self.ws, self.view.git_dir, PATH=f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("main changed on the server with conflicts", r.stdout)
+        self.assertIn("::warning::couldn't rebuild .extraction_unavailable.json", r.stdout)
+        listed = json.loads(self.repo.show("main", ".extraction_unavailable.json"))  # parses: no conflict markers
+        self.assertIn(listed, ([{"bill_id": "HB1", "note": "their list"}], ours))  # one side: stale but valid
 
     def test_a_bill_deleted_on_main_stays_deleted(self):
         # a modify/delete conflict used to leave the merge open, and the next save brought

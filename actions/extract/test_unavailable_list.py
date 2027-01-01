@@ -9,6 +9,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from utils import unavailable_list as U
@@ -57,6 +58,24 @@ class UnavailableList(unittest.TestCase):
         self.assertEqual(U.write(self.repo), (1, True))
         self.assertEqual([e["bill_id"] for e in self.listed()], ["HB24-1"])
 
+    def test_rewriting_the_list_leaves_no_temporary_file(self):
+        self.bill("HB24-1", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"})
+        U.write(self.repo)
+        self.bill("HB24-2", {"reason": "dead_link", "checked_at": "2026-12-31T02:00:00Z"})
+        self.assertEqual(U.write(self.repo), (2, True))
+        self.assertEqual(sorted(p.name for p in self.repo.iterdir()), sorted(["country:us", U.FILE]))
+
+    def test_a_write_that_fails_keeps_the_old_list_and_leaves_no_temporary_file(self):
+        self.bill("HB24-1", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"})
+        U.write(self.repo)
+        before = (self.repo / U.FILE).read_bytes()
+        self.bill("HB24-2", {"reason": "dead_link", "checked_at": "2026-12-31T02:00:00Z"})
+        with mock.patch.object(U.os, "replace", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                U.write(self.repo)
+        self.assertEqual((self.repo / U.FILE).read_bytes(), before)
+        self.assertEqual(sorted(p.name for p in self.repo.iterdir()), sorted(["country:us", U.FILE]))
+
     def test_paths_are_relative_to_the_repo(self):
         self.bill("HB24-1", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"})
         U.write(self.repo)
@@ -98,6 +117,13 @@ class UnavailableList(unittest.TestCase):
         self.bill("HB24-3", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"}, good="not a time")
         self.assertEqual(U.write(self.repo), (2, False))
         self.assertEqual([e["bill_id"] for e in self.listed()], ["HB24-1", "HB24-3"])
+
+    def test_a_stamp_that_isnt_a_string_doesnt_stop_the_rebuild(self):
+        self.bill("HB24-1", {"reason": "dead_link", "checked_at": 5})  # hand-edited data
+        self.bill("HB24-2", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"}, good=["2027-01-01"])
+        self.bill("HB24-3", {"reason": "dead_link", "checked_at": 5}, good="2026-12-28T02:00:00Z")
+        self.assertEqual(U.write(self.repo), (2, False))  # no good stamp to go by: still listed; with one: stale
+        self.assertEqual([e["bill_id"] for e in self.listed()], ["HB24-1", "HB24-2"])
 
     def test_a_file_it_cant_read_is_skipped_with_a_warning_and_the_rest_listed(self):
         self.bill("HB24-1", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"})

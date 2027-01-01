@@ -300,7 +300,7 @@ class TwoBranch:
                     self.marks[token] += 1
                     print(f"   ❌ {bill}: its rebuild failed; its old substance.jsonl stays, and it isn't rebuilt "
                           "again for this token")
-                    _set_processing(metadata_file, **{REBUILD_FAILED_KEY: self.token_for(metadata_file)})
+                    _set_processing(metadata_file, **{REBUILD_FAILED_KEY: token})
                     self.rebuild_failed.append((bill, str(one)))
 
     def control_bills(self, bill: str):
