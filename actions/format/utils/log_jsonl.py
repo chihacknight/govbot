@@ -8,6 +8,12 @@ never edited, reordered or removed. So `git diff` of a night's commit lists
 exactly the bills with new activity, and the added lines are exactly the new
 entries.
 
+The one exception: a one-time relabel of renamed vote keys
+(relabel_vote_keys.py), in vote logs only, one commit per repo, listed in
+.windycivi/relabels/, changes dedupe_key and id on the renamed votes' lines;
+line order and first_seen are unchanged. A reader diffing for new lines should
+skip a relabel commit.
+
 Before this, every action and vote was its own file under bills/{id}/logs/,
 plus a symlink to it under sessions/{session}/logs/. `convert_repo()` folds that
 old layout into this one.

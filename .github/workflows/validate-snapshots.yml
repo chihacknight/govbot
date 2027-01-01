@@ -363,7 +363,7 @@ jobs:
           # (utils/process_utils.py imports it); version as in Pipfile.
           pip install jsonschema click==8.1.7
 
-      - name: Log writer, backfill, nightly bill and event tests
+      - name: Log writer, backfill, nightly bill, event and relabel tests
         run: |
           cd actions/format
           python3 test_log_jsonl.py
@@ -371,6 +371,7 @@ jobs:
           python3 test_backfill_logs.py
           python3 test_bill_nightly.py
           python3 test_events.py
+          python3 test_relabel_vote_keys.py
 
       - name: commit_and_push.sh never commits conflict markers (offline, git repos)
         run: bash actions/format/test_commit_and_push.sh
