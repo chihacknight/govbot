@@ -2120,8 +2120,8 @@ class VoteKeyRenames(unittest.TestCase):
         cases = [(good + "{not json\n", None, ".windycivi/vote_key_renames.jsonl line 2: not JSON"),
                  ("[1]\n", None, ".windycivi/vote_key_renames.jsonl line 1: not a JSON object"),
                  (self.jsonl([self.pair(1, old_key=None)]), None, "line 1: no old_key"),
-                 (self.jsonl([self.pair(1, night="yesterday")]), None, "unreadable night 'yesterday'"),
-                 (self.jsonl([self.pair(1, vote="maybe")]), None, "unknown vote 'maybe'"),
+                 (self.jsonl([self.pair(1, night="yesterday")]), None, "unreadable night `'yesterday'`"),
+                 (self.jsonl([self.pair(1, vote="maybe")]), None, "unknown vote `'maybe'`"),
                  (self.jsonl([{k: v for k, v in self.pair(1).items() if k != "vote"}]), None, "line 1: no vote"),
                  (good, {"2027-01-05-vote-keys-abc1234.jsonl": '{"path": "x"}\n'},
                   ".windycivi/relabels/2027-01-05-vote-keys-abc1234.jsonl line 1: no old_key, new_key")]
@@ -2202,17 +2202,35 @@ class VoteKeyRenames(unittest.TestCase):
     def test_review_687_nothing_escapes_and_nothing_long_is_echoed(self):
         cases = [(self.jsonl([self.pair(1, night="0001-01-01T00:00:00+01:00")]), "line 1: unreadable night"),  # Overflow
                  ("[" * 100000 + "\n", "RecursionError reading it"),
-                 (self.jsonl([self.pair(1, rule="@everyone")]), "line 1: unknown rule '@everyone'"),
+                 (self.jsonl([self.pair(1, rule="@everyone")]), "line 1: unknown rule `'@everyone'`"),
                  (self.jsonl([self.pair(1, rule="[x](https://example)")]), "line 1: unknown rule"),
-                 (self.jsonl([self.pair(1), self.pair(2, rule="x" * 100000)]), "line 2: unknown rule 'xxx"),
-                 (self.jsonl([self.pair(1, vote="v" * 100000)]), "line 1: unknown vote 'vvv"),
-                 (self.jsonl([self.pair(1, night="n" * 100000)]), "line 1: unreadable night 'nnn")]
+                 (self.jsonl([self.pair(1), self.pair(2, rule="x" * 100000)]), "line 2: unknown rule `'xxx"),
+                 (self.jsonl([self.pair(1, vote="v" * 100000)]), "line 1: unknown vote `'vvv"),
+                 (self.jsonl([self.pair(1, night="n" * 100000)]), "line 1: unreadable night `'nnn"),
+                 # a mention or markdown in any field the error shows: inert, and a backtick can't close the span
+                 (self.jsonl([self.pair(1, vote="@someone")]), "line 1: unknown vote `'@someone'`"),
+                 (self.jsonl([self.pair(1, night="`@someone` [x](https://e)")]),
+                  "line 1: unreadable night `'@someone [x](https://e)'`")]
+        import re
         for text, why in cases:
             vk, errors, _ = self.fetched(text)
             self.assertIsNone(vk, why)
             self.assertEqual(len(errors), 1, why)
             self.assertIn(why, errors[0])
             self.assertLess(len(errors[0]), 200, why)
+            # As posted: every "@" (and link) is inside a code span, none bare
+            _, rep = audit([self.nj(None, runs_end="2026-12-10T05:00:00", errors=errors)])
+            line = next(x for x in render.daily_log(rep).split("\n") if x.startswith("**Couldn't read:**"))
+            self.assertIn(errors[0], line)
+            bare = re.sub(r"`[^`]*`", "", line)
+            self.assertNotIn("@", bare, line)
+            self.assertNotIn("](", bare, line)
+        # A misnamed manifest's name (the other data-repo value in "Couldn't read") is inert too
+        m = {"@someone [x](https://e).jsonl": "", "`@a`.jsonl": ""}
+        named = self.fetched_errors(self.jsonl([self.pair(1)]), m)
+        self.assertEqual(len(named), 2)
+        for e in named:
+            self.assertNotIn("@", re.sub(r"`[^`]*`", "", e), e)
 
     def test_review_687_misnamed_manifest_is_named_and_too_many_are_refused(self):
         import fetch
@@ -2223,7 +2241,7 @@ class VoteKeyRenames(unittest.TestCase):
         self.assertEqual(vk["pending"], {self.NIGHT: {"added_day": 1}})  # the misnamed file relabels nothing
         r_errors = self.fetched_errors(self.jsonl([p]), m)
         self.assertEqual([e for e in r_errors if e.startswith(fetch.RELABELS_NOTE)],
-                         ["vote-key relabels: .windycivi/relabels/'relabel-nj.jsonl' not read (a manifest is named "
+                         ["vote-key relabels: .windycivi/relabels/`'relabel-nj.jsonl'` not read (a manifest is named "
                           "<YYYY-MM-DD>-vote-keys-<commit7>.jsonl), so it relabels nothing"])
         many = {f"2027-01-05-vote-keys-{n:07x}.jsonl": "" for n in range(fetch.MAX_MANIFESTS + 1)}
         vk, errors, calls = self.fetched(self.jsonl([p]), many)

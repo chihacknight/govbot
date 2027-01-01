@@ -183,9 +183,11 @@ RENAME_VOTES = ("identical", "differs", "ambiguous")
 
 
 def _cap(value, n=40):
-    """A value from a data repo, as an error line shows it: its repr, cut to n characters."""
-    text = repr(value)
-    return text if len(text) <= n else text[:n] + "…"
+    """A value from a data repo, as an error line shows it: its repr without backticks, cut to n characters, inside
+    backticks, so a mention ("@someone"), a link or other markdown in it is inert in a GitHub comment or Slack. Every
+    data-repo value that reaches "Couldn't read" goes through it."""
+    text = repr(value).replace("`", "")
+    return f"`{text if len(text) <= n else text[:n] + '…'}`"
 
 
 def _jsonl(text, where, fields):
