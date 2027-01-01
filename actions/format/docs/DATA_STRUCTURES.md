@@ -285,14 +285,18 @@ The primary data structure for all bills. Includes all bill information plus pro
 ## 📝 Action and vote logs (`action_logs.jsonl`, `vote_event_logs.jsonl`)
 
 Every night's scrape is the whole dataset. These two files, one pair per bill, mark
-what is **new**: each action or roll call is appended once, the first night the
-pipeline sees it. They are **append-only**: lines are never edited, reordered or
+what is **new**: each action or roll call is appended the first night the pipeline
+sees it, and again only as a correction (a reworded action, a wording the source went
+back to, a changed vote: below). They are **append-only**: lines are never edited, reordered or
 removed. So:
 
 - `git diff` of a night's commit lists exactly the bills with new activity, and the
   added lines are exactly the new entries.
-- The last lines of a file are the newest activity on that bill.
-- "What's new since yesterday" = lines whose `first_seen` is after yesterday.
+- The last line per `id` is its current wording; a later line of an action id is a
+  rewording or a wording the source went back to.
+- "What's new since yesterday" = ids whose first line's `first_seen` is after yesterday
+  (votes: any line's, since a correction is news). A later line of an action id is a
+  rewording or a wording the source went back to, not a new action.
 
 Written by `actions/format/utils/log_jsonl.py`; line schemas in
 `actions/format/schemas/action_log.schema.json` and `vote_event_log.schema.json`.
@@ -302,7 +306,7 @@ Written by `actions/format/utils/log_jsonl.py`; line schemas in
 | Field | Meaning |
 |---|---|
 | `id` | Stable id within the file. It is the old per-entry filename minus `.json` (e.g. `20250114T210515Z.classification.introduction.upper`), with a `~<hash>` suffix when two different entries would otherwise share it. |
-| `first_seen` | When the raw scrape that first contained the entry was committed to the scraper repo (ISO 8601). Not the formatter's run time, so a backfill from the raw history gets the right night. `null` for entries converted from the old layout with no record of when they were first seen. |
+| `first_seen` | When the raw scrape that first contained the entry was committed to the scraper repo (ISO 8601); on a line repeating a wording the source went back to, the night it came back. Not the formatter's run time, so a backfill from the raw history gets the right night. `null` for entries converted from the old layout with no record of when they were first seen. |
 | `chamber` | Plain chamber (`upper`, `lower`, `legislature`, `executive`, …) decoded from the `~{"classification": …}` string beside it. `null` when there is none. |
 | `bill_id` | The bill identifier. |
 
@@ -323,7 +327,8 @@ action on purpose so a log line passed around on its own always leads back to th
 
 **Same action:** same `occurred_at`, same description ignoring whitespace (some
 scrapers start emitting line breaks inside descriptions), same `jurisdiction_id`.
-An action already in the file is never written again.
+An action already in the file is written again only when the source goes back to
+its wording (below).
 
 **Reworded actions:** when a scraper rewords an action it already published (MT,
 2026-08-10: "(H) First Reading" → "(H) 1st Reading" on every past bill), the new
@@ -335,6 +340,20 @@ slot by slot. Otherwise the new wording is logged as a new action. No
 text-similarity matching. Readers show the last line per `id` (the current
 wording) with the **first** line's `first_seen`, since a rewording isn't news. An
 `id` repeats only within one date and chamber.
+
+**A wording the source goes back to** is appended again under the same `id`, so the
+last line is the current wording (usa-119 H.J.Res. 223: "… Unanimous Consent." on
+12-22, "… Unanimous Consent. (consideration: CR S6841)" on 12-29, the first wording
+again on 12-31; one Senate action in each of 33 bills). It is written when an action
+already in the file is in tonight's scrape and its `id`'s last line has another
+wording that no file of the bill in tonight's scrape has. The repeated line's
+`first_seen` is the night the wording came back. Both wordings in tonight's scrape
+(in one file, or in two copies of the bill left by a failed scrape) add nothing, so
+a night run twice adds nothing. Don't remove a repeated line as a duplicate: the
+line before it would become the current wording again. A source that switches
+back and forth (A, B, A, B) adds a line every night it switches,
+and the bill counts as changed each time; that's intended, as the log follows the
+source.
 
 **Every bill, every night.** Each bill in the scrape is processed every night, and
 every scraped action is checked against the bill's `action_logs.jsonl` (not against

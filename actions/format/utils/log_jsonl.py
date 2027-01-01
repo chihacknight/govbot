@@ -35,7 +35,8 @@ One line, vote_event_logs.jsonl:
   suffix.
 - `first_seen` is when the scrape that first contained the entry was committed to
   the raw scraper repo, not the formatter's run time, so a backfill from the raw
-  history gets the right date. null when unknown (converted entries we have no
+  history gets the right date; on a line repeating a wording the source went back
+  to, the night it came back. null when unknown (converted entries we have no
   record for).
 - `chamber` is the plain value from the "~{"classification": "lower"}" string
   beside it, for readers that can't decode that.
@@ -311,12 +312,16 @@ def append_actions(
     new_lines: Iterable[dict[str, Any]],
     rewordings: Optional["Rewordings"] = None,
     added: Optional[list[dict[str, Any]]] = None,
+    tonight: Optional[set] = None,
 ) -> int:
     """Append the actions not already in the bill's action_logs.jsonl. Returns how
     many, and puts the appended lines in `added` when given. Pass
     find_rewordings(previous scrape's actions, tonight's) so a reworded action is
-    logged as a correction of the one it rewords (see find_rewordings)."""
-    return _append_actions_at(Path(bill_dir) / ACTION_LOG_FILE, new_lines, rewordings=rewordings, added=added)
+    logged as a correction of the one it rewords (see find_rewordings). `tonight`:
+    the action keys of every file of the bill in tonight's scrape, when it has more
+    than one (see select_new_actions)."""
+    return _append_actions_at(Path(bill_dir) / ACTION_LOG_FILE, new_lines, rewordings=rewordings, added=added,
+                              tonight=tonight)
 
 
 def raw_action_key(action: dict[str, Any]) -> tuple:
@@ -382,12 +387,19 @@ def find_rewordings(previous: Optional[list[dict[str, Any]]], current: list[dict
     return out
 
 
+def latest_keys(lines: Iterable[dict[str, Any]]) -> dict[str, tuple]:
+    """{id: action_key of that id's last line}: the wording readers take as current."""
+    return {line.get("id"): action_key(line.get("action") or {}) for line in lines}
+
+
 def select_new_actions(
     seen: set,
     taken: set,
     new_lines: Iterable[dict[str, Any]],
     rewordings: Optional[Rewordings] = None,
     id_of: Optional[dict[tuple, str]] = None,
+    latest_of: Optional[dict[str, tuple]] = None,
+    tonight: Optional[set] = None,
 ) -> list[dict[str, Any]]:
     """The lines of `new_lines` whose action isn't in `seen` (action_key()s already
     in the file), with ids made unique against `taken`. Updates both sets. The
@@ -395,12 +407,31 @@ def select_new_actions(
 
     A line that `rewordings` pairs with an action already in the file is a
     correction: it takes that action's id (`id_of`: action_key -> id of the
-    file's lines, updated here), and readers show the last line per id."""
+    file's lines, updated here), and readers show the last line per id.
+
+    A flip back (`latest_of`: id -> key of its last line, updated here): an action
+    already in the file whose id's last line has another wording, which tonight's
+    scrape doesn't have, is appended again as a correction with that id. Without
+    this, a wording the source went back to was never logged, and the last line
+    stayed on the middle one (usa-119 H.J.Res. 223, 12-22 -> 12-29 -> 12-31; one
+    Senate action in each of 33 bills). A and B both in tonight's scrape: nothing is added.
+    "Tonight's scrape" is every file of the bill in it (`tonight`: their action_key()s; the
+    keys of `new_lines` are always in it). Two copies of one bill that word an action
+    differently (leftovers of a failed scrape, scrape.sh) would otherwise each see the
+    other's wording as gone, and add a line for both every night."""
     to_add = []
     pairs = rewordings.pairs if rewordings else {}
+    new_lines = list(new_lines)
+    tonight = {action_key(line["action"]) for line in new_lines} | (tonight or set())
     for line in new_lines:
         key = action_key(line["action"])
         if key in seen:
+            old_id = id_of.get(key) if id_of is not None else None
+            latest = latest_of.get(old_id) if latest_of is not None and old_id is not None else None
+            if latest is not None and latest != key and latest not in tonight:
+                line["id"] = old_id  # the source went back to this wording: it is current again
+                latest_of[old_id] = key
+                to_add.append(line)
             continue
         seen.add(key)
         old_id = id_of.get(pairs[key]) if id_of is not None and key in pairs else None
@@ -410,6 +441,8 @@ def select_new_actions(
             _unique_id(line, taken, key)
         if id_of is not None:
             id_of[key] = line["id"]
+        if latest_of is not None:
+            latest_of[line["id"]] = key
         to_add.append(line)
     return to_add
 
@@ -420,12 +453,13 @@ def _append_actions_at(
     keep_order: bool = False,
     rewordings: Optional["Rewordings"] = None,
     added: Optional[list[dict[str, Any]]] = None,
+    tonight: Optional[set] = None,
 ) -> int:
     existing = read_lines(path)
     seen = {action_key(line.get("action") or {}) for line in existing}
     taken = {line.get("id") for line in existing}
     id_of = {action_key(line.get("action") or {}): line.get("id") for line in existing}
-    to_add = select_new_actions(seen, taken, new_lines, rewordings, id_of)
+    to_add = select_new_actions(seen, taken, new_lines, rewordings, id_of, latest_keys(existing), tonight)
     _append(path, to_add, "action", keep_order)
     if added is not None:
         added.extend(to_add)

@@ -149,6 +149,10 @@ class BillGuards:
         # run, set when the bill is first handled tonight (handlers/bill.py), so a second copy of the bill in the
         # same scrape is compared with the same baseline
         self.content_before: dict[str, tuple] = {}
+        # Not a guard either: {bill folder: action keys of all its files in tonight's scrape}, for the bills with
+        # more than one file (handlers/bill.py scrape_action_keys), so a copy's wording isn't taken as gone from the
+        # scrape while another copy has it (log_jsonl.select_new_actions)
+        self.scrape_actions: dict[str, set] = {}
 
     def keep_nonempty(self, bill_key: str, previous: dict[str, Any], data: dict[str, Any]) -> list[str]:
         """Guard (a), in place on `data` (tonight's bill). Returns the fields kept

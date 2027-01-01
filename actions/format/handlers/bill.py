@@ -111,6 +111,24 @@ def _record_new_bill_seen(latest_timestamps: LatestTimestamps) -> None:
     bucket[today] = bucket.get(today, 0) + 1
 
 
+def scrape_action_keys(
+    STATE_ABBR: str, files: list[tuple[str, dict[str, Any]]], DATA_PROCESSED_FOLDER: Path
+) -> dict[str, set]:
+    """{bill folder: raw_action_key()s of all its files in the scrape}, for the bills with
+    more than one file (leftovers of a failed scrape, scrape.sh). Their folder is found the
+    way handle_bill finds it. A file with no session is skipped, as process_and_save skips it."""
+    keys: dict[str, set] = {}
+    count: dict[str, int] = {}
+    for filename, data in files:
+        if ("bill_" not in filename or not isinstance(data, dict) or not data.get("identifier")
+                or not data.get("legislative_session")):
+            continue
+        folder = str(build_bill_path(DATA_PROCESSED_FOLDER, STATE_ABBR, data["legislative_session"], data["identifier"]))
+        count[folder] = count.get(folder, 0) + 1
+        keys.setdefault(folder, set()).update(raw_action_key(a) for a in data.get("actions") or [])
+    return {folder: k for folder, k in keys.items() if count[folder] > 1}
+
+
 def handle_bill(
     STATE_ABBR: str,
     data: dict[str, Any],
@@ -182,6 +200,7 @@ def handle_bill(
             [action_line(a, bill_identifier, sources, session_id, first_seen) for a in actions],
             rewordings=rewordings,
             added=added,
+            tonight=guards.scrape_actions.get(str(save_path)) if guards is not None else None,
         )
 
         # Merge actions: preserve existing _processing fields, add new actions
@@ -244,6 +263,7 @@ def handle_bill(
             logged = append_actions(
                 save_path,
                 [action_line(a, bill_identifier, sources, session_id, first_seen) for a in actions],
+                tonight=guards.scrape_actions.get(str(save_path)) if guards is not None else None,
             )
 
             # Add processing timestamps to all actions

@@ -63,6 +63,22 @@ def route_handler(
         return None
 
 
+def skip_reason(
+    data: dict, SESSION_MAPPING: dict[str, dict[str, str]], expected_session: Optional[str]
+) -> Optional[str]:
+    """The errors folder a scraped file goes to instead of being handled, or None. The nightly
+    loop and its pre-pass (handlers/bill.py scrape_action_keys) both use it, so the pre-pass
+    reads only the files the loop handles."""
+    session = data.get("legislative_session")
+    if not session:
+        return "missing_session"
+    if not SESSION_MAPPING.get(session):
+        return "unknown_session"
+    if expected_session and session != expected_session:
+        return "wrong_session"
+    return None
+
+
 def process_and_save(
     STATE_ABBR: str,
     data: list[tuple[str, dict]],
@@ -83,6 +99,11 @@ def process_and_save(
     pending_votes: dict[Path, list] = {}
     # Guards on tonight's bills (empty fields kept, scraper regressions flagged).
     guards = BillGuards(DATA_NOT_PROCESSED_FOLDER, STATE_ABBR, first_seen)
+    guards.scrape_actions = bill.scrape_action_keys(
+        STATE_ABBR,
+        [(f, d) for f, d in data if skip_reason(d, SESSION_MAPPING, expected_session) is None],
+        DATA_PROCESSED_FOLDER,
+    )
 
     for filename, data in data:
         session = data.get("legislative_session")
@@ -98,29 +119,19 @@ def process_and_save(
             )
             continue
 
-        session_metadata = SESSION_MAPPING.get(session)
-
-        # If session is unknown, skip and record error
-        # Sessions are now fetched automatically via API in ensure_session_mapping()
-        if not session_metadata:
-            record_error_file(
-                DATA_NOT_PROCESSED_FOLDER, "unknown_session", filename, data
-            )
-            continue
-
-        # This repo is meant to hold exactly one session's data (a session pair
-        # from actions/pipeline-manager/jurisdictions.yml). If the scraper repo
-        # feeding this run isn't properly session-scoped, don't silently
-        # create a second sessions/{id}/ folder here — route it to errors
-        # for a human to notice instead.
-        if expected_session and session != expected_session:
+        # An unknown session (sessions are fetched automatically via API in
+        # ensure_session_mapping()) or not this repo's: this repo is meant to hold exactly one
+        # session's data (a session pair from actions/pipeline-manager/jurisdictions.yml). If the
+        # scraper repo feeding this run isn't properly session-scoped, don't silently create a
+        # second sessions/{id}/ folder here — route it to errors for a human to notice instead.
+        reason = skip_reason(data, SESSION_MAPPING, expected_session)
+        if reason == "wrong_session":
             print(
                 f"⚠️ Skipping {filename}, session '{session}' does not match "
                 f"expected session '{expected_session}'"
             )
-            record_error_file(
-                DATA_NOT_PROCESSED_FOLDER, "wrong_session", filename, data
-            )
+        if reason:
+            record_error_file(DATA_NOT_PROCESSED_FOLDER, reason, filename, data)
             continue
 
         result = route_handler(

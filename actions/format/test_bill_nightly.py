@@ -165,6 +165,80 @@ class EveryBillEveryNight(Nights):
         self.assertEqual(log[1]["first_seen"], NIGHTS[1])
         self.assertEqual(self.meta()["actions"][0]["description"], "(H) 1st Reading")
 
+    def test_a_wording_the_source_goes_back_to_is_logged_once_as_current(self):
+        # usa-119 H.J.Res. 223: "Passed Senate ... Consent." (12-22) -> "... Consent. (consideration: CR S6841)"
+        # (12-29) -> the first wording again (12-31). Readers take the last line per id, which stayed on the
+        # middle wording: the flip back was never logged, since its wording was already in the file.
+        a, b = "Passed Senate without amendment by Unanimous Consent.", \
+            "Passed Senate without amendment by Unanimous Consent. (consideration: CR S6841)"
+        self.night(bill(actions=[action(a)]))
+        self.night(bill(actions=[action(b)]))
+        self.night(bill(actions=[action(a)]))
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], [a, b, a])
+        self.assertEqual(len({l["id"] for l in log}), 1)  # one action, corrected twice
+        self.assertEqual(log[2]["first_seen"], NIGHTS[2])
+        before = self.snapshot()
+        self.night(bill(actions=[action(a)]))  # and then nothing more
+        self.assertEqual([l["action"]["description"] for l in self.log()], [a, b, a])
+        self.assertEqual(
+            {k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")},
+            {k: v for k, v in before.items() if k.endswith(".jsonl")})
+
+    def test_both_wordings_in_tonights_scrape_add_nothing(self):
+        # The last line's wording is still in the scrape, so it stays current: nothing to correct.
+        self.night(bill(actions=[action("(H) First Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        self.night(bill(actions=[action("(H) First Reading"), action("(H) 1st Reading")]))
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["(H) First Reading", "(H) 1st Reading"])
+
+    def two_copies(self, new_first):
+        # Sartaj's review of #662, 1: two copies of one bill in each scrape (leftovers of a failed scrape) that word
+        # an action differently. Each copy saw the other's wording as gone from the scrape, so every night added a
+        # line for both, and the log could end on the old wording. Tonight's scrape is every file of the bill.
+        old, new = "(H) First Reading", "(H) 1st Reading"
+        self.night(bill(actions=[action(old)]))
+        copies = [bill(actions=[action(new)]), bill(actions=[action(old)])]
+        copies = copies if new_first else copies[::-1]
+        self.night(*copies)  # the new wording: one correction
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], [old, new])
+        self.assertEqual(log[0]["id"], log[1]["id"])
+        before = {k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")}
+        self.night(*copies)
+        self.night(*copies)
+        self.assertEqual({k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")}, before)  # nothing more
+
+    def test_two_copies_that_word_an_action_differently_add_nothing_after_the_first_night(self):
+        self.two_copies(new_first=True)
+
+    def test_two_copies_in_the_other_order_too(self):
+        self.two_copies(new_first=False)
+
+    def test_a_bill_with_a_null_session_is_filed_and_the_others_are_written(self):
+        # Sartaj's review of e1d1e7b9f: scrape_action_keys read every file before the session check, so one bill
+        # with "legislative_session": null raised TypeError before any bill was written
+        self.night(bill("HB70", legislative_session=None), bill())
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["Introduced"])
+        self.assertFalse(self.bill_dir("HB70").exists())
+        self.assertTrue(any((self.errors / "missing_session").iterdir()))
+
+    def test_a_file_the_loop_sets_aside_isnt_read_before_it(self):
+        # review of ff1841ecf, 3: the pre-pass read files the loop files away (a session not in the mapping, or not
+        # the expected one), so a malformed one (actions that aren't objects) stopped the night before any bill
+        self.night(bill("HB70", legislative_session="1999", actions=["not an action"]), bill())
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["Introduced"])
+        self.assertTrue(any((self.errors / "unknown_session").iterdir()))
+
+    def test_a_plain_rewording_is_logged_as_before(self):
+        # A -> B (no flip back): one correction, as before this change, and nothing more on the next night.
+        self.night(bill(actions=[action("(H) First Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], ["(H) First Reading", "(H) 1st Reading"])
+        self.assertEqual(log[0]["id"], log[1]["id"])
+
     def test_rewording_already_in_the_log_keeps_its_stamp(self):
         # WY HB0144: the backfill logged the rewording; metadata.json still had the
         # old wording. Tonight it takes the new wording and keeps the old stamp.
