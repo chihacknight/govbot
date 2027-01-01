@@ -211,6 +211,8 @@ runs:
                     # next run). No repo ran this layout on 2027-01-01: seed and the fresh-repo tool write the
                     # two-branch marker (.windycivi/layout), so only a repo with no marker falls back to it. Fix
                     # this before any repo uses the old layout again (two-branch: scripts/save.sh resolve).
+                    # Also: .extraction_unavailable.json isn't rebuilt after the merge here, so a conflict on it
+                    # would be committed with its conflict markers by the `git add -A` below.
                     # For each conflicted metadata.json: preserve our _processing object
                     for file in $CONFLICTED_FILES; do
                       echo "  Resolving conflict in: $file"
@@ -496,12 +498,7 @@ runs:
             # Find all conflicted metadata.json files
             CONFLICTED_FILES=$(git diff --name-only --diff-filter=U | grep metadata.json || true)
 
-            # KNOWN BUG, old layout only (this resolver and the retry below it): it reads and writes
-            # `.metadata._processing`, but `_processing` is top-level in metadata.json, so on a conflict it
-            # takes theirs and extract's stamps and unavailable marks are lost (the bill is extracted again
-            # next run). No repo ran this layout on 2027-01-01: seed and the fresh-repo tool write the
-            # two-branch marker (.windycivi/layout), so only a repo with no marker falls back to it. Fix
-            # this before any repo uses the old layout again (two-branch: scripts/save.sh resolve).
+            # KNOWN BUG, old layout only: see the note above the auto-commit resolver in "Extract Text from PDFs and XMLs".
             # For each conflicted metadata.json: preserve our _processing object
             for file in $CONFLICTED_FILES; do
               echo "  Resolving conflict in: $file"

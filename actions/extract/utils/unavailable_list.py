@@ -104,10 +104,15 @@ def write(repo: Path) -> tuple[int, bool]:
         return 0, existed
     text = json.dumps(entries, indent=2, ensure_ascii=False) + "\n"
     if not existed or target.read_bytes() != text.encode("utf-8"):
-        # Written beside it and moved in: a run killed or a disk full midway leaves the old list, never half a new one
+        # Written beside it and moved in: a run killed or a disk full midway leaves the old list, never half a new
+        # one, and a write that fails takes its .tmp away (the old layout's `git add -A` would commit it)
         tmp = target.with_name(target.name + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, target)
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, target)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
     return len(entries), existed
 
 
