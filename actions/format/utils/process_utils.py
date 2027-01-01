@@ -83,6 +83,7 @@ def process_and_save(
     pending_votes: dict[Path, list] = {}
     # Guards on tonight's bills (empty fields kept, scraper regressions flagged).
     guards = BillGuards(DATA_NOT_PROCESSED_FOLDER, STATE_ABBR, first_seen)
+    guards.scrape_actions = bill.scrape_action_keys(STATE_ABBR, data, DATA_PROCESSED_FOLDER)
 
     for filename, data in data:
         session = data.get("legislative_session")

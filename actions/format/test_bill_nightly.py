@@ -192,6 +192,29 @@ class EveryBillEveryNight(Nights):
         self.night(bill(actions=[action("(H) First Reading"), action("(H) 1st Reading")]))
         self.assertEqual([l["action"]["description"] for l in self.log()], ["(H) First Reading", "(H) 1st Reading"])
 
+    def two_copies(self, new_first):
+        # Sartaj's review of #662, 1: two copies of one bill in each scrape (leftovers of a failed scrape) that word
+        # an action differently. Each copy saw the other's wording as gone from the scrape, so every night added a
+        # line for both, and the log could end on the old wording. Tonight's scrape is every file of the bill.
+        old, new = "(H) First Reading", "(H) 1st Reading"
+        self.night(bill(actions=[action(old)]))
+        copies = [bill(actions=[action(new)]), bill(actions=[action(old)])]
+        copies = copies if new_first else copies[::-1]
+        self.night(*copies)  # the new wording: one correction
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], [old, new])
+        self.assertEqual(log[0]["id"], log[1]["id"])
+        before = {k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")}
+        self.night(*copies)
+        self.night(*copies)
+        self.assertEqual({k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")}, before)  # nothing more
+
+    def test_two_copies_that_word_an_action_differently_add_nothing_after_the_first_night(self):
+        self.two_copies(new_first=True)
+
+    def test_two_copies_in_the_other_order_too(self):
+        self.two_copies(new_first=False)
+
     def test_a_plain_rewording_is_logged_as_before(self):
         # A -> B (no flip back): one correction, as before this change, and nothing more on the next night.
         self.night(bill(actions=[action("(H) First Reading")]))

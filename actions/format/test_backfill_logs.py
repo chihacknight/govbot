@@ -42,17 +42,53 @@ def lines(path):
     return [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
 
 
-class BackfillTest(unittest.TestCase):
-    def setUp(self):
+class Replays(unittest.TestCase):
+    """A data repo with these bill folders and an empty raw repo; no tests of its own."""
+
+    def make(self, *folders):
         self._tmp = tempfile.TemporaryDirectory()
         root = Path(self._tmp.name)
         self.raw, self.repo, self.reports = root / "raw", root / "repo", root / "reports"
         self.bills = self.repo / "country:us" / "state:zz" / "sessions" / "2026" / "bills"
-        for b in ("SB1", "SB2"):
+        for b in folders:
             (self.bills / b).mkdir(parents=True)
             (self.bills / b / "metadata.json").write_text("{}")
         self.raw.mkdir()
         self.git("init", "-q")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def git(self, *args, env_date=None):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        if env_date:
+            env.update(GIT_AUTHOR_DATE=env_date, GIT_COMMITTER_DATE=env_date)
+        subprocess.run(["git", "-C", str(self.raw), *args], check=True, env=env)
+
+    def commit_scrape(self, night, records, names=None):
+        """One scrape. `names`: the files' names, in the records' order (default: random, as OpenStates')."""
+        data = self.raw / "_data" / "zz"
+        if data.exists():
+            for f in data.iterdir():
+                f.unlink()
+        data.mkdir(parents=True, exist_ok=True)
+        for n, r in enumerate(records):
+            kind = "vote_event" if "motion_text" in r else "bill"
+            name = names[n] if names else f"{kind}_{uuid.uuid4()}.json"
+            (data / name).write_text(json.dumps(r))
+        (data / "jurisdiction_x.json").write_text("{}")
+        self.git("add", "-A")
+        self.git("commit", "-qm", f"scrape {night}", env_date=night)
+
+    def run_backfill(self, *extra):
+        return subprocess.run([sys.executable, str(HERE / "backfill_logs.py"), str(self.repo), str(self.raw),
+                               "--report-dir", str(self.reports), *extra], capture_output=True, text=True, cwd=HERE)
+
+
+class BackfillTest(Replays):
+    def setUp(self):
+        self.make("SB1", "SB2")
         intro = ("Introduced", "2026-01-02")
         nights = [
             [bill("SB 1", [intro]), vote("SB 1", 20, 10)],
@@ -72,33 +108,6 @@ class BackfillTest(unittest.TestCase):
         (self.raw / "README.md").write_text("x")
         self.git("add", "-A")
         self.git("commit", "-qm", "template", env_date=NIGHTS[-1])
-
-    def tearDown(self):
-        self._tmp.cleanup()
-
-    def git(self, *args, env_date=None):
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
-                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
-        if env_date:
-            env.update(GIT_AUTHOR_DATE=env_date, GIT_COMMITTER_DATE=env_date)
-        subprocess.run(["git", "-C", str(self.raw), *args], check=True, env=env)
-
-    def commit_scrape(self, night, records):
-        data = self.raw / "_data" / "zz"
-        if data.exists():
-            for f in data.iterdir():
-                f.unlink()
-        data.mkdir(parents=True, exist_ok=True)
-        for r in records:
-            kind = "vote_event" if "motion_text" in r else "bill"
-            (data / f"{kind}_{uuid.uuid4()}.json").write_text(json.dumps(r))
-        (data / "jurisdiction_x.json").write_text("{}")
-        self.git("add", "-A")
-        self.git("commit", "-qm", f"scrape {night}", env_date=night)
-
-    def run_backfill(self, *extra):
-        return subprocess.run([sys.executable, str(HERE / "backfill_logs.py"), str(self.repo), str(self.raw),
-                               "--report-dir", str(self.reports), *extra], capture_output=True, text=True, cwd=HERE)
 
     def test_replay(self):
         done = self.run_backfill()
@@ -159,19 +168,12 @@ class BackfillTest(unittest.TestCase):
 
 
 
-class BackfillFlipBackTest(BackfillTest):
+class BackfillFlipBackTest(Replays):
     """The backfill uses the nightly writer's rule: a wording the source goes back to is logged once as a
     correction (A -> B -> A -> A gives three lines, one id), as the nightly writer does (test_bill_nightly)."""
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        root = Path(self._tmp.name)
-        self.raw, self.repo, self.reports = root / "raw", root / "repo", root / "reports"
-        self.bills = self.repo / "country:us" / "state:zz" / "sessions" / "2026" / "bills"
-        (self.bills / "SB1").mkdir(parents=True)
-        (self.bills / "SB1" / "metadata.json").write_text("{}")
-        self.raw.mkdir()
-        self.git("init", "-q")
+        self.make("SB1")
         a, b = ("Passed Senate.", "2026-01-04"), ("Passed Senate. (CR S6841)", "2026-01-04")
         for night, wording in zip(NIGHTS, (a, b, a, a)):
             self.commit_scrape(night, [bill("SB 1", [wording])])
@@ -187,10 +189,31 @@ class BackfillFlipBackTest(BackfillTest):
         report = json.loads((self.reports / "log_backfill-zz.json").read_text())
         self.assertEqual(report["action_corrections"], 2)
 
-    # The parent's other tests are about its own scrapes.
-    test_votes_are_checked_one_scrape_at_a_time = None
-    test_refuses_repo_with_logs_and_no_cursor = None
-    test_dry_run_writes_nothing = None
+
+class BackfillTwoCopiesTest(Replays):
+    """Sartaj's review of #662, 1: two copies of one bill in each scrape that word an action differently. A scrape
+    is every file of the bill in it, as in the nightly writer: the new wording is one correction, then nothing."""
+
+    def setUp(self):
+        self.make("SB1")
+        self.old, self.new = ("Passed Senate.", "2026-01-04"), ("Passed Senate. (CR S6841)", "2026-01-04")
+
+    def replay(self, copies):
+        self.commit_scrape(NIGHTS[0], [bill("SB 1", [self.old])])
+        for n, night in enumerate(NIGHTS[1:]):  # three nights with both copies, read in this order
+            self.commit_scrape(night, copies, [f"bill_{n}a.json", f"bill_{n}b.json"])
+        done = self.run_backfill()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        acts = lines(self.bills / "SB1" / "action_logs.jsonl")
+        self.assertEqual([(a["action"]["description"], when(a["first_seen"])) for a in acts],
+                         [(self.old[0], when(NIGHTS[0])), (self.new[0], when(NIGHTS[1]))])
+        self.assertEqual(len({a["id"] for a in acts}), 1)
+
+    def test_the_new_copy_read_first(self):
+        self.replay([bill("SB 1", [self.new]), bill("SB 1", [self.old])])
+
+    def test_the_old_copy_read_first(self):
+        self.replay([bill("SB 1", [self.old]), bill("SB 1", [self.new])])
 
 if __name__ == "__main__":
     unittest.main()

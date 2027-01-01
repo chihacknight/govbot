@@ -191,9 +191,11 @@ class Replay:
         return log
 
     def wants(self, blob: str) -> bool:
-        """Whether a bill file could add anything. A bill blob replayed before adds
-        no action, and is skipped when it is also its bill's latest version (so the
-        "previous scrape" find_rewordings() needs stays right)."""
+        """Whether a bill file could add anything. A bill blob replayed before is
+        skipped when it is also its bill's latest version: its wordings are in the log
+        and the log already follows it (and the "previous scrape" find_rewordings()
+        needs stays right). One that isn't the latest can still add a line: a wording
+        the source went back to (log_jsonl.select_new_actions)."""
         key = bytes.fromhex(blob)
         if key not in self.bill_blobs_done:
             return True
@@ -213,14 +215,43 @@ class Replay:
                 self.unreadable_examples.append({"scrape": first_seen, "file": name, "bytes": len(raw), "error": str(e)})
             return None
 
-    def apply_bill_file(self, blob: str, name: str, raw: bytes, first_seen: str) -> None:
-        data = self.parse(name, raw, first_seen)
-        log = self.apply_bill(data, first_seen) if data is not None else None
+    def apply_bill_file(self, blob: str, data: Optional[dict[str, Any]], first_seen: str,
+                        tonight: Optional[dict[Path, set]] = None) -> None:
+        """One bill file, already parsed (None: it isn't valid JSON)."""
+        log = self.apply_bill(data, first_seen, tonight) if data is not None else None
         self.bill_blobs_done[bytes.fromhex(blob)] = log.dir if log is not None else None
         if log is not None:
             log.prev_blob = bytes.fromhex(blob)
 
-    def apply_bill(self, data: dict[str, Any], first_seen: str) -> Optional[BillLog]:
+    def scrape_keys(self, bill_files: list[tuple[str, str]], parsed: dict[str, Optional[dict[str, Any]]],
+                    blobs: "Blobs") -> dict[Path, set]:
+        """{bill folder: action keys of all its files in this scrape}, for the bills with more
+        than one file, as the nightly writer passes them (handlers/bill.py scrape_action_keys). A
+        file not in `parsed` was replayed before: its folder is known, and it is read again only
+        when its bill has another file tonight."""
+        by_dir: dict[Path, dict[str, Optional[dict[str, Any]]]] = {}
+        for blob, _name in bill_files:
+            if blob in parsed:
+                data = parsed[blob]
+                if data is None or not data.get("identifier") or not data.get("legislative_session"):
+                    continue
+                bill_dir = build_bill_path(self.repo, self.state, data["legislative_session"], data["identifier"])
+            else:
+                bill_dir, data = self.bill_blobs_done.get(bytes.fromhex(blob)), None
+            if bill_dir is not None:
+                by_dir.setdefault(bill_dir, {})[blob] = data
+        out: dict[Path, set] = {}
+        for bill_dir, files in by_dir.items():
+            if len(files) < 2:
+                continue
+            unread = sorted(b for b, d in files.items() if d is None)
+            for blob, raw in blobs.read_many(unread) if unread else ():
+                files[blob] = json.loads(raw)  # read fine before, when its bill was found
+            out[bill_dir] = {L.raw_action_key(a) for d in files.values() for a in d.get("actions") or []}
+        return out
+
+    def apply_bill(self, data: dict[str, Any], first_seen: str,
+                   tonight: Optional[dict[Path, set]] = None) -> Optional[BillLog]:
         # Same fields handlers/bill.py uses.
         identifier, session = data.get("identifier"), data.get("legislative_session")
         if not identifier or not session:
@@ -235,7 +266,7 @@ class Replay:
         lines = [L.action_line(a, identifier, sources, session, first_seen) for a in actions]
         ids_before = len(log.action_ids)
         added = L.select_new_actions(log.action_seen, log.action_ids, lines, rewordings, log.action_id_of,
-                                     log.action_latest)
+                                     log.action_latest, (tonight or {}).get(log.dir))
         log.new_actions.extend(L.order_batch(added, "action"))
         log.prev_actions = actions
         self.stats["actions_added"] += len(added)
@@ -365,14 +396,20 @@ def main() -> int:
             replay.stats["files_seen"] += len(files)
             # Bill files: read what's needed in one batch, then apply in filename
             # order. One skipped by the batch is checked again when its turn comes.
+            # A bill with more than one file gets the action keys of all of them.
             bill_files = [f for f in files if f[1].startswith("bill_")]
             fetched = dict(blobs.read_many(sorted({blob for blob, _ in bill_files if replay.wants(blob)})))
+            parsed = {}
             for blob, name in bill_files:
                 if blob in fetched:
-                    replay.apply_bill_file(blob, name, fetched[blob], committed_at)
+                    parsed[blob] = replay.parse(name, fetched[blob], committed_at)
+            tonight = replay.scrape_keys(bill_files, parsed, blobs)
+            for blob, name in bill_files:
+                if blob in parsed:
+                    replay.apply_bill_file(blob, parsed[blob], committed_at, tonight)
                 elif replay.wants(blob):
                     [(_, raw)] = blobs.read_many([blob])
-                    replay.apply_bill_file(blob, name, raw, committed_at)
+                    replay.apply_bill_file(blob, replay.parse(name, raw, committed_at), committed_at, tonight)
             replay.apply_votes([f for f in files if not f[1].startswith("bill_")], committed_at, blobs)
             replay.stats["scrapes_replayed"] += 1
             if n % 10 == 0 or n == len(commits):
