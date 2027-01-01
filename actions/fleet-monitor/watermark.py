@@ -6,7 +6,8 @@ shipped before. The watermark is the boundary: a JSON map of
 that workflow. The key is per workflow, not per repo, because each workflow's run
 stream is independent — see log_harvester's module docstring. A run is new when its
 id exceeds its workflow's entry. Run ids are monotonic in creation order, so the id
-alone orders runs without a second field.
+alone orders runs without a second field. An older run that still has to ship (it was
+in progress when a newer one shipped) has its own entry, the key plus ``#<run id>``.
 
 Backing store is deliberately a plain JSON file. In CI it is persisted between
 hourly sweeps by the Actions cache (restore before the sweep, save after); for

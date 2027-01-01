@@ -430,7 +430,7 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
     by_key = {}
     for batch in batches:
         by_key.setdefault(batch["watermark_key"], []).append(batch)
-    saved = dict(watermarks)
+    failed = set()
     push_errors = []
     for key in sorted(by_key):
         try:
@@ -440,11 +440,12 @@ def _collect_logs(config_dir, log_fixture, watermark_file, dry_run, now, exclude
                 push_logs(encode_logs(by_key[key]))
         except RuntimeError as e:
             push_errors.append(f"{key}: {e}")
-            continue
-        saved[key] = new_watermarks[key]
-    for key, value in new_watermarks.items():
-        if key not in by_key:  # advanced with nothing to push
-            saved[key] = value
+            failed.add(key)
+    # A failed push keeps its workflow's old entries: the watermark and its "#" ones.
+    saved = {key: value for key, value in new_watermarks.items()
+             if key.partition("#")[0] not in failed}
+    saved.update({key: value for key, value in watermarks.items()
+                  if key.partition("#")[0] in failed})
     if watermark_file is not None:
         save_watermarks(watermark_file, saved)
 

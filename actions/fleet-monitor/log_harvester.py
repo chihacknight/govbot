@@ -12,25 +12,24 @@ batches labeled ``org``/``state``/``workflow``/``outcome`` for logs_shipper.
 
 Four rules keep the watermark honest against partial progress:
 
-- Runs are shipped in ascending id order and the watermark advances only across
-  *contiguous* shipped runs. The first run that can't be shipped this sweep — one
-  still in progress, or one whose archive fetch failed — halts advancement, so it
-  is retried next sweep rather than skipped forever. (Run ids are monotonic in
-  creation order, so id ordering is creation ordering.)
+- The watermark is the highest run id shipped. A run below it that couldn't ship yet
+  (still in progress, or put off by the request budget) is remembered beside it as a
+  waiting entry, ``<watermark key>#<run id>``, and ships once it can. So a run that
+  takes days neither blocks the runs after it nor gets skipped, and no run ships
+  twice. A failed archive fetch halts its workflow for the sweep: nothing after it
+  ships, and both are retried next sweep.
 - The watermark is keyed per (repo, *workflow*), not per repo: each workflow's run
-  stream is independent, so an in-progress run in one workflow never blocks
-  shipping another workflow's completed runs.
-- Archives are downloaded oldest run first across the whole fleet, so when the
-  GitHub request budget runs out, what waits for the next sweep is the newest runs:
-  the ones with the most time left in the look-back window. That is normal on a busy
+  stream is independent, so a failed fetch in one workflow never blocks another's.
+- Archives are downloaded in the order the runs finished, across the whole fleet, so
+  when the GitHub request budget runs out, what waits for the next sweep is the runs
+  with the most time left in the look-back window. That is normal on a busy
   sweep and only noted. It becomes an error once a waiting run is old enough
   (DEFERRED_HOURS_LIMIT) that the next sweep might come too late for it.
-- The look-back window bounds *every* sweep, not just a cold start: only runs
-  created within the last LOOKBACK_HOURS are candidates, and the live run listing
-  pages just far enough to cover that window (MAX_RUN_PAGES cap). Selection and
-  fetching therefore agree on the same boundary — the watermark can never advance
-  past a run that pagination didn't fetch, because a run outside the window is
-  outside the contract for both. The trade, same as the cold-start rule: a
+- The look-back window bounds *every* sweep, not just a cold start: only runs that
+  finished within the last LOOKBACK_HOURS are candidates. A run must also have been
+  created within MAX_RUN_HOURS, because the listing is ordered by creation and pages
+  just far enough to cover that, and because GitHub touches ``updated_at`` again when
+  a run's logs expire after 90 days. The trade, same as the cold-start rule: a
   collector outage longer than a day loses the overflow, by the same budget
   rationale, and loses it *by policy* rather than by a silent page cutoff.
 
@@ -57,13 +56,14 @@ from logs_shipper import is_bad_label_value
 
 GITHUB_API = "https://api.github.com"
 
-# The harvest window: only runs created within the last LOOKBACK_HOURS ship, on
-# every sweep (see module docstring). Run listings page RUNS_PER_PAGE at a time,
-# stopping as soon as a page dips past the window (or runs short), capped at
-# MAX_RUN_PAGES — 120 runs per repo per day before the cap bites, ~3× the busiest
-# repo. Hourly cadence means page 1 almost always suffices;
-# the cap only matters recovering from a long collector outage.
+# The harvest window: only runs that finished within the last LOOKBACK_HOURS ship, on
+# every sweep (see module docstring), and only runs created within MAX_RUN_HOURS: the
+# longest seen took 48 hours, mostly waiting for a runner. Run listings page
+# RUNS_PER_PAGE at a time, stopping as soon as a page dips past MAX_RUN_HOURS (or runs
+# short), capped at MAX_RUN_PAGES: 120 runs per repo in 3 days, and the busiest repo
+# has had 74. Page 1 is enough for all but the busiest two.
 LOOKBACK_HOURS = 24
+MAX_RUN_HOURS = 72
 # A run left for the next sweep must still be inside the window when it comes. GitHub
 # starts the hourly job late: gaps of 11 hours have been seen, so 12 leaves room.
 DEFERRED_HOURS_LIMIT = 12
@@ -218,18 +218,35 @@ def harvest_run(run, archive_bytes, now):
     ]
 
 
-def _select_new(runs, last_id, cutoff_ns):
-    """New runs in ascending id order: id past the watermark AND created within
-    the look-back window. The window applies on every sweep, not just a cold
-    start (module docstring, third rule): it is what lets a lost cache recover
-    the last day instead of the full history, and what guarantees selection
+def _is_active(run):
+    return run.get("status") != "completed" or run.get("conclusion") is None
+
+
+def _finished_ns(run):
+    """When a completed run finished; its creation time if GitHub gives no other."""
+    return _to_ns(run.get("updated_at") or "") or _to_ns(run.get("created_at") or "")
+
+
+def _hours_before(now, hours):
+    return int((now - timedelta(hours=hours)).timestamp()) * 1_000_000_000
+
+
+def _select_new(runs, last_id, waiting, now):
+    """Runs not shipped yet, in ascending id order: past the watermark or waiting
+    below it, created within MAX_RUN_HOURS, and either active or finished within the
+    look-back window. The window applies on every sweep, not just a cold start
+    (module docstring, last rule): it is what lets a lost cache recover the last day
+    instead of the full history, and the creation bound is what guarantees selection
     never wants a run the paged listing didn't fetch."""
     selected = []
-    for run in sorted(runs, key=lambda r: r["id"]):
-        if run["id"] <= last_id:
+    # By id: a run can be on two pages when a new one starts while we page.
+    for _, run in sorted({run["id"]: run for run in runs}.items()):
+        if run["id"] <= last_id and run["id"] not in waiting:
             continue
         created_ns = _to_ns(run.get("created_at") or "")
-        if created_ns is None or created_ns < cutoff_ns:
+        if created_ns is None or created_ns < _hours_before(now, MAX_RUN_HOURS):
+            continue
+        if not _is_active(run) and _finished_ns(run) < _hours_before(now, LOOKBACK_HOURS):
             continue
         selected.append(run)
     return selected
@@ -250,7 +267,8 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now,
     ``fetch_runs(org, repo, workflow) -> [run]`` and
     ``fetch_archive(org, repo, run_id) -> bytes`` are injectable (live GitHub by
     default via ``github_log_fetchers``; fakes in tests). ``watermarks`` maps
-    ``"<org>/<repo>/<workflow>"`` to the last shipped run id. ``now`` is a
+    ``"<org>/<repo>/<workflow>"`` to the last shipped run id, and the same key plus
+    ``#<run id>`` to 0 for each older run still waiting to ship. ``now`` is a
     tz-aware datetime anchoring the look-back window (which bounds every sweep);
     pass the same anchor to ``github_log_fetchers`` so pagination agrees with it.
 
@@ -262,11 +280,9 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now,
     repo no watermark knows is "not created yet": told to ``note(message)``, not an
     error. A repo that shipped logs before and now answers 404 is still an error.
     """
-    # LOOKBACK_HOURS directly — not a parameter — so the selection window and the
-    # live fetchers' pagination boundary share one constant and cannot diverge.
-    cutoff_ns = int((now - timedelta(hours=LOOKBACK_HOURS)).timestamp()) * 1_000_000_000
     grouped = {}
     pending = []
+    unshipped = {}  # watermark key -> ids of its selected runs not shipped yet
     new_watermarks = dict(watermarks)
     errors = []
     for jurisdiction in jurisdictions:
@@ -289,22 +305,26 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now,
                     break  # its other workflows would only ask again
                 errors.append(f"{org}/{repo} {workflow}: {error}")
                 continue
-            for run in _select_new(runs, last_id, cutoff_ns):
-                if run.get("status") != "completed" or run.get("conclusion") is None:
-                    # An active run: stop here so it is retried once complete,
-                    # rather than skipped when the watermark passes its id.
-                    break
+            waiting = {int(k.rpartition("#")[2]) for k in watermarks if k.startswith(f"{key}#")}
+            selected = _select_new(runs, last_id, waiting, now)
+            unshipped[key] = {run["id"] for run in selected}
+            for run_id in sorted(waiting - unshipped[key]):
+                note(f"{org}/{repo} run {run_id}: given up on, its logs were never sent")
+            for run in selected:
+                if _is_active(run):
+                    continue
                 if _bad_label(run["conclusion"]):
                     # Same rule as above, per run: a label the shipper would
                     # reject must hold the watermark, not silently lose the run.
                     errors.append(f"{org}/{repo} run {run['id']}: control character in outcome")
                     break
                 pending.append((run["id"], key, org, state, repo, workflow, run))
-    # Oldest first across the fleet (run ids are in creation order), so a spent
-    # budget leaves the newest runs waiting and no repo is last every time.
+    # First finished, first shipped, across the fleet: a spent budget leaves the runs
+    # with the most time left in the window waiting, and no repo is last every time.
     held = set()
     deferred = []
-    for run_id, key, org, state, repo, workflow, run in sorted(pending, key=lambda p: p[0]):
+    for run_id, key, org, state, repo, workflow, run in sorted(
+            pending, key=lambda p: (_finished_ns(p[-1]), p[0])):
         if key in held:
             continue
         try:
@@ -320,13 +340,18 @@ def harvest_logs(jurisdictions, watermarks, fetch_runs, fetch_archive, now,
             continue
         if entries:
             grouped.setdefault((org, state, workflow, run["conclusion"], key), []).extend(entries)
-        new_watermarks[key] = run_id
+        new_watermarks[key] = max(run_id, new_watermarks.get(key, 0))
+        unshipped[key].discard(run_id)
+    # Remember what the watermark passed without shipping, and forget what shipped.
+    for key, ids in unshipped.items():
+        for entry in [k for k in new_watermarks if k.startswith(f"{key}#")]:
+            del new_watermarks[entry]
+        new_watermarks.update({f"{key}#{i}": 0 for i in ids if i < new_watermarks.get(key, 0)})
     if deferred:
-        oldest = deferred[0]["created_at"]
+        oldest = _finished_ns(deferred[0])
         message = (f"{len(deferred)} run(s) wait for the next sweep: GitHub request budget "
-                   f"exhausted, oldest created {oldest}")
-        limit_ns = int((now - timedelta(hours=DEFERRED_HOURS_LIMIT)).timestamp()) * 1_000_000_000
-        if _to_ns(oldest) < limit_ns:
+                   f"exhausted, oldest finished {_ns_to_iso(oldest)[:19]}Z")
+        if oldest < _hours_before(now, DEFERRED_HOURS_LIMIT):
             errors.append(f"{message}, over {DEFERRED_HOURS_LIMIT} hours ago: may be lost")
         else:
             note(message)
@@ -375,10 +400,9 @@ def github_log_fetchers(now=None, *, request_budget=None):
     workflow file in ``path``, so ``fetch_runs`` keeps a repo's listing and hands
     each workflow its share. That saves one request per data repo per sweep.
 
-    The run listing pages until it has covered the harvest window: it stops as
-    soon as a page runs short (no more runs) or its oldest run predates the
-    look-back boundary (everything older is outside _select_new's contract
-    anyway), capped at MAX_RUN_PAGES. Page 1 suffices on a normal hourly sweep;
+    The run listing pages until it has covered MAX_RUN_HOURS: it stops as soon as
+    a page runs short (no more runs) or its oldest run predates that boundary
+    (everything older is outside _select_new's contract anyway), capped at MAX_RUN_PAGES. Page 1 suffices on a normal hourly sweep;
     the extra pages only exist so a burst of more than one page of new runs
     can't leave a gap the watermark then leaps over.
     """
@@ -410,9 +434,9 @@ def github_log_fetchers(now=None, *, request_budget=None):
                 if run["path"].partition("@")[0] == f".github/workflows/{workflow}"]
 
     def list_repo_runs(org, repo):
-        # One hour of slack past the look-back so a run created right at the
-        # boundary is fetched by the same sweep that would select it.
-        boundary_ns = int((now - timedelta(hours=LOOKBACK_HOURS + 1)).timestamp()) * 1_000_000_000
+        # One hour of slack past the bound so a run created right at it is fetched
+        # by the same sweep that would select it.
+        boundary_ns = _hours_before(now, MAX_RUN_HOURS + 1)
         runs = []
         for page in range(1, MAX_RUN_PAGES + 1):
             query = urllib.parse.urlencode(
