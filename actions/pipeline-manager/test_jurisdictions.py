@@ -700,8 +700,7 @@ class Patches(unittest.TestCase):
 
     def test_a_checked_record_is_kept(self):
         # Tamara, 01-01: "checked" (judged by hand) replaced 3 clean days; the state auditor reads the record.
-        pairs, _ = tool.load_pairs(self.tx(self.entry(**self.CHECKED)))
-        p = next(x["patch"] for x in pairs if x["patch"] and x["patch"].get("checked"))
+        p = self.pair(self.tx(self.entry(**self.CHECKED)))["patch"]  # its own (tx), not the file's first record
         self.assertEqual({k: p[k] for k in self.CHECKED}, self.CHECKED)
         cfg = self.tx(self.entry(stage="test", **self.CHECKED))  # test: nothing live to check yet
         cfg["states"]["tx"]["sessions"][0]["docker_image"] = cfg["defaults"]["docker_image"]
