@@ -832,6 +832,22 @@ b6, wm6, e6 = harvest_logs(juris, {}, runs_hist, boom, NOW)
 assert b6 == [] and e6 and "archive 500" in e6[0], (b6, e6)
 assert wm6.get("o/r/w.yml", 0) == 0, "watermark held below a run whose archive fetch failed"
 
+# Two recent runs of one workflow, the older one's download fails: the newer one,
+# which would work, must not ship and move the watermark past the failed one. Next
+# sweep both ship, in order.
+def runs_two(o, r, w):
+    return [{"id": i, "status": "completed", "conclusion": "success",
+             "created_at": f"2026-07-21T0{i}:00:00Z", "html_url": "u"} for i in (8, 9)]
+def boom_8(o, r, i):
+    return boom(o, r, i) if i == 8 else zip_of({"1.txt": "x\n"})
+b_held, wm_held, e_held = harvest_logs(juris, {"o/r/w.yml": 7}, runs_two, boom_8, NOW)
+assert b_held == [] and wm_held == {"o/r/w.yml": 7}, (b_held, wm_held)
+assert len(e_held) == 1 and "run 8: archive 500" in e_held[0], e_held
+b_next, wm_next, e_next = harvest_logs(juris, wm_held, runs_two, lambda o, r, i: zip_of({"1.txt": "x\n"}), NOW)
+assert [e["metadata"]["run_id"] for e in b_next[0]["entries"]] == ["8", "9"], b_next
+assert wm_next == {"o/r/w.yml": 9} and e_next == [], (wm_next, e_next)
+print("✓ harvester: a failed download holds the newer runs of its workflow, and both ship next sweep")
+
 # The look-back bounds every sweep, not just a cold start: with a warm watermark,
 # a new-by-id run created outside the window is skipped by the same policy the
 # cold start uses — so selection never wants a run the paged listing wouldn't fetch.
