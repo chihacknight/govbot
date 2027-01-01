@@ -746,11 +746,16 @@ def read_votes(path: Union[str, Path]) -> list[dict[str, Any]]:
     ids share a dedupe_key, or an identifier, day and motion (see _find_vote); two keys of
     one form under one id stay two. The same reading as the govbot CLI
     (actions/govbot/src/logs_jsonl.rs, read_jsonl): use it, not "distinct ids", to count votes."""
+    return read_votes_of(read_lines(path))
+
+
+def read_votes_of(lines: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """read_votes on lines already read (in file order)."""
     votes: list[dict[str, Any]] = []
     identities: list[Optional[tuple]] = []
     index_of: dict[str, int] = {}
     identity_of: dict[tuple, int] = {}
-    for line in read_lines(path):
+    for line in lines:
         vote = line.get("vote_event") or {}
         line_id = line.get("id")
         identity = _vote_identity(vote)

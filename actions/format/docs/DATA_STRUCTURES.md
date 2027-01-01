@@ -39,6 +39,7 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │   │   ├── event_failed/                    # Tonight's events that found their bill but weren't saved
 │   │   └── orphaned_placeholders_tracking.json
 │   ├── vote_key_renames.jsonl               # Likely vote-key renames, kept until relabelled (only if any)
+│   ├── relabels/                            # One manifest per one-time vote-key relabel (only if any)
 │   ├── bill_session_mapping.json            # Bill-to-session mappings
 │   ├── sessions.json                        # Session metadata
 │   └── latest_timestamp_seen.txt            # Last processed timestamp
@@ -430,7 +431,15 @@ listing every candidate in `new_keys` (otherwise `new_keys` is `[new_key]`); the
 person decides which is the old vote and which a second roll call. The new line is the first line under
 `new_key` whose `first_seen` is that `night`, compared as times (one file can hold both `+00:00` and `Z`
 stamps); `new_id` is only a hint, since main's ids leave the key out and
-a new line's id can equal an old one's (38 of NJ 222's 1,813). Otherwise the same
+a new line's id can equal an old one's (38 of NJ 222's 1,813). The one-time relabel
+(`relabel_vote_keys.py`) fixes a repo's pending pairs in one commit: the old key's lines get the new key, the
+new key's lines the old id, nothing else changes, and `.windycivi/relabels/<UTC date>-vote-keys-<first 7 of
+the commit before>.jsonl` lists each pair (`path`, `old_key`, `new_key`, `id`, `rule`, `vote`, `night`,
+`relabelled_lines`, `reided_lines`, `commit_before`). For a rename from before the nightly kept the renames file
+(nj-222, PR), its seed replays the rename night from that night's own scrape commit through the nightly's
+writer, checks it reproduces the logged lines byte for byte, and appends the pairs to the renames file in the
+same commit, each line also marked `"source": "seed"` and `"scrape_commit"` (the scraper commit's sha).
+Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
 committee vote and the floor vote one id; the day, not the time, since Congress corrected a
