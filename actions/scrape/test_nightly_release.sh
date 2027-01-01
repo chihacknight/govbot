@@ -117,4 +117,16 @@ expect "step fails" "$CODE" 1
 expect "the error is shown" "$(grep -c 'upload failed: HTTP 500' "$LOG")" 1
 expect "yesterday's tarball stays" "$(data_of scrape-snapshot-nightly.tgz)" "old scrape-snapshot-nightly.tgz"
 
+echo "A run that stopped after deleting the old asset: only incoming- is left, and this upload fails"
+FAIL_UPLOAD=1 run_case lone_leftover_fail incoming-scrape-snapshot-nightly.tgz
+expect "step fails" "$CODE" 1
+expect "the leftover is renamed into place, not deleted" "$(names)" "scrape-snapshot-nightly.tgz"
+expect "with the leftover's data" "$(data_of scrape-snapshot-nightly.tgz)" "old incoming-scrape-snapshot-nightly.tgz"
+
+echo "Only incoming- is left, and this upload works"
+run_case lone_leftover incoming-scrape-snapshot-nightly.tgz
+expect "step succeeds" "$CODE" 0
+expect "one asset" "$(names)" "scrape-snapshot-nightly.tgz"
+expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
+
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "$fails failed"; exit 1; fi

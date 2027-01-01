@@ -206,9 +206,17 @@ runs:
         asset_id() {  # <asset name> -> its id, or nothing
           gh api "repos/$GH_REPO/releases/tags/nightly" --jq ".assets[] | select(.name==\"$1\") | .id"
         }
-        # A leftover from a run that stopped mid-swap.
+        # A leftover from a run that stopped mid-swap. If the old asset was already deleted, the
+        # leftover is the only copy: rename it into place first. Delete it only when `$name` is
+        # there too.
         left="$(asset_id "incoming-$name")"
-        [ -z "$left" ] || gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
+        if [ -n "$left" ]; then
+          if [ -z "$(asset_id "$name")" ]; then
+            gh api -X PATCH "repos/$GH_REPO/releases/assets/$left" -f name="$name" >/dev/null
+          else
+            gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
+          fi
+        fi
         mkdir -p "$RUNNER_TEMP/nightly-incoming"
         cp "$TGZ" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
         gh release upload nightly --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
