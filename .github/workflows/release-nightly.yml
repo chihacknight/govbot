@@ -151,7 +151,8 @@ jobs:
   # bundle is built on Linux with the Linux CLI instead (a macOS runner costs about ten times
   # a Linux one): that still tests the packaging, since build-bundle.sh has nothing Mac-only.
   # The universal-binary step runs on main and manual runs, and the CLI builds above run on
-  # every change, so macOS is still checked.
+  # every PR that changes what they are built from (see on.pull_request.paths), so macOS is
+  # still checked.
   #
   # The nightly release does not wait on this job succeeding (see
   # create-nightly-release): a broken bundle must not hold back the CLI that

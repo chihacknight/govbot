@@ -315,8 +315,9 @@ jobs:
           npm run build
           set -o pipefail
           node --test --test-reporter=tap --test-name-pattern=folderLocale dist/tools.test.js | tee folderlocale.tap
-          # a renamed test would pass with nothing run
-          grep -q '^# pass 1$' folderlocale.tap || { echo "::error::the folderLocale test didn't run"; exit 1; }
+          # a renamed test would pass with nothing run (Node 22 counts the file as a pass when no name matches)
+          grep -qE '^ *ok [0-9]+ - folderLocale agrees with the CLI on every repo folder it lists$' folderlocale.tap \
+            || { echo "::error::the folderLocale test didn't run"; exit 1; }
 
   scrape-tests:
     runs-on: ubuntu-latest
