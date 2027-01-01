@@ -229,6 +229,30 @@ class AnyRepo(unittest.TestCase):
         self.assertEqual([st.get(s, "have") for s in ("state_title", "state_tags", "state_summary")], ["have"] * 3)
         self.assertTrue(all("state_settings_unchecked" in self.codes(l) for l in after))
 
+    def test_summary_label_with_note_keeps_the_label_and_adds_the_note(self):
+        """Sartaj's #634 nit: usa's summary was labelled only by its note, the version's stage ("Introduced in
+        Senate"), which reads like a bill version. label_with_note gives "CRS summary (Introduced in Senate)", and
+        the settings' note goes on every summary line. label_from_note alone is unchanged."""
+        make_bill(self.repo, "usa", "119", "S5")
+        d = f"{self.repo}/country:us/state:usa/sessions/119/bills/S5"
+        md = json.load(open(f"{d}/metadata.json"))
+        md["abstracts"] = [{"note": "Introduced in Senate", "abstract": "<p>Made up.</p>"},
+                           {"note": "", "abstract": "<p>No stage.</p>"}]
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        for spec, want in (
+                ({"label_with_note": True, "note": "HTML, as GovInfo gives it."},
+                 [("CRS summary (Introduced in Senate)", "HTML, as GovInfo gives it."), ("CRS summary", "HTML, as GovInfo gives it.")]),
+                ({"label_from_note": True}, [("Introduced in Senate", None), ("CRS summary", None)]),
+                ({}, [("CRS summary", None), ("CRS summary", None)])):
+            settings = {"checked_on": "119", "fields": {"abstracts": dict(source="state_summary", label="CRS summary", **spec)}}
+            shutil.rmtree(self.out, ignore_errors=True)
+            r = self.build_with("usa", settings)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            got = [(l["label"], l["state_note"]) for l in self.lines("usa", "119", "S5")
+                   if l["source"] == "state_summary" and l["status"] == "have"]
+            self.assertEqual(got, want, spec)
+
     def test_citations_with_settings_are_one_line_each_cite_once(self):
         make_bill(self.repo, "ny", "2025-2026", "A1001")
         make_bill(self.repo, "ny", "2025-2026", "A1002")
