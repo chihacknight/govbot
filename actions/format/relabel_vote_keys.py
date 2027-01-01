@@ -37,6 +37,10 @@ Only "relabelled" and "kept" settle a pair. A declined pair stays pending, so a 
 decline is written again only when its reason differs from the pair's latest one. An ambiguous candidate is
 decided when every other candidate of its group (the finding's new_keys) is kept, in this run or an earlier
 manifest: it is checked like any pair and relabelled if it passes, with a note that a person kept the others.
+Every --apply (a plain one, or with --decide) refuses while the log alone finds a likely rename that neither the
+renames file nor this run's seed notes, on a night no seed replayed: an apply marks nights relabelled, and a
+relabelled night is never seeded, so that night's pairs would stay doubled. Seed those nights in the same run.
+
 --decide is how a person settles an old key that named more than one real roll call (below). Declined lines wait on the
 state auditor reading them as a person's to decide (#689), like every --apply (the gate above). One manifest per repo per UTC day: their names then
 sort by time, for this tool and the auditor, which both read a pair's latest decline by name.
@@ -49,13 +53,11 @@ is dropped, so a glued line becomes an earlier version of D and D's newest line 
 key stays its own roll call; after the rewrite, a kept key whose id another key has gets a fresh one, made as the
 writer's _unique_id makes one, "<plain id>~<hash>", always with the key in the hash. Before any edit, every
 decision is checked: its superseded lines are under K, each once; K, D and the kept keys are distinct and all have
-lines (a kept key with no lines left may be a pending or earlier kept pair of K's: it gets a kept line alone);
+lines (a kept key with no lines here may be a noted pending or earlier kept pair of K's: it gets a kept line alone);
 K has no line after D's first; D isn't already relabelled; no settled manifest line or other pending pair
 involves its keys (but an earlier --keep of (K, a kept key), which agrees), and every pending pair of K is (K, D)
 or (K, a kept key); no --keep line names K; K's first id is no other key's; each kept key's lines are under one
-id; (K, D) is pending, or D's first line's night is one the renames file or this run's seed notes (a decision
-marks its night relabelled, and a relabelled night is never seeded, so deciding before the seed would leave the
-night's other pairs doubled); and, with the current scrape known (always on --apply), K isn't in it and D and
+id; and, with the current scrape known (always on --apply), K isn't in it and D and
 every kept key are. On purpose, a decision skips the other checks a plain pair gets from the renames file: it
 needs no --rules for an opt-in rule (the person checked the source). Any failure, a line to change that doesn't
 round-trip, a readers' count that doesn't drop by one per decision, or an id still shared refuses the whole run;
@@ -374,7 +376,7 @@ def check_decision(d: dict[str, Any], lines: list[dict[str, Any]], settled: list
         return "the old key, relabel_to and the kept keys must be distinct keys"
     if not at(k):
         return f"the old key {k} has no lines here"
-    # A kept key with no lines left (say, relabelled on to another key) can only be a pending or earlier kept
+    # A kept key with no lines here (a pair the renames file noted whose key never had lines here) can only be a pending or earlier kept
     # pair of K's: the decision settles it with a kept line alone.
     known = {p["new_key"] for p in pairs if p["old_key"] == k} | {
         e["new_key"] for e in settled if e["path"] == d["path"] and e["action"] == "kept" and e["old_key"] == k}
@@ -1156,6 +1158,18 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
         raise SystemExit("not applied: " + "; ".join(bad))
     noted = known | {_triple(e) for e in seeded}
     report["log_only_not_noted"] = [p for p in from_log if _triple(p) not in noted]
+    # Any --apply waits while the log alone finds a likely rename nothing notes, on a night this run's seed didn't
+    # replay and no relabel commit has seeded: an edit now marks nights relabelled (and a relabelled night is never
+    # seeded), so that night's pairs could stay doubled for good. A pair this run's seed replayed and refuted
+    # doesn't count.
+    replayed = {_instant(n["night"]) for n in ((report["seed"] or {}).get("nights") or [])} | set(relabelled_nights(repo))
+    report["log_only_unseeded"] = [p for p in report["log_only_not_noted"] if _instant(p.get("night")) not in replayed]
+    if apply and report["log_only_unseeded"]:
+        nights = sorted({p["night"] for p in report["log_only_unseeded"]})
+        raise SystemExit(f"not applied (nothing written): the log alone finds {len(report['log_only_unseeded']):,} likely "
+                         f"rename(s) that neither {RENAMES} nor this run's seed notes, on night(s) {', '.join(nights)}: "
+                         f"seed them in this run (--seed-from, with --night for each) first. An apply marks nights "
+                         f"relabelled, and a relabelled night is never seeded, so their pairs would stay doubled.")
     todo = pending(repo, seeded, tuple(rules))
     report["pending"] = sum(len(v) for v in todo.values())
     report["kept"] = take_kept(todo, wanted, kept_before(repo))
@@ -1163,10 +1177,6 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
     settled = [e for e in manifest_lines_of(repo) if e["action"] in ("relabelled", "kept")]
     report["decided"], report["already_decided"], by_bill = [], [], {}
     refused = []
-    # A decision's relabelled line marks its night relabelled, and a relabelled night is never seeded again (its
-    # lines changed). So a decision waits until its night is seeded, in this run or an earlier one: else the
-    # night's other pairs could never be found.
-    noted_nights = {_instant(e.get("night")) for e in [*noted_lines, *seeded]} - {None}
     for d in decisions:
         done_in = _already_decided(d, settled)
         if done_in:
@@ -1177,12 +1187,6 @@ def run(repo: Path, scrape: Optional[Path], extra: bool = False, apply: bool = F
             continue
         why = check_decision(d, all_lines[d["path"]][1], settled, todo.get(d["path"], []), keys,
                              tuple(_triple(e) for e in wanted))
-        pair = next((p for p in todo.get(d["path"], []) if (p["old_key"], p["new_key"]) == (d["old_key"], d["relabel_to"])), None)
-        night = _night_of(all_lines[d["path"]][1], d["relabel_to"])
-        if not why and pair is None and _instant(night) not in noted_nights:
-            why = (f"its night {night} hasn't been seeded: seed it first, in this run or an earlier one "
-                   f"(--seed-from with --night {night}); a decision marks its night relabelled, and a relabelled "
-                   f"night is never seeded, so the night's other pairs would stay doubled")
         if why:
             refused.append(f"{d['path']} {d['old_key']}: {why}")
         d["kept_before"] = [e["_manifest"] for e in settled if e["action"] == "kept" and e["path"] == d["path"]

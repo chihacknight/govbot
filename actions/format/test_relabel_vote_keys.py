@@ -747,16 +747,22 @@ class Decide(Repo):
         git(self.repo, "commit", "-qm", "renames")
         git(self.repo, "push", "-q", "origin", "main")
 
-    def test_a_decision_whose_night_isnt_seeded_is_refused(self):
+    def test_an_apply_waits_while_the_log_alone_finds_a_pair_nothing_notes(self):
         # Deciding first would mark the night relabelled, and a relabelled night is never seeded: its other
-        # pairs would stay doubled. So the decision waits for the seed (Seed has the seed-and-decide run).
+        # pairs would stay doubled. So any --apply waits for the seed (Seed has the seed-and-decide run).
         self.glued()
         (self.repo / R.RENAMES).unlink()
         git(self.repo, "commit", "-qam", "no renames file: the night wasn't seeded")
         git(self.repo, "push", "-q", "origin", "main")
-        self.assert_refused("its night 2026-12-16T00:43:28Z hasn't been seeded", decide=self.decision())
-        self._note(old_key="S1270_other", new_key="S1270_other_2", new_keys=["S1270_other_2"])  # another pair of the night
-        self.assertEqual(len(R.run(self.repo, self.scrape, decide=self.decision())["decided"]), 1)
+        head = git(self.repo, "rev-parse", "HEAD")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision())
+        self.assertIn("the log alone finds 1 likely rename(s) that neither", str(e.exception))
+        self.assertIn("on night(s) 2026-12-16T00:43:28Z: seed them in this run", str(e.exception))
+        self.assertEqual((git(self.repo, "status", "--porcelain"), git(self.repo, "rev-parse", "HEAD")), ("", head))
+        self.assertEqual(len(R.run(self.repo, self.scrape, decide=self.decision())["log_only_unseeded"]), 1)  # a dry run reports
+        self._note(new_key=self.D, new_keys=[self.D])  # once noted, the decision applies
+        self.assertEqual(len(R.run(self.repo, self.scrape, apply=True, auditor_ready=True, decide=self.decision())["decided"]), 1)
 
     def test_a_pair_kept_earlier_with_keep_can_be_decided_later(self):
         # A4071's run 1 kept (K, D2) with --keep; run 2's decision keeps the same key: it agrees, and the kept
@@ -1199,12 +1205,54 @@ class Seed(Repo):
                                     "relabel_to": NJ_D, "reason": "one_roll_call"}) + "\n", encoding="utf-8")
         with self.assertRaises(SystemExit) as e:
             R.run(self.repo, self.scraper, apply=True, auditor_ready=True, decide=path)
-        self.assertIn("hasn't been seeded", str(e.exception))
+        self.assertIn("the log alone finds", str(e.exception))
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
         done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper, decide=path)
         self.assertEqual([(l["action"], l.get("decided_by")) for l in L.read_lines(self.repo / done["manifest"])], [("relabelled", "person")])
         self.assertEqual([l["source"] for l in self.renames()], ["seed"])
         self.assertEqual(len(self.votes()), 1)
+
+    def _two_renames_one_noted(self):
+        """12-12: A renamed to A_D before #684 (the log alone finds it); 12-16: NJ to NJ_D, which the nightly noted."""
+        A = "S1379_upper_Second_reading_SLA"
+        self.scrape_night([vote(NJ), vote(A, motion="Second reading")], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(NJ), vote(A + "_2026-02-17", motion="Second reading")], "2026-12-12T10:00:00+00:00")
+        self.scrape_night([vote(NJ_D), vote(A + "_2026-02-17", motion="Second reading")], "2026-12-16T00:43:28+00:00")
+        (self.repo / R.RENAMES).write_text(json.dumps({"path": S1379, "old_key": NJ, "new_key": NJ_D, "new_keys": [NJ_D],
+            "rule": "added_day", "vote": "identical", "night": "2026-12-16T00:43:28Z",
+            "old_ids": sorted({l["id"] for l in self.log() if l["vote_event"]["dedupe_key"] == NJ})}) + "\n")
+        self.publish()
+
+    def test_a_plain_apply_waits_for_a_night_only_the_log_finds(self):
+        # #688's plain --apply --scrape relabelled the noted pair and locked the 12-12 night out of the seed.
+        self._two_renames_one_noted()
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scraper, apply=True, auditor_ready=True, now=day(1))
+        self.assertIn("on night(s) 2026-12-12T10:00:00Z", str(e.exception))
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper, now=day(1))
+        self.assertEqual(sorted(p["old_key"] for p in done["accepted"]), sorted([NJ, "S1379_upper_Second_reading_SLA"]))
+        self.assertEqual(len(self.votes()), 2)
+
+    def test_a_decision_with_a_pending_pair_waits_for_an_earlier_night_only_the_log_finds(self):
+        self._two_renames_one_noted()
+        path = Path(self._tmp.name) / "decisions.jsonl"
+        path.write_text(json.dumps({"path": S1379, "old_key": NJ, "relabel_to": NJ_D, "reason": "one_roll_call"}) + "\n")
+        with self.assertRaises(SystemExit) as e:
+            R.run(self.repo, self.scraper, apply=True, auditor_ready=True, decide=path, now=day(1))
+        self.assertIn("on night(s) 2026-12-12T10:00:00Z", str(e.exception))
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper, decide=path, now=day(1))
+        self.assertEqual((len(done["decided"]), len(done["accepted"]), len(self.votes())), (1, 1, 2))
+
+    def test_a_decision_no_rule_pairs_isnt_refused_for_good(self):
+        # A person's K -> D that no rule finds: the log alone finds nothing, so nothing waits on a seed.
+        K, D = "S1379_upper_Old_motion", "S1379_upper_New_motion"
+        self.scrape_night([vote(K, motion="Old motion")], "2026-12-10T10:00:00+00:00")
+        self.scrape_night([vote(D, motion="New motion")], "2026-12-16T00:43:28+00:00")
+        self.publish()
+        path = Path(self._tmp.name) / "decisions.jsonl"
+        path.write_text(json.dumps({"path": S1379, "old_key": K, "relabel_to": D, "reason": "one_roll_call"}) + "\n")
+        done = R.run(self.repo, None, apply=True, auditor_ready=True, seed_from=self.scraper, decide=path)
+        self.assertEqual((len(done["decided"]), len(self.votes())), (1, 1))
 
     def test_a_night_already_relabelled_is_named_not_replayed(self):
         self.scrape_night([vote(NJ)], "2026-12-10T10:00:00+00:00")
