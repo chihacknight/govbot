@@ -661,15 +661,20 @@ class Patches(unittest.TestCase):
 
     def test_a_finished_session_set_to_manual_keeps_a_true_notice(self):
         # Sartaj's review of #676: finishing a session sets it to manual and re-applies (README, "Finishing a
-        # session"). MA 194th (our image since 2026-12-12, stage watching) rendered that way must stay true.
-        cfg = yaml.safe_load((HERE / "jurisdictions.yml").read_text())
-        (ma,) = [s for s in cfg["states"]["ma"]["sessions"] if s["id"] == "194th"]
-        ma["schedule"] = "manual"
-        text = self.readme(self.pair(cfg, key="ma-194th"))
-        self.assertIn(f"**Scrapes of this session since {ma['patch']['since']} run govbot's fix", text)
+        # session"). MA 194th's entry (our image since 2026-12-12, stage watching), copied here so the test
+        # doesn't depend on the live file, rendered that way must stay true.
+        ma = self.entry(stage="watching", fixes="reads each bill's details and history from malegislature.gov's "
+                        "JSON API instead of its bill pages, so a full session scrape finishes within a day",
+                        fork_branch="tamara-builds/openstates-scrapers:ma-api-scraper",
+                        fix_commit="effc29091075af4197de895117a4e79479286292",
+                        base_upstream="ca6b4f69b2f50e09b0b68bc394cfdcded9859fc2",
+                        our_issue="openstates/issues#1469", our_pr="openstates/openstates-scrapers#6138",
+                        since="2026-12-12")
+        text = self.readme(self.pair(self.tx(ma, schedule="manual")))
+        self.assertIn("**Scrapes of this session since 2026-12-12 run govbot's fix", text)
         self.assertNotIn("The last scrape", text)
         self.assertNotIn("goes back to", text)
-        self.assertIn(ma["patch"]["our_pr"], text)
+        self.assertIn("[openstates/openstates-scrapers#6138](https://github.com/openstates/openstates-scrapers/pull/6138)", text)
 
     def test_unquoted_values_are_refused(self):
         import datetime
