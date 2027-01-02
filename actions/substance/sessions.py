@@ -20,8 +20,44 @@ MAP_KEYS = ("none_for_bill_types",)
 
 
 def settings_from(states, st):
-    """The state's settings in a states.json's contents, without extract's keys or the map's; {} when that leaves none."""
-    return {k: v for k, v in (states.get(st) or {}).items() if k not in EXTRACT_KEYS + MAP_KEYS}
+    """The state's settings in a states.json's contents, without extract's keys or the map's; {} when that leaves none.
+    Raises ValueError on an each_link it can't use (check_each_link)."""
+    cfg = {k: v for k, v in (states.get(st) or {}).items() if k not in EXTRACT_KEYS + MAP_KEYS}
+    check_each_link(cfg, st)
+    return cfg
+
+
+def check_each_link(cfg, st):
+    """each_link: true on a document rule (document_sources) makes one line per link of a matching document, for a
+    state whose documents list several different files under one note (WA's "Report": the analysis before the
+    hearing and each committee's report). Only there, only true or false, and not on a rule that skips. Raises
+    ValueError, naming states.json and the state, on any other use."""
+    for i, r in enumerate(cfg.get("document_sources") or []):
+        if isinstance(r, dict) and "each_link" in r:
+            if not isinstance(r["each_link"], bool):
+                raise ValueError(f"states.json {st}: document_sources rule {i + 1}: each_link is true or false, "
+                                 f"not {r['each_link']!r}")
+            if r.get("skip"):
+                raise ValueError(f"states.json {st}: document_sources rule {i + 1}: each_link on a rule that skips "
+                                 f"its documents")
+
+    def elsewhere(x, path):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k == "each_link" and not (len(path) == 2 and path[0] == "document_sources"):
+                    return "/".join(map(str, path + [k]))
+                found = elsewhere(v, path + [k])
+                if found:
+                    return found
+        elif isinstance(x, list):
+            for i, v in enumerate(x):
+                found = elsewhere(v, path + [i])
+                if found:
+                    return found
+        return None
+    where = elsewhere(cfg, [])
+    if where:
+        raise ValueError(f"states.json {st}: each_link belongs on a document_sources rule only, not at {where}")
 
 
 def none_for_bill_types_from(states, st):

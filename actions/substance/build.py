@@ -36,7 +36,7 @@ For govbot extract's run in CI (fresh repos, two-branch mode):
                   commit of the folder this program runs from.
 Needs jsonschema for the checks.
 """
-import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime
+import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sessions
@@ -362,6 +362,36 @@ def status_line(bill, source, row, looked=False, by_settings=None):
                 where_to_get_it=(row.get("best_source") or None) if st in ("not_collected", "stopped", "unsure") else None)
 
 
+BRACE_FIELDS = ("where_to_get_it", "state_note")
+
+
+def printed_braces(st, rows, cfg, known=None):
+    """[(field, source, text)]: the texts from source_map.csv that the state's lines can print holding a '{' or '}'
+    (a URL template's placeholder such as {bill}, or a stray brace), other than the ones known_braces.json lists.
+    The builder fills no placeholders. where_to_get_it: best_source, printed as it is on a status line that says
+    not_collected, stopped or unsure, and on a rule_found_nothing line (a source the settings search a pattern for);
+    the builder's other where_to_get_it texts are its own words. state_note: a status line's note (state_quirk, and
+    the coverage as "Published for: ..."). Other notes quote the settings' own patterns, where a brace is a regex's.
+    rows: the state's map rows by source; known: {field: {source: text}}, known_braces.json's for the state by
+    default. test_build.py fails on any found; a run's checks flag them (stats printed_braces)."""
+    if known is None:
+        with open(f"{HERE}/known_braces.json", encoding="utf-8") as f:
+            k = json.load(f)
+        known = {field: k.get(field, {}).get(st, {}) for field in BRACE_FIELDS}
+    searched = ({r.get("source") for r in cfg.get("cut_from_text", []) + cfg.get("items_from_original", [])}
+                | {r.get("items_source") for r in cfg.get("cut_from_text", [])})
+    found = []
+    for s in SOURCES:
+        l = status_line(st, s, rows[s])
+        texts = [("where_to_get_it", l["where_to_get_it"]), ("state_note", l["state_note"])]
+        if s in searched:
+            texts.append(("where_to_get_it", rows[s].get("best_source") or None))
+        for field, t in dict.fromkeys(x for x in texts if x[1]):
+            if ("{" in t or "}" in t) and (known.get(field) or {}).get(s) != t:
+                found.append((field, s, t))
+    return found
+
+
 def ruled_says(says):
     """state_settings_unchecked's words on a line a none_for_bill_types rule decided: what the state publishes
     comes from the source map and that rule, not the map alone (Substance's review of #709)."""
@@ -467,6 +497,61 @@ def missing_originals(bill_key, bill_dir, files):
     if gone:
         sys.exit(f"{bill_key}: {len(gone)} file(s) its substance.jsonl names on files aren't under --files-root "
                  f"(e.g. {gone[0]})")
+
+
+def link_name(lk):
+    """A link's own name: its note or text when OpenStates gives one, else its file name ('1195 HBR APP 25.htm')."""
+    name = (lk.get("note") or lk.get("text") or "").strip()
+    if name:
+        return name
+    path = urllib.parse.urlsplit(lk.get("url") or "").path
+    return urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1]) or (lk.get("url") or "")
+
+
+def split_line(l, label):
+    """A carried document line made before each_link split its document (label the note, the other links its
+    original's other_formats), as this link's own line; unchanged, made_by too, when it is that already. Links of
+    the document that had no line of their own get link_only lines: their fetched bytes need a run with --documents."""
+    o = l["original"]
+    if l["label"] == label and not (o or {}).get("other_formats"):
+        return l
+    return {**l, "label": label, "original": {**o, "other_formats": []} if o else o, "made_by": MADE_BY}
+
+
+def documents_by_rule(md, cfg, stats):
+    """[(document, its rule, the links its lines are made from, label, split)] for the bill's documents a rule sorts
+    (the rest are counted in stats). A document is one line, for its first link, the others being other formats of
+    it, unless its rule says each_link: then each of its different links (a link listed twice is one line, saying
+    "listed again") is a document of its own (split), with no other formats, labelled by the note and the link's
+    name: its file name, or where the file names are alike its query ('fileAttachmentId=656575', DE's), else its
+    whole link, so a label stays with its file whatever the order. WA's "Report" lists the analysis before the
+    hearing and each committee's report under one note. Each such link also gets its own also_inside line: the
+    section is in each file. A document with one link is read the same way either way."""
+    out = []
+    for d in md.get("documents") or []:
+        rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
+        if not rule or rule.get("skip"):
+            stats["documents_unmapped"][d.get("note", "")[:40]] += 1
+            continue
+        links = d.get("links") or [{}]
+        first = {}
+        for lk in links:  # each URL once, for the names
+            first.setdefault(lk.get("url"), lk)
+        unique = list(first.values())
+        if not (rule.get("each_link") and len(unique) > 1):
+            out.append((d, rule, links, d.get("note"), False))
+            continue
+        names = [link_name(lk) for lk in unique]
+        for alt in (lambda lk: urllib.parse.unquote(urllib.parse.urlsplit(lk.get("url") or "").query),
+                    lambda lk: lk.get("url") or ""):
+            if len(set(names)) == len(names) and all(names):
+                break
+            names = [alt(lk) for lk in unique]
+        name = dict(zip(first, names))
+        # a link listed twice is a part twice: its line says "listed again" (build_bill's add)
+        out.extend((d, rule, [lk], f"{d['note']} ({name[lk.get('url')]})" if d.get("note") else name[lk.get("url")], True)
+                   for lk in links)
+    return out
 
 
 def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
@@ -741,19 +826,19 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     used_names = set()  # files/documents/ names in this bill, lower-cased (a clone on macOS ignores case)
     url_paths = {}  # a fetched document's url -> its path, so a document listed twice is one file
     sha_paths = {}  # ... and its sha256 -> its path, so two links to the same bytes are one file too
-    for di, d in enumerate(md.get("documents") or []):
-        rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
-        if not rule or rule.get("skip"):
-            stats["documents_unmapped"][d.get("note", "")[:40]] += 1
-            continue
+    for d, rule, links, label, split in documents_by_rule(md, cfg, stats):
         s = rule["source"]
-        common = dict(by_settings=True, label=d.get("note"), date=d.get("date") or None, state_note=rule.get("label_note"),
+        common = dict(by_settings=True, label=label, date=d.get("date") or None, state_note=rule.get("label_note"),
                       written_by=rule.get("written_by") or rows[s].get("written_by") or None)
-        links = d.get("links") or [{}]
         fetched = next((FETCHED[(rel_dir, x.get("url"))] for x in links if (rel_dir, x.get("url")) in FETCHED), None)
         held = None  # the document's original, when govbot holds it with its text
         again = next((x.get("url") for x in links if x.get("url") in carried_used), None)
         carried = None if again else next((x.get("url") for x in links if x.get("url") in carried_docs), None)
+        if split and not again and not carried and links[0].get("url"):
+            # a link whose bytes another link of this bill already has: the run that made the carried lines merged
+            # it into that line ("listed again ..., at <link>"), so it has no line of its own to carry
+            at = re.compile(rf"at {re.escape(links[0]['url'])}(;|$)")
+            again = next((u for u, ls in carried_used.items() if any(at.search(l["state_note"] or "") for l in ls)), None)
         if fetched:
             held = add_fetched(d, s, common, links, fetched)
         elif again:  # listed again: its carried lines are already in (the run that made them merged the listings
@@ -762,6 +847,9 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             held = next((l["original"] for l in carried_used[again] if l["status"] == "have"), None)
         elif carried:  # --carry-over: the fetch's lines for this document, as they are
             carried_used[carried] = carried_docs.pop(carried)
+            if split:  # made before each_link split the document: now this link's own line (its label, no other formats);
+                # only this rule's source's lines: the same file can be listed under another note too
+                carried_used[carried] = [split_line(l, label) if l["source"] == s else l for l in carried_used[carried]]
             for l in carried_used[carried]:
                 add(l)
             stats["carried_over"]["documents"] += len(carried_used[carried])
@@ -972,7 +1060,10 @@ def main():
         sess = sessions.pick(REPO, st, arg("--session"))
     except ValueError as e:
         sys.exit(f"{st}: {e}")
-    cfg = sessions.settings(st)
+    try:
+        cfg = sessions.settings(st)
+    except ValueError as e:
+        sys.exit(str(e))  # it names states.json and the state
     RUN_NOT_CHECKED[:] = sessions.run_not_checked(cfg, sess)
     try:
         NONE_FOR_TYPES.update({r["source"]: r for r in sessions.none_for_bill_types(st)})
@@ -998,7 +1089,9 @@ def main():
              "placeholders": collections.Counter(),
              "abstracts_unmapped": collections.Counter(), "earlier_not_needed": collections.Counter(),
              "carried_over": collections.Counter(), "carried_over_superseded": [], "carried_over_dropped": [],
-             "files_root": bool(FILES_ROOT), "only_bills": BILLS is not None}
+             "files_root": bool(FILES_ROOT), "only_bills": BILLS is not None,
+             # texts with a '{' or '}' the lines can print (CI's test refuses them; a run only flags them)
+             "printed_braces": [{"field": f, "source": src, "text": t} for f, src, t in printed_braces(st, rows, cfg)]}
     names = sorted(os.listdir(bills_dir))
     if BILLS is not None:  # only these bills (extract's run: the bills it just handled)
         wanted = {x.strip() for x in open(BILLS, encoding="utf-8") if x.strip()}
