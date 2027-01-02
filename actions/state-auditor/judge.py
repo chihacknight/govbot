@@ -58,6 +58,8 @@ EMPTY_SCRAPE = "the scrape saved no bills (0 bills, though the run reads as a fr
 KEEP_DAYS = 120   # verdicts kept in state.json (streaks can run for months: VI, GU)
 IDA_CLOCK_DAYS = 2  # backup-run audit days in a row before "Ida hasn't started the audit" needs you
 RETRY_HOURS = 48  # a run whose summary or failed-job log couldn't be read is retried for this long
+# The judge's own time limits, in the frozen 2027 settings (settings.FROZEN_SHA256)
+LATE_CONSTANTS = {"IDA_CLOCK_DAYS": IDA_CLOCK_DAYS, "RETRY_HOURS": RETRY_HOURS}
 DETAIL_DAYS = 7   # older verdicts keep only what streaks need
 
 
@@ -309,6 +311,68 @@ def daily_cron(expr):
     return None
 
 
+def _cron_field(text, lo, hi):
+    """The values of one cron field ("*", "5", "1-5", "*/15", "1,15", "0-30/10"), or None if it doesn't read."""
+    out = set()
+    for part in text.split(","):
+        rng, _, step = part.partition("/")
+        if not (step.isdigit() or step == "") or step == "0":
+            return None
+        if rng == "*":
+            a, b = lo, hi
+        elif "-" in rng:
+            a, _, b = rng.partition("-")
+            if not (a.isdigit() and b.isdigit()):
+                return None
+            a, b = int(a), int(b)
+        elif rng.isdigit():
+            a = b = int(rng)
+            if step:
+                b = hi
+        else:
+            return None
+        if not lo <= a <= b <= hi:
+            return None
+        out.update(range(a, b + 1, int(step or 1)))
+    return out
+
+
+def cron_next(expr, after, days=400):
+    """The first time after `after` (UTC) that a 5-field cron names, or None if it doesn't read or names none
+    within `days`. Day of month and day of week are either-or when both are set, as in cron."""
+    parts = str(expr).split()
+    if len(parts) != 5:
+        return None
+    fields = [_cron_field(p, lo, hi) for p, (lo, hi) in zip(parts, ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7)))]
+    if None in fields:
+        return None
+    minutes, hours_, dom, months, dow = fields
+    dow = {d % 7 for d in dow}  # 7 is Sunday too
+    dom_any, dow_any = parts[2] == "*", parts[4] == "*"
+    start = after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+    for i in range(days + 1):
+        day = (start + dt.timedelta(days=i)).date()
+        on_dom, on_dow = day.day in dom, (day.isoweekday() % 7) in dow
+        if day.month not in months or not ((on_dom and on_dow) if dom_any or dow_any else (on_dom or on_dow)):
+            continue
+        for h in sorted(hours_):
+            for m in sorted(minutes):
+                t = dt.datetime(day.year, day.month, day.day, h, m, tzinfo=dt.timezone.utc)
+                if t >= start:
+                    return t
+    return None
+
+
+def run_allowance(cron, last, cfg):
+    """Hours a missed-run limit waits beyond a daily schedule's: 0 for a daily cron; for a longer one (CA 2025-26
+    monthly), the hours from its last scheduled run to its next slot, less a day; `run_interval_hours`, if set,
+    instead of the cron. So the limits count from when the next run was due, not from the last one."""
+    if cfg.get("run_interval_hours"):
+        return max(0.0, cfg["run_interval_hours"] - 24.0)
+    due = cron_next(cron, last)
+    return max(0.0, hours(last, due) - 24.0) if due else 0.0
+
+
 def dropped_slots(cron, scheduled_created, now, max_delay_h, days=8):
     """Scheduled days with no run, by matching each run to the earliest open slot it can belong to
     (a run can't name its day; GitHub created them up to ~24 h late in Dec 2026)."""
@@ -358,9 +422,12 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     _migrate_causes(verdicts, items, cleared)
     renamed = _carry_renames(facts, verdicts, items, cleared, closed, reported_bills)
 
+    settings_sha = settings_mod.frozen_sha(settings_doc, LATE_CONSTANTS)
     report = {"now": now_s, "day": audit_day, "first_run": prev_run is None, "repos_checked": 0, "unreadable": [],
               "jurisdictions_error": facts.get("jurisdictions_error"),
               "settings_problems": settings_mod.check(settings_doc), "cron_mismatches": [],
+              # None: the live settings are the frozen 2027 set; else their sha256 (a new test period)
+              "settings_not_frozen": None if settings_sha == settings_mod.FROZEN_SHA256 else settings_sha,
               "fallback_reads": 0, "runs": [], "manual_only": [], "schedule_off": [],
               "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
               "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
@@ -370,6 +437,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
               "runs_not_checked": [], "bills_not_checked": [], "proxy_not_checked": [], "cron_not_checked": [],
               # Repos added to / removed from jurisdictions.yml since the last run, and the items closed with them.
               "list_added": [], "list_removed": [], "closed_items": [], "list_first": None,
+              # Listed in jurisdictions.yml, but its scraper repo doesn't exist yet: one line, never a failure.
+              "not_created": [],
               "renamed": [],
               # Patched scrapers (our fix, until upstream releases it) and the ones staying local: the weekly section.
               "patched": [], "local": []}
@@ -400,6 +469,10 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     for r in repos:
         key = r["scraper"]
         cfgs[key], srcs[key] = settings_mod.resolve(settings_doc, r["state"], r["session"], r["runner"])
+        if r.get("not_created"):  # listed before its repo is made: named once, not a failure, nothing read
+            report["not_created"].append(r["name"])
+            unreadable.add(key)  # an item it had stays as it was
+            continue
         report["unreadable"] += [f"{r['name']}: {e}" for e in r.get("errors") or []]
         if r["schedule"] != "manual":
             if r.get("cron_live") is None:
@@ -564,11 +637,15 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
             report["run_problems"].append(f"{name}: no scheduled run seen yet")
             continue
         last = max(seen)
-        missed[key] = {"name": name, "gap": hours(last, now), "last": last, "cfg": cfg, "src": src,
-                       "cron": (r.get("cron_live") or [r["schedule"]])[0], "sched": sched}
+        cron = (r.get("cron_live") or [r["schedule"]])[0]
+        # A schedule longer than daily: the limits count from its next slot (CA 2025-26 runs monthly, #595/#596)
+        allow = run_allowance(cron, last, cfg)
+        missed[key] = {"name": name, "gap": hours(last, now), "late": hours(last, now) - allow, "last": last,
+                       "cfg": cfg, "src": src, "cron": cron, "sched": sched,
+                       "due": last + dt.timedelta(hours=24 + allow) if allow else None}
 
     # Missed runs: every expected repo late at once is one fleet line, not per-state items.
-    late = {k: m for k, m in missed.items() if m["gap"] > m["cfg"]["missed_run_log_hours"]}
+    late = {k: m for k, m in missed.items() if m["late"] > m["cfg"]["missed_run_log_hours"]}
     if missed and len(late) == len(missed) and len(missed) >= glob["fleet_min_states"]:
         report["fleet"].append(f"No scheduled scrape was created for any of the {len(missed)} scheduled repos "
                                f"in over {glob['missed_run_log_hours']} h (GitHub, not the scrapers).")
@@ -576,8 +653,10 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
         for k, m in sorted(late.items(), key=lambda kv: kv[1]["name"]):
             cfg = m["cfg"]
             since_txt = f"{m['gap']:.0f} h"
+            if m["due"]:  # a longer schedule: say when its run was due
+                since_txt += f" (its schedule `{m['cron']}`: due {m['due']:%m-%d %H:%M} UTC)"
             note = f" ({cfg['missed_run_note']})" if cfg["missed_run_note"] else ""
-            if m["gap"] > cfg["missed_run_needs_you_hours"]:
+            if m["late"] > cfg["missed_run_needs_you_hours"]:
                 candidate(f"missed:{k}", repo=k, name=m["name"], kind="missed", since=iso(m["last"]), count=1,
                           what=f"{m['name']}: no scheduled run for {since_txt}{note}",
                           evidence=f"https://github.com/{k}/actions/workflows/openstates-scrape.yml",

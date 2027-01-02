@@ -1,0 +1,60 @@
+{
+ "defaults": {
+  "failed_runs_needs_you": 3,
+  "fleet_min_states": 3,
+  "known_ongoing_days": 30,
+  "max_schedule_delay_hours": 24,
+  "missed_run_log_hours": 30,
+  "missed_run_needs_you_hours": 54,
+  "missed_run_note": "",
+  "not_updated_needs_you": 3,
+  "patch_back_days": 7,
+  "quiet_days": 14,
+  "report_proxy_use": false,
+  "run_interval_hours": 0,
+  "same_item_within_runs": 2,
+  "second_count": null,
+  "skipped_bill_heads_up": 3,
+  "stuck_run_hours": 24
+ },
+ "judge": {
+  "IDA_CLOCK_DAYS": 2,
+  "RETRY_HOURS": 48
+ },
+ "settings_file": {
+  "defaults": {
+   "missed_run_log_hours": 30,
+   "missed_run_needs_you_hours": 54
+  },
+  "groups": {
+   "runner-proxy": {
+    "report_proxy_use": true
+   },
+   "runner-self-hosted": {
+    "missed_run_note": "Ida offline?"
+   },
+   "slow-territory": {
+    "quiet_days": 45
+   }
+  },
+  "states": {
+   "gu": {
+    "groups": [
+     "slow-territory"
+    ]
+   },
+   "mp": {
+    "quiet_days": 21
+   },
+   "vi": {
+    "groups": [
+     "slow-territory"
+    ],
+    "second_count": {
+     "source": "state-csv",
+     "url": "https://billtracking.legvi.org/export-csv/"
+    }
+   }
+  }
+ }
+}
