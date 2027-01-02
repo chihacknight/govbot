@@ -26,6 +26,7 @@ this auditor can detect", never "verified".
 | Fallback | `.windycivi/warning_history.json` | Only without an artifact, and only when one run finished that UTC day (it keeps one entry per day) |
 | New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
 | Format red | The same `format.yml` runs (3 days back); for a newest run that failed, its failed jobs' failure annotations (2 calls) | See "Format red" below |
+| No bills | The newest finished `extract-text.yml` run (1 call); when it failed, its failure annotations (2 calls) | See "No bills" below |
 | Likely vote-key renames | The data repo's `.windycivi/vote_key_renames.jsonl` (format's, #684) and the relabel manifests in `.windycivi/relabels/` | See the rules below. 1 call for a repo without the file; with it, 1 more for the listing and 1 per manifest (at most 200; 20 MB a file, 50 MB a repo) |
 | Old vote keys back after the relabel | The data repo's `.windycivi/vote_key_returns.jsonl` (format's, #699) and the same relabel manifests | See the rules below. 1 call for a repo without the file; with it, the manifests the renames read already read, never read again (without a renames file, 1 for the listing and 1 per manifest). Same limits, the returns file counted in the repo's 50 MB |
 | Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting; frozen for 2027 (below) |
@@ -83,10 +84,13 @@ this auditor can detect", never "verified".
   - a **formatted** repo on its second red night in a row ("format of <data repo> failed 2 nights in a row"); one red
     night is the daily-log line only. A day counts as green when a run that day succeeded;
   - on-demand pairs too (FL's), when a format run exists since the last audit.
-  - not for #722's `::error title=No bills::` (format has run, but the repo has no bills) on a repo that has never
-    had bills (no `latest_timestamp_seen.txt`): a session whose scrape holds only jurisdiction files so far is red
-    every night until the legislature files bills, which nobody can fix. It's the bills line's "no bills yet" only,
-    never an item and never counted for the fleet item. On a repo that had bills, "No bills" keeps the 2-night rule.
+- **No bills** (#722's `::error title=No bills::`, written by extract's `no_bills.sh` in the `extract-text.yml` run):
+  format has run (its marker holds a sha) but the repo has no bills. That usually means a wrong session id filed every
+  bill under `.windycivi/errors/wrong_session/`, so it's a Needs-you item whether the repo had bills before or never
+  (a never-formatted repo with no bills is a green no-op in extract). One item per repo, `no_bills:`, linked to the
+  newest finished extract run, with "check .windycivi/errors/ (wrong_session/ means a wrong session id)"; it clears
+  when the newest run isn't that red. Only that exact title, and never part of the format fleet item. Read: the
+  newest finished extract run (1 call), and its failure annotations only when it failed (2 calls).
   One item per repo, `format:`, with the newest red run as its evidence and the first red run as its start; it
   clears with the next green night. A night without a format run, one still running, or runs that couldn't be read
   keep it as it was.

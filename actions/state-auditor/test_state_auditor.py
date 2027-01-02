@@ -3301,6 +3301,9 @@ def judge_mod_code(value, n):
     return _cap(value, n)
 
 
+# #722's extract red, as actions/extract/scripts/no_bills.sh writes it
+NO_BILLS_ERR = {"title": "No bills", "message": "Format has run (0123456) but this repo has no bills: check "
+                ".windycivi/errors/ (a wrong session id files every bill under wrong_session/)."}
 # #722's red, as check_new_data.sh writes it (its ::error title and message)
 WAITING = {"title": "First load waiting", "message": "First load waiting more than 48 h for a complete scrape; the last "
            "complete-scrape marker is missing. Start a scrape by hand. (auto-save abc1234, waiting 49 h)"}
@@ -3460,48 +3463,77 @@ class FormatRed(unittest.TestCase):
             self.assertEqual(len(rep["new_items"]), 1 if day == 8 else 0, day)
         self.assertEqual(keys, [[("fleet:format:2026-12-08", "2026-12-08T00:00:00Z")]] * 7)
 
-    def test_no_bills_on_a_repo_that_never_had_any_is_a_log_line_only(self):
-        # #722's "No bills": format has run, but the session's scrape holds only jurisdiction files so far
-        no_bills = {"title": "No bills", "message": "Format has run (0123456) but this repo has no bills: check "
-                    ".windycivi/errors/ (a wrong session id files every bill under wrong_session/)."}
+    # ------------------------------------------------------------------ #722's "No bills", from extract
 
-        def new(k, day):
-            return repo(f"N{k} 2027", daily(300 * (k + 1), 4, lambda _: fresh(), end=f"2026-12-{day:02d}T05:00:00"),
-                        session="2027", state=f"n{k}", new_bills_seen=None,
-                        format_runs=[frun(1000 * d + k, f"2026-12-{d:02d}T06:00:00Z") for d in range(day - 2, day + 1)],
-                        format_error={"run": 1000 * day + k, **no_bills})
-        s, rep = audit([new(0, 10)] + self.healthy(1), now=at("2026-12-10T20:00:00"))
-        self.assertEqual(rep["new_items"], [])
-        log = render.daily_log(rep)
-        self.assertIn("no bills yet (format ran; the session has none filed so far): N0 2027", log)
-        self.assertNotIn("format failed: N0 2027", log)
-        # Night after night: still never an item
-        s2, rep = audit([new(0, 11)] + self.healthy(1, end="2026-12-11T05:00:00"), now=at("2026-12-11T20:00:00"), state=s)
-        self.assertEqual((rep["new_items"], s2["items"]), ([], {}))
-        # Never counted toward the fleet: 3 such repos plus 2 ordinary reds give the 2 reds' own items, no fleet
-        end = "2026-12-10T05:00:00"
-        reds = [repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end=end),
-                     format_runs=[frun(10 * k + 1, "2026-12-09T06:00:00Z"), frun(10 * k + 2, f"2026-12-10T06:0{k}:00Z")])
-                for k in range(2)]
-        _, rep = audit([new(k, 10) for k in range(3)] + reds, now=at("2026-12-10T20:00:00"))
-        self.assertEqual(sorted(it["kind"] for it in rep["new_items"]), ["format_failed", "format_failed"])
-        # Only the exact title: another red on such a repo is its first-format item
-        _, rep = audit([dict(new(0, 10), format_error={"run": 10000, "title": "No bills!", "message": "x"})]
-                       + self.healthy(1), now=at("2026-12-10T20:00:00"))
-        self.assertEqual([it["kind"] for it in rep["new_items"]], ["first_format_failed"])
+    def extract(self, conclusion="failure", err=None, i=77):
+        return {"extract_run": {"id": i, "created_at": "2026-12-10T07:00:00Z", "conclusion": conclusion,
+                                "html_url": f"https://example/extract/{i}"},
+                "extract_error": {"run": i, **err} if err else None}
 
-    def test_no_bills_on_a_repo_that_had_bills_keeps_the_two_night_rule(self):
-        no_bills = {"title": "No bills", "message": "Format has run (0123456) but this repo has no bills"}
-        runs = [frun(1, "2026-12-09T06:00:00Z", "success")]
-        oh = lambda fr, day: repo("OH", daily(1, 4, lambda _: fresh(), end=f"2026-12-{day:02d}T05:00:00"),  # noqa: E731
-                                  format_runs=fr, format_error={"run": fr[-1]["id"], **no_bills})
-        s1, rep = self.night(oh(runs + [frun(2, "2026-12-10T06:00:00Z")], 10), 10)
-        self.assertEqual(rep["new_items"], [])
-        self.assertIn("format failed: OH", render.daily_log(rep))
-        s2, rep = self.night(oh(runs + [frun(2, "2026-12-10T06:00:00Z"), frun(3, "2026-12-11T06:00:00Z")], 11), 11, s1)
-        self.assertEqual([it["what"] for it in rep["new_items"]],
-                         ["OH: format of data/oh failed 2 nights in a row (`'Format has run (0123456) but this repo has "
-                          "no bills'`)"])
+    def test_no_bills_from_extract_needs_you_had_bills_or_never(self):
+        runs = [frun(1, "2026-12-10T06:00:00Z", "success")]
+        never = repo("NY 2027-2028", daily(1, 4, lambda _: fresh()), session="2027-2028", state="ny",
+                     new_bills_seen=None, format_runs=runs, **self.extract(err=NO_BILLS_ERR))
+        had = repo("OH", daily(1, 4, lambda _: fresh()), format_runs=runs, **self.extract(err=NO_BILLS_ERR))
+        for r in (never, had):
+            s, rep = self.night(r, 10)
+            self.assertEqual([(it["kind"], it["what"], it["evidence"], it["since"]) for it in rep["new_items"]],
+                             [("no_bills", f"{r['name']}: format has run but {r['data']} has no bills",
+                               "https://example/extract/77", "2026-12-10T07:00:00Z")])
+            self.assertIn("wrong_session/ means a wrong session id", rep["new_items"][0]["check"])
+            # The next green extract run clears it
+            s2, rep = self.night(dict(r, **self.extract("success", i=78)), 11, s)
+            self.assertEqual([c["kind"] for c in rep["cleared_today"]], ["no_bills"])
+
+    def test_no_bills_only_by_its_exact_title_on_a_red_extract_run(self):
+        runs = [frun(1, "2026-12-10T06:00:00Z", "success")]
+        base = repo("OH", daily(1, 4, lambda _: fresh()), format_runs=runs)
+        for ex in (self.extract(err={"title": "No bills!", "message": "x"}),  # another title
+                   self.extract(err={"title": "", "message": "Process completed with exit code 1."}),
+                   self.extract("success"),  # green
+                   dict(self.extract("success"), extract_error={"run": 77, **NO_BILLS_ERR}),  # green, a stray why
+                   dict(self.extract(err=NO_BILLS_ERR), extract_error={"run": 76, **NO_BILLS_ERR}),  # another run's
+                   {"extract_run": None, "extract_error": None}):  # no extract run
+            _, rep = self.night(dict(base, **ex), 10)
+            self.assertEqual(rep["new_items"], [], ex)
+        # A read that failed keeps an open item as it was
+        s, _ = self.night(dict(base, **self.extract(err=NO_BILLS_ERR)), 10)
+        s2, rep = self.night(dict(base, errors=["extract runs: HTTP 502: Bad Gateway"]), 11, s)
+        self.assertEqual((list(s2["items"]), rep["cleared_today"]), (["no_bills:org/oh-scraper"], []))
+
+    def test_fetch_reads_the_newest_extract_run_and_why_only_when_red(self):
+        import fetch
+        calls = []
+
+        def api(conclusion):
+            class Api:
+                def get(self, path):
+                    calls.append(path)
+                    if "extract-text.yml/runs" in path:
+                        return {"workflow_runs": [{"id": 90, "created_at": "2026-12-10T07:00:00Z", "event": "push",
+                                                   "conclusion": conclusion, "html_url": "https://example/extract/90"}]}
+                    if path.endswith("/runs/90/jobs"):
+                        return {"jobs": [{"id": 91, "conclusion": "failure"}]}
+                    if path.endswith("/check-runs/91/annotations"):
+                        return [{"annotation_level": "failure", "title": "", "message": "Process completed with exit code 1."},
+                                {"annotation_level": "failure", **NO_BILLS_ERR}]
+                    raise fetch.ApiError(404, "Not Found")
+
+                def get_pages(self, path, key, max_pages=5):
+                    return []
+
+                def raw(self, repo, path, ref=None, max_bytes=None):
+                    raise fetch.ApiError(404, "Not Found")
+            return Api()
+        r = fetch.fetch_repo(api("failure"), repo("OH", []), NOW, "2026-12-09T00:00:00Z", {1})
+        self.assertEqual((r["extract_run"]["id"], r["extract_error"]), (90, {"run": 90, **NO_BILLS_ERR}))
+        self.assertEqual([c for c in calls if "extract" in c or "/runs/90/" in c or "check-runs" in c],
+                         ["repos/data/oh/actions/workflows/extract-text.yml/runs?status=completed&per_page=1",
+                          "repos/data/oh/actions/runs/90/jobs", "repos/data/oh/check-runs/91/annotations"])
+        calls.clear()
+        r = fetch.fetch_repo(api("success"), repo("OH", []), NOW, "2026-12-09T00:00:00Z", {1})
+        self.assertEqual((r["extract_run"]["conclusion"], r["extract_error"]), ("success", None))
+        self.assertEqual(len([c for c in calls if "extract" in c or "jobs" in c or "check-runs" in c]), 1)
 
     def test_an_annotation_is_capped_and_inert(self):
         long = "`@someone` [x](https://example) " + "y" * 200

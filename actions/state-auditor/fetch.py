@@ -10,6 +10,9 @@ replayed. Shape:
                 "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion, id, html_url}] |
                 null, "format_error": {"run": id, "title", "message"} | null (the newest format run, when it
                 failed: its first failure annotation, e.g. #722's "First load waiting"),
+                "extract_run": {id, created_at, conclusion, html_url} | null (the newest finished extract-text.yml
+                run), "extract_error": {"run", "title", "message"} | null (when it failed: as format_error, e.g.
+                #722's "No bills"),
                 "vote_key_renames": {"pending": {night: {rule: n}}, "person": {night: {reason: pairs}},
                                      "groups": {night: n}, "largest_group": n, "pairs": n, "done": n, "kept": n,
                                      "manifests": n} | null (see
@@ -541,8 +544,8 @@ def _data_bills_before(api, data, state, session, before, summary_before=None):
 def fetch_repo(api, repo, now, since, known_ids):
     """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
     r = dict(repo, not_created=False, cron_live=None, workflow_state=None, runs=[], warning_history=None,
-             new_bills_seen=None, format_runs=None, format_error=None, vote_key_renames=None, vote_key_returns=None,
-             errors=[])
+             new_bills_seen=None, format_runs=None, format_error=None, extract_run=None, extract_error=None,
+             vote_key_renames=None, vote_key_returns=None, errors=[])
     scr, data = repo["scraper"], repo["data"]
 
     def attempt(what, fn):
@@ -645,12 +648,22 @@ def fetch_repo(api, repo, now, since, known_ids):
             # Why it's red, in 2 calls, only for a newest run that failed: its failed jobs' failure annotations (#722's
             # `::error title=First load waiting::…` is one; GitHub's own "Process completed with exit code N" comes last)
             r["format_error"] = attempt("format run annotations", lambda: _format_error(api, data, done[-1]["id"]))
+    # The newest finished extract-text.yml run (1 call; #722's `::error title=No bills::` is written there, by
+    # actions/extract/scripts/no_bills.sh), and why, only when it failed (2 calls). No workflow (a 404) is none.
+    ex = attempt("extract runs", lambda: _maybe(api.get, f"repos/{data}/actions/workflows/extract-text.yml/runs"
+                                                          f"?status=completed&per_page=1"))
+    if ex:
+        newest = (ex.get("workflow_runs") or [None])[0]
+        if newest:
+            r["extract_run"] = {k: newest.get(k) for k in ("id", "created_at", "conclusion", "html_url")}
+            if newest.get("conclusion") == "failure" and newest.get("id"):
+                r["extract_error"] = attempt("extract run annotations", lambda: _format_error(api, data, newest["id"]))
     return r
 
 
 def _format_error(api, data, run_id):
     """{"run", "title", "message"} of the run's first failure annotation (one of ours before GitHub's exit-code one),
-    or None when it has none."""
+    or None when it has none. For format's runs and extract's."""
     jobs = api.get(f"repos/{data}/actions/runs/{run_id}/jobs")["jobs"]
     found = []
     for j in jobs:
