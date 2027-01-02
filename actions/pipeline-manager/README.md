@@ -16,6 +16,9 @@ Per state:
   `govbot-openstates-scrapers/<st>-<id>-scraper` + `govbot-data/<st>-<id>` (the id lower-cased;
   characters outside `[a-z0-9._-]` become `-`). `schedule` defaults to the state's `scrape_cron`;
   `manual` = no schedule. Anything else on a session overrides the state's settings.
+  A new session is listed only once its session has bills (at the source or in OpenStates), and
+  applied soon after its PR merges: a listed pair that scrapes 0 bills is an auditor problem
+  (EMPTY_SCRAPE), and `govbot clone <st>:current` needs an applied pair.
 - **`old_repos:`** the one-repo-per-state pair from before the 2026-11 reorg: `history` (moved to
   `govbot-history`, read-only) or `manual` (still running in the live orgs, managed by hand: dc gu
   mi mp nj oh pa usa vi).
