@@ -482,15 +482,17 @@ def current_unavailable(proc):
 
 
 UNREAD_FORMATS = ("word_not_read", "format_not_read")
+WORD_FILE_REASONS = ("word_old_format", "word_encrypted")  # about a file sent for a .docx link
 
 
-def extract_reasons(rec):
+def extract_reasons(rec, docx=False):
     """extract's recorded reason codes ('download_failed+no_text_layer') as caveats, for a version this program
     can read: the unread-format codes are about the bill's other versions (each has its own link_only line), so
-    they're left out, and [] when nothing else is left."""
+    they're left out, and so are the Word-file codes unless this version has a .docx link (docx); [] when nothing
+    else is left."""
     reasons = [x for x in (rec.get("reason") or "").split("+") if x] or ["no_versions_found"]
     return [c if c in CAVEATS else {"code": c, "says": f"Govbot's extract step gave the reason '{c}'."}
-            for c in reasons if c not in UNREAD_FORMATS]
+            for c in reasons if c not in UNREAD_FORMATS and (docx or c not in WORD_FILE_REASONS)]
 
 
 def carried_lines(bill_dir):
@@ -666,8 +668,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             unread_versions += s == "state_text"
             if s == "state_text" and pdf:  # no text read for this version: its PDF is not 'not needed'
                 unread_pdfs.append((note, v.get("date"), pdf, "no text of this version was read (see the state_text line)"))
-            why = extract_reasons(unavailable) if unavailable else []
             word = next((x for x in v.get("links") or [] if version_kind(x) == "word"), None)
+            why = extract_reasons(unavailable, docx=bool(word)) if unavailable else []
             if word and not any(version_kind(x) in ("xml", "html", "pdf") for x in v.get("links") or []):
                 # a Word-only (.docx) version extract reads but holds no text of. no_versions_found was set before
                 # extract read Word, word_not_read can't be told from a mark set before it (or an old .doc file

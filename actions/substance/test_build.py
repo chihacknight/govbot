@@ -592,6 +592,24 @@ class AnyRepo(RepoCase):
         self.assertEqual((got[("pdf_text", "Enrolled")]["status"], self.cav(got[("pdf_text", "Enrolled")])),
                          ("link_only", []))
 
+    def test_a_word_file_reason_stays_on_the_docx_version(self):
+        # extract's reason is per bill: "download_failed+word_old_format". The PDF that failed says download_failed
+        # only (word_old_format is about the file sent for a .docx link); the .docx version keeps word_old_format.
+        for reason in ("word_old_format", "word_encrypted"):
+            with self.subTest(reason=reason):
+                self.tearDown(); self.setUp()
+                got = self.word_bill({"Radicado": [pdf("https://example.org/PC0595.pdf")], "Entirillado": [self.DOCX]},
+                                     f"download_failed+{reason}")
+                l = got[("pdf_text", "Radicado")]
+                self.assertEqual((l["status"], self.cav(l)), ("tried_failed", ["download_failed"]))
+                self.assertEqual(self.cav(got[("state_text", "Entirillado")]), ["download_failed", reason])
+                self.tearDown(); self.setUp()  # only the Word-file reason: nothing said of the PDF version
+                got = self.word_bill({"Radicado": [pdf("https://example.org/PC0595.pdf")], "Entirillado": [self.DOCX]},
+                                     reason)
+                self.assertEqual((got[("pdf_text", "Radicado")]["status"], self.cav(got[("pdf_text", "Radicado")])),
+                                 ("link_only", []))
+                self.assertEqual(self.cav(got[("state_text", "Entirillado")]), [reason])
+
     def test_a_version_in_another_format_not_read_says_so(self):
         got = self.word_bill({"Radicado": [{"url": "https://example.org/PC0595.wpd", "media_type": "application/wordperfect"}]},
                              "format_not_read")
