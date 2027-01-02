@@ -142,6 +142,8 @@ runs:
         # Through env, not pasted into the script: the scripts validate both.
         SCRAPE_SESSION: ${{ inputs.session }}
         SCRAPE_SCRAPERS: ${{ inputs.scrapers }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
       run: |
         set -euo pipefail
         # Persist image for later steps (manifest)
@@ -158,6 +160,20 @@ runs:
           fi
           bash "${{ github.action_path }}/scrape-ca.sh" "$(pwd)" "${{ github.workspace }}" "${DOCKER_IMAGE_TAG}" "${SCRAPE_SESSION}" || true
         else
+          # The shrink guard compares with its base, the last complete scrape that lost nothing,
+          # kept in .windycivi/shrink_guard.json. Where that has no base yet (a repo's first night
+          # after this change), it uses the nightly release's tarball, which only an accepted scrape
+          # makes. No tarball either (a new repo, or the download failed): scrape.sh falls back to
+          # the folder, and says so in its log.
+          if ! jq -e '.base.bills | numbers' "${{ github.workspace }}/.windycivi/shrink_guard.json" >/dev/null 2>&1; then
+            BASELINE_DIR="${RUNNER_TEMP}/shrink-guard-baseline"
+            rm -rf "$BASELINE_DIR"; mkdir -p "$BASELINE_DIR"
+            if gh release download nightly --repo "$GH_REPO" --pattern scrape-snapshot-nightly.tgz --dir "$BASELINE_DIR" 2>&1; then
+              export SCRAPE_BASELINE_TGZ="${BASELINE_DIR}/scrape-snapshot-nightly.tgz"
+            else
+              echo "ℹ️ No nightly tarball to compare with (see above); the shrink guard uses the folder."
+            fi
+          fi
           bash "${{ github.action_path }}/scrape.sh" "${{ inputs.state }}" "${DOCKER_IMAGE}" "$(pwd)" "${{ github.workspace }}" "${API_KEYS_JSON}" "${{ inputs.branch }}" "${SCRAPE_SESSION}" "${SCRAPE_SCRAPERS}" || true
         fi
 
@@ -750,8 +766,23 @@ runs:
           # into its own collapsible group; explicitly closed before surfacing
           # a failure so a real commit error still shows up outside any group,
           # not trapped inside a collapsed section.
+          # The subject says which kind of commit this is, and the body's trailer whether
+          # _data/<state> is now one complete scrape (format reads the trailer):
+          # - accepted, _data replaced by the whole scrape: "🕷️ Scrape data for", yes;
+          # - held and merged (scrape.sh, merge_held_scrape.sh): "🧩 Merged scrape data for <state>
+          #   after shrink", no;
+          # - anything else (a failed or empty scrape, a held one that couldn't be merged): "🕷️
+          #   Scrape data for", no. The 30-minute auto-save (scrape.sh) is always no.
+          SCRAPE_COMPLETE=no
+          COMMIT_SUBJECT="🕷️ Scrape data for ${{ inputs.state }} - $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
+          if [ "${SCRAPE_REPLACED_DATA:-}" = "true" ]; then
+            SCRAPE_COMPLETE=yes
+          elif [ "${SCRAPE_MERGED_DATA:-}" = "true" ]; then
+            COMMIT_SUBJECT="🧩 Merged scrape data for ${{ inputs.state }} after shrink"
+          fi
+          export SCRAPE_COMPLETE
           echo "::group::📝 git commit summary (renamed/changed files)"
-          if ! git commit -m "🕷️ Scrape data for ${{ inputs.state }} - $(date -u +'%Y-%m-%d %H:%M:%S UTC')"; then
+          if ! git commit -m "$COMMIT_SUBJECT" -m "Scrape-Complete: ${SCRAPE_COMPLETE}"; then
             echo "::endgroup::"
             echo "❌ git commit failed" >&2
             exit 1

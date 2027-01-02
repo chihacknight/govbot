@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bring origin's branch into this run's scrape commit, keeping this run's data.
-# Usage, in the scraper repo after committing: merge_keep_scrape.sh <state> <branch> [exact]
+# Usage, in the scraper repo after committing: [SCRAPE_COMPLETE=yes|no] merge_keep_scrape.sh <state> <branch> [exact]
 # exact only when this run replaced _data/<state> with its whole scrape (scrape.sh sets
 # SCRAPE_REPLACED_DATA); otherwise a clean merge keeps what others pushed there.
 #
@@ -62,5 +62,9 @@ MERGED="$(comm -12 <(git diff --cached --name-only "$RUN" -- "$DATA" | sort) \
 WITH_MARKERS="$(printf '%s\n' "$MERGED" | grep -v '^$' | tr '\n' '\0' | \
   xargs -0 -r git grep --cached -l -E '^(<{7,}|>{7,}) ' -- 2>/dev/null || true)"
 [ -z "$WITH_MARKERS" ] || abort "Conflict markers in files this merge wrote: $(echo "$WITH_MARKERS" | head -5 | tr '\n' ' ')"
-git commit -q --no-edit -m "🔄 Auto-merge: kept scraped data" || abort "git commit failed"
+# SCRAPE_COMPLETE (yes/no, from the caller): the trailer of the commit this merge is for, so the
+# merge commit, which can end up as the branch's tip, says the same. The subject stays.
+TRAILER=()
+[ -z "${SCRAPE_COMPLETE:-}" ] || TRAILER=(-m "Scrape-Complete: ${SCRAPE_COMPLETE}")
+git commit -q --no-edit -m "🔄 Auto-merge: kept scraped data" "${TRAILER[@]+"${TRAILER[@]}"}" || abort "git commit failed"
 echo "✅ Merged origin/${BRANCH}, keeping this run's ${DATA}"
