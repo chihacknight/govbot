@@ -30,9 +30,11 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: write
+    # Not after Govbot Nightly's daily run: it succeeds without publishing on a quiet day, and this
+    # workflow's own 06:00 run comes after it anyway.
     if: >-
       github.event_name != 'workflow_run' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'schedule')
 
     steps:
       - name: Checkout

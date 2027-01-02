@@ -73,8 +73,9 @@ concurrency:
 
 jobs:
   # Every event but the daily schedule builds. The schedule builds when main has a change on the push list (the
-  # same files, as git pathspecs) that the published nightly doesn't: the last such commit isn't an ancestor of the
-  # commit the `nightly` tag points at. No tag, or a tag git can't place, builds too.
+  # same files, as git pathspecs) that the published nightly doesn't: a commit in tag..HEAD touches the list. No
+  # tag, or a tag git can't place, builds too. Windows nightly and the end-to-end test don't follow a scheduled
+  # run (they have their own later crons).
   due:
     name: Is a nightly due
     runs-on: ubuntu-latest
@@ -105,14 +106,19 @@ jobs:
             ':(exclude,glob)actions/mcp/**/*.md' ':(exclude)actions/mcp/scenarios' ':(exclude)actions/mcp/__snapshots__'
             ':(exclude)actions/mcp/scripts')
           build=false
-          for last in "$(git log -1 --format=%H HEAD -- "${main_list[@]}")" \
-                      "$(git log -1 --format=%H HEAD -- actions/mcp/scripts/build-bundle.sh)"; do
-            [ -n "$last" ] || continue
-            if [ -z "$tag" ] || ! git merge-base --is-ancestor "$last" "$tag" 2>/dev/null; then
-              echo "Not in the published nightly (${tag:0:7}): $(git log -1 --format='%h %s' "$last")"
+          if [ -z "$tag" ] || ! git cat-file -e "$tag^{commit}" 2>/dev/null; then
+            echo "No nightly tag git can place (${tag:0:7}): building."
+            build=true
+          else
+            # Every commit main has that the tag's commit doesn't, not only the newest (a merge commit can bring
+            # older ones)
+            for new in "$(git log -1 --format=%H "$tag..HEAD" -- "${main_list[@]}")" \
+                       "$(git log -1 --format=%H "$tag..HEAD" -- actions/mcp/scripts/build-bundle.sh)"; do
+              [ -n "$new" ] || continue
+              echo "Not in the published nightly (${tag:0:7}): $(git log -1 --format='%h %s' "$new")"
               build=true
-            fi
-          done
+            done
+          fi
           [ "$build" = true ] || echo "The published nightly (${tag:0:7}) has every change on the list: nothing to build."
           echo "build=$build" >> "$GITHUB_OUTPUT"
 

@@ -31,10 +31,12 @@ jobs:
   published-nightly:
     name: "Windows: the published nightly installs, runs and updates"
     # Only after a nightly that published: a successful run, and not a pull request's run (a
-    # fork's PR from its own main matches `branches: [main]` too).
+    # fork's PR from its own main matches `branches: [main]` too), nor Govbot Nightly's daily run, which
+    # succeeds without publishing on a quiet day; this workflow's own 06:40 run comes after it anyway.
     if: >-
       github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request'
+       && github.event.workflow_run.event != 'schedule')
     runs-on: windows-latest
     steps:
       - name: Install the published nightly with the documented command, in Windows PowerShell 5.1
