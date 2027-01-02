@@ -88,9 +88,11 @@ this auditor can detect", never "verified".
   keep it as it was.
   A night red on `fleet_min_states` (3) repos or more at once is ONE fleet item instead: "Fleet: format failed on N
   repos on the same night (GitHub or format itself, not the scrapers): A, B, C and N more", linked to the newest red
-  run. Those repos' own items aren't opened then; one already open stays as it is. Its key and start are the first
-  of the nights in a row with that many red repos (UTC days, from the 3 days of runs read), so an audit days late
-  finds the same item as daily ones. It clears on a night under that count with a green run somewhere (with none
+  run. #722's "First load waiting" isn't counted (that red is about the scrape): each such repo always gets its
+  own item with the hand-start advice. The fleet's repos' own items aren't opened then; one already open stays as
+  it is. A new fleet item's key and start are the first of the nights in a row with that many red repos (UTC days,
+  from the 3 days of runs read), so an audit days late finds the same item as daily ones; while it's open and the
+  night is still a fleet night, it keeps its key and start, however long the outage. It clears on a night under that count with a green run somewhere (with none
   green, nothing was formatted anywhere, so it's kept). An annotation shown in an item is capped at 80 characters
   in a code span, as the rename checks' values are (it comes from a log).
 - **Listed, not created yet:** a pair in `jurisdictions.yml` whose scraper repo doesn't exist on GitHub yet is one

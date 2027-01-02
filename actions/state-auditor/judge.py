@@ -1270,20 +1270,25 @@ def _format_failures(repos, items, unreadable, candidate, window_start, now, fle
     newest red run; it clears with the next green night. A night without a format run, one still running, or runs
     that couldn't be read keep it as it was.
     A night format is red on fleet_min repos or more at once is ONE fleet item (as the scrapers' fleet rule): the
-    cause is GitHub or format itself, not the scrapers. Its repos' own items aren't opened then (one already open
-    stays as it is). Its key and start are the first of the nights in a row with fleet_min red repos or more (UTC
-    days, from the runs read: 3 days back), so an audit days late finds the same item as daily audits. It clears on
-    a night under fleet_min with a green run somewhere; with none green (nothing formatted anywhere), it's kept."""
-    judged = []  # (repo, tonight, streak, open_ended, first, newest)
+    cause is GitHub or format itself, not the scrapers. #722's "First load waiting" isn't counted: it's the scrape,
+    and each such repo gets its own item. The fleet's repos' own items aren't opened then (one already open stays as
+    it is). A new fleet item's key and start are the first of the nights in a row with fleet_min red repos or more
+    (UTC days, from the runs read: 3 days back), so an audit days late finds the same item as daily audits; while
+    one is open and it's still a fleet night, its key and start stay. It clears on a night under fleet_min with a
+    green run somewhere; with none green (nothing formatted anywhere), it's kept."""
+    judged = []  # (repo, tonight, streak, open_ended, first, newest, the newest red run's annotation or None)
     for r in repos:
         key = r["scraper"]
         fr = r.get("format_runs")
         tonight, streak, open_ended, first, newest = format_night(fr, window_start, now)
         keep = key in unreadable or fr is None or tonight in (None, "running")
-        judged.append((r, "keep" if keep else tonight, streak, open_ended, first, newest))
-    red = [j for j in judged if j[1] == "red"]
+        err = r.get("format_error") if newest and (r.get("format_error") or {}).get("run") == newest.get("id") else None
+        judged.append((r, "keep" if keep else tonight, streak, open_ended, first, newest, err))
+    # #722's "First load waiting" is about the scrape, not format: never in the fleet count, always its own item with
+    # the hand-start advice (Sartaj's review of #731, 1)
+    red = [j for j in judged if j[1] == "red" and (j[6] or {}).get("title") != FIRST_LOAD_WAITING]
     fleet = len(red) >= fleet_min
-    open_fleet = [k for k in items if k.startswith(FORMAT_FLEET)]
+    open_fleet = sorted(k for k in items if k.startswith(FORMAT_FLEET))
     if fleet:
         newest = max((j[5] for j in red), key=lambda f: f["created_at"])
         names = sorted(j[0]["name"] for j in red)
@@ -1298,8 +1303,11 @@ def _format_failures(repos, items, unreadable, candidate, window_start, now, fle
         start = dt.date.fromisoformat(newest["created_at"][:10])
         while red_on[(start - dt.timedelta(days=1)).isoformat()] >= fleet_min:
             start -= dt.timedelta(days=1)
-        candidate(FORMAT_FLEET + start.isoformat(), repo=None, name="Fleet", kind="fleet_format",
-                  since=f"{start.isoformat()}T00:00:00Z", count=len(red),
+        # One already open and still a fleet night: its key and start stay (only 3 days of runs are read, so in a
+        # longer outage the first red night found moves a day each day; Sartaj's review of #731, 2)
+        k_fleet = open_fleet[0] if open_fleet else FORMAT_FLEET + start.isoformat()
+        since = items[k_fleet]["since"] if open_fleet else f"{start.isoformat()}T00:00:00Z"
+        candidate(k_fleet, repo=None, name="Fleet", kind="fleet_format", since=since, count=len(red),
                   what=f"Fleet: format failed on {len(red)} repos on the same night (GitHub or format itself, not the "
                        f"scrapers): {shown}",
                   evidence=newest.get("html_url"),
@@ -1308,18 +1316,18 @@ def _format_failures(repos, items, unreadable, candidate, window_start, now, fle
     elif open_fleet and not any(j[1] == "green" for j in judged):
         for k in open_fleet:
             candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
-    for r, tonight, streak, open_ended, first, newest in judged:
+    in_fleet = {id(j[0]) for j in red} if fleet else set()
+    for r, tonight, streak, open_ended, first, newest, err in judged:
         key, name, data = r["scraper"], r["name"], r["data"]
         k = f"format:{key}"
-        if tonight in ("keep", "green") or fleet:
-            if (tonight == "keep" or fleet and tonight == "red") and k in items:  # open before the fleet night: kept
+        if tonight in ("keep", "green") or id(r) in in_fleet:
+            if (tonight == "keep" or id(r) in in_fleet) and k in items:  # open before the fleet night: kept
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
             continue
         never = r.get("new_bills_seen") is None and not any(
             e.startswith("latest_timestamp_seen") for e in r.get("errors") or [])
         if not never and streak < 2:
             continue  # one red night on a formatted repo: the daily log's line only
-        err = r.get("format_error") if (r.get("format_error") or {}).get("run") == newest.get("id") else None
         waiting = bool(err) and err.get("title") == FIRST_LOAD_WAITING
         if waiting:
             why = ": its first load waited more than 48 h for a complete scrape, so nothing is loaded"

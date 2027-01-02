@@ -3424,6 +3424,42 @@ class FormatRed(unittest.TestCase):
                         now=at("2026-12-13T20:00:00"), state=s3)
         self.assertEqual(s4["items"], {})
 
+    def test_first_load_waiting_is_never_in_the_fleet(self):
+        def new(k, day=10):
+            return repo(f"N{k} 2027", daily(300 * (k + 1), 4, lambda _: fresh()), session="2027", state=f"n{k}",
+                        new_bills_seen=None, format_runs=[frun(60 + k, f"2026-12-{day:02d}T06:00:00Z")],
+                        format_error={"run": 60 + k, **WAITING})
+        # 3 new repos, each red with #722's "First load waiting": 3 own items with the hand-start advice, no fleet
+        _, rep = audit([new(k) for k in range(3)] + self.healthy(1), now=at("2026-12-10T20:00:00"))
+        self.assertEqual(sorted(it["kind"] for it in rep["new_items"]), ["first_format_failed"] * 3)
+        self.assertTrue(all("start a scrape by hand" in it["check"] for it in rep["new_items"]))
+        # 3 ordinary reds plus 2 first-load reds: one fleet item for the 3, and the 2 on their own
+        end = "2026-12-10T05:00:00"
+        reds = [repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end=end),
+                     format_runs=[frun(10 * k + 1, "2026-12-09T06:00:00Z"), frun(10 * k + 2, f"2026-12-10T06:0{k}:00Z")])
+                for k in range(3)]
+        _, rep = audit(reds + [new(k) for k in range(2)], now=at("2026-12-10T20:00:00"))
+        got = sorted((it["kind"], it["what"].split(":")[0] if it["kind"] != "fleet_format" else it["what"])
+                     for it in rep["new_items"])
+        self.assertEqual(got, [("first_format_failed", "N0 2027"), ("first_format_failed", "N1 2027"),
+                               ("fleet_format", "Fleet: format failed on 3 repos on the same night (GitHub or format "
+                                                "itself, not the scrapers): R0, R1, R2")])
+
+    def test_a_long_outage_is_one_item_with_one_key_and_start(self):
+        # 4 repos red every night for 7 nights; as fetch, each audit reads the last 3 days of runs
+        state, keys = None, []
+        for day in range(8, 15):
+            end = f"2026-12-{day:02d}T05:00:00"
+            reds = [repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end=end),
+                         format_runs=[frun(1000 * d + k, f"2026-12-{d:02d}T06:0{k}:00Z") for d in range(day - 2, day + 1)
+                                      if d >= 8])
+                    for k in range(4)]
+            state, rep = audit(reds, now=at(f"2026-12-{day:02d}T20:00:00"), state=state)
+            keys.append([(k, it["since"]) for k, it in state["items"].items()])
+            self.assertEqual(rep["cleared_today"], [], day)
+            self.assertEqual(len(rep["new_items"]), 1 if day == 8 else 0, day)
+        self.assertEqual(keys, [[("fleet:format:2026-12-08", "2026-12-08T00:00:00Z")]] * 7)
+
     def test_an_annotation_is_capped_and_inert(self):
         long = "`@someone` [x](https://example) " + "y" * 200
         nd = repo("ND 70", daily(1, 4, lambda _: fresh()), session="70", state="nd", new_bills_seen=None,
