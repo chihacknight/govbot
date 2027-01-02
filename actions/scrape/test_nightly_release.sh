@@ -28,8 +28,10 @@ FINAL_IF="$(grep -A1 -F -- "- name: Fail the job if the nightly release wasn't u
 # FAIL_READ=1: reading the release answers HTTP 502. FAIL_READS_FROM=<n>: the nth read and every
 # later one answer 502. FLAKY_READ=1: only the first read answers 502. BAD_JSON=1: reads answer 200
 # with an error object, not a release. FAIL_UPLOAD=1: the upload fails. STARTER_ONCE=1: the first
-# upload fails partway and leaves a starter asset. Like gh, an upload onto an existing name fails
-# unless --clobber is given.
+# upload fails partway and leaves a starter asset. DELETE_ERR_ONCE=1: the first DELETE deletes the
+# asset but answers with an error (as in ms-20262e run 53146506647). DELETE_404_ONCE=1: the first
+# DELETE finds the asset already gone (HTTP 404). DELETE_FAIL=1: every DELETE answers HTTP 500 and
+# deletes nothing. Like gh, an upload onto an existing name fails unless --clobber is given.
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -59,6 +61,17 @@ case "$1 $2" in
     if [ "${3:-}" = "--jq" ]; then release_json | jq -r "$4"; else release_json; fi ;;
   "api -X")
     id="${4##*/}"
+    if [ "$3" = DELETE ]; then
+      [ -z "${DELETE_FAIL:-}" ] || { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+      if [ ! -e "$FAKE/first_delete_done" ]; then
+        touch "$FAKE/first_delete_done"
+        if [ -n "${DELETE_ERR_ONCE:-}" ]; then
+          rm -f "$FAKE/assets/$id.name" "$FAKE/assets/$id.data" "$FAKE/assets/$id.state"
+          echo "unexpected end of JSON input" >&2; exit 1
+        fi
+        [ -z "${DELETE_404_ONCE:-}" ] || rm -f "$FAKE/assets/$id.name" "$FAKE/assets/$id.data" "$FAKE/assets/$id.state"
+      fi
+    fi
     [ -e "$FAKE/assets/$id.name" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     case "$3" in
       DELETE) rm "$FAKE/assets/$id.name" "$FAKE/assets/$id.data" ;;
@@ -209,6 +222,41 @@ expect "step succeeds" "$CODE" 0
 expect "no failure mark" "$(marked)" 0
 expect "the failed try is in the log" "$(grep -c 'try 1 of 3' "$LOG")" 1
 expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
+
+echo "The old asset's DELETE deletes it but answers with an error (ms-20262e, run 53146506647)"
+DELETE_ERR_ONCE=1 run_case delete_err scrape-snapshot-nightly.tgz
+expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
+expect "the DELETE's error is in the log" "$(grep -c 'unexpected end of JSON input' "$LOG")" 1
+expect "and that the asset was gone after it" "$(grep -c 'reported an error, but the asset is gone' "$LOG")" 1
+expect "no second DELETE" "$(deletes)" 1
+expect "one asset, no incoming- left" "$(names)" "scrape-snapshot-nightly.tgz"
+expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
+
+echo "The old asset's DELETE answers 404 (it's already gone)"
+DELETE_404_ONCE=1 run_case delete_404 scrape-snapshot-nightly.tgz
+expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
+expect "the 404 is in the log" "$(grep -c 'HTTP 404' "$LOG")" 1
+expect "one asset, no incoming- left" "$(names)" "scrape-snapshot-nightly.tgz"
+expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
+
+echo "The stale leftover's DELETE deletes it but answers with an error"
+DELETE_ERR_ONCE=1 run_case leftover_delete_err scrape-snapshot-nightly.tgz incoming-scrape-snapshot-nightly.tgz
+expect "step succeeds" "$CODE" 0
+expect "no failure mark" "$(marked)" 0
+expect "the DELETE's error is in the log" "$(grep -c 'unexpected end of JSON input' "$LOG")" 1
+expect "one asset, no incoming- left" "$(names)" "scrape-snapshot-nightly.tgz"
+expect "with this run's data" "$(data_of scrape-snapshot-nightly.tgz)" "new scrape"
+
+echo "Every DELETE fails and the old asset stays"
+DELETE_FAIL=1 run_case delete_fail scrape-snapshot-nightly.tgz
+expect "the commit still runs" "$CODE" 0
+expect "the failure mark is set" "$(marked)" 1
+expect "3 tries" "$(deletes)" 3
+expect "the error is shown" "$(grep -c "^::error::Couldn't delete asset .* still there after 3 tries" "$LOG")" 1
+expect "nothing renamed: yesterday's tarball and the new incoming- both stay" "$(names)" "incoming-scrape-snapshot-nightly.tgz scrape-snapshot-nightly.tgz"
+expect "yesterday's tarball keeps its data" "$(data_of scrape-snapshot-nightly.tgz)" "old scrape-snapshot-nightly.tgz"
 
 echo "The last step, after a failed release update"
 expect "it runs only when the mark is set (and every step before it passed)" "$FINAL_IF" "env.NIGHTLY_RELEASE_FAILED == '1'"

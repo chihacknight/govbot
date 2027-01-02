@@ -235,6 +235,109 @@ class AnyRepo(RepoCase):
         self.assertEqual([st.get(s, "have") for s in ("state_title", "state_tags", "state_summary")], ["have"] * 3)
         self.assertTrue(all("state_settings_unchecked" in self.codes(l) for l in after))
 
+    def build_with_states(self, st, states):
+        """Build st with sessions reading these states.json contents instead of the file's."""
+        code = ("import runpy, sys; sys.path.insert(0, %r); import sessions; S = %r; "
+                "sessions.settings = lambda st: sessions.settings_from(S, st); "
+                "sessions.none_for_bill_types = lambda st: sessions.none_for_bill_types_from(S, st); "
+                "sys.argv = [%r, %r, '--repo', %r, '--out', %r]; runpy.run_path(sys.argv[0], run_name='__main__')"
+                % (HERE, states, f"{HERE}/build.py", st, self.repo, self.out))
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    def test_none_for_bill_types(self):
+        # Substance, 01-02: IA's simple and concurrent resolutions have no EXPLANATION (2025-2026: 0 of 91), but
+        # the map row (coverage "every bill but ...") gave them not_collected, pointing at an EXPLANATION
+        rule = {"source": "state_summary", "classification": ["resolution", "concurrent resolution"],
+                "note": "Iowa's simple and concurrent resolutions have no EXPLANATION."}
+        states = {"ia": {"rebuild": "t1", "none_for_bill_types": [rule]}}
+        self.assertEqual(sessions.settings_from(states, "ia"), {})  # still no settings: fields read by their names
+        self.assertEqual(sessions.none_for_bill_types_from(states, "ia"), [rule])
+        kinds = {"HR1": ["resolution"], "SCR101": ["concurrent resolution"], "HJR1": ["joint resolution"], "HF1": ["bill"],
+                 "HR2": ["resolution"], "HR3": ["resolution"], "HR4": "resolution", "HR5": [{"x": 1}, "resolution"]}
+        for b, k in kinds.items():
+            make_bill(self.repo, "ia", "2025-2026", b)
+            d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/{b}"
+            md = json.load(open(f"{d}/metadata.json"))
+            md["classification"] = k
+            if b == "HR2":  # a resolution that does have a summary keeps it
+                md["abstracts"] = [{"abstract": "Honors someone.", "note": ""}]
+            if b == "HR3":  # review of #709, 2: with no settings, a filled documents field made it "unsure"
+                md["documents"] = [{"note": "Fiscal note 01/10/2027", "links": [{"url": "https://example.org/f.pdf"}]}]
+            write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        r = self.build_with_states("ia", {"ia": {}})  # no rule, whatever the real states.json says (review of #709, 1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        before = {b: self.lines("ia", "2025-2026", b) for b in kinds}
+        shutil.rmtree(self.out)
+        r = self.build_with_states("ia", states)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        after = {b: self.lines("ia", "2025-2026", b) for b in kinds}
+        summary = lambda ls: [l for l in ls if l["source"] == "state_summary"]
+        for b in ("HR1", "SCR101", "HR3", "HR4", "HR5"):  # HR4's classification is a lone string; HR5's holds a dict
+            (l,) = summary(after[b])
+            self.assertEqual((l["status"], l["where_to_get_it"]), ("none_for_this_bill", None))
+            self.assertTrue(l["state_note"].startswith(rule["note"] + " Published for: every bill but"), l["state_note"])
+            (was,) = summary(before[b])
+            self.assertEqual(was["status"], "unsure" if b == "HR3" else "not_collected")
+            if b != "HR3":
+                self.assertIn("EXPLANATION", was["where_to_get_it"])
+            unchecked = [c["says"] for c in l["not_checked"] if c["code"] == "state_settings_unchecked"]
+            self.assertEqual(len(unchecked), 1)
+            self.assertTrue(unchecked[0].endswith("comes from govbot's source map and from the state's rules by bill "
+                                                  "type in states.json (none_for_bill_types), which decided this line."),
+                            unchecked[0])
+            self.assertNotIn("only from govbot's source map", unchecked[0])
+            # every other line is the same as with no rule
+            self.assertEqual([x for x in after[b] if x["source"] != "state_summary"],
+                             [x for x in before[b] if x["source"] != "state_summary"])
+        for b in ("HJR1", "HF1", "HR2"):  # not those types, or the bill has it: unchanged
+            self.assertEqual(after[b], before[b], b)
+        self.assertEqual([l["status"] for l in summary(after["HR2"])], ["have"])
+        self.assertTrue(json.load(open(f"{self.out}/ia.checks.json"))["ok"])
+
+    def test_none_for_bill_types_refuses_a_rule_it_cant_read(self):
+        bad = [{"source": "state_summary", "classification": "resolution", "note": "x"},  # not a list
+               {"source": "state_summary", "classification": [], "note": "x"},
+               {"source": "state_summary", "classification": ["resolution"], "note": " "},
+               {"source": "state_summary", "classification": ["resolution"], "note": "x", "why": "extra key"}]
+        for r in bad:
+            with self.assertRaises(ValueError, msg=r):
+                sessions.none_for_bill_types_from({"ia": {"none_for_bill_types": [r]}}, "ia")
+        with self.assertRaises(ValueError):  # not a list of rules
+            sessions.none_for_bill_types_from({"ia": {"none_for_bill_types": {"source": "state_summary"}}}, "ia")
+        two = {"source": "state_summary", "classification": ["resolution"], "note": "x"}
+        for src in ("state_text", "pdf_text"):
+            with self.assertRaisesRegex(ValueError, "can't name " + src):
+                sessions.none_for_bill_types_from({"ia": {"none_for_bill_types": [{**two, "source": src}]}}, "ia")
+        with self.assertRaisesRegex(ValueError, "two rules for one source"):
+            sessions.none_for_bill_types_from({"ia": {"none_for_bill_types": [two, two]}}, "ia")
+        self.assertEqual(sessions.none_for_bill_types_from({"ia": {}}, "ia"), [])
+        make_bill(self.repo, "ia", "2025-2026", "HR1")
+        commit_all(self.repo)
+        r = self.build_with_states("ia", {"ia": {"none_for_bill_types": [{**two, "source": "summary"}]}})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("names a source that isn't one: summary", r.stderr)
+        r = self.build_with_states("ia", {"ia": {"none_for_bill_types": [{**two, "classification": "resolution"}]}})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("states.json ia: a none_for_bill_types rule is", r.stderr)
+        self.assertNotIn("ia: states.json ia:", r.stderr)
+
+    def test_every_none_for_bill_types_rule_in_states_json_builds(self):
+        # review of #709, 1: a bad rule in the real file would stop the builder (and extract) every night
+        states = json.load(open(f"{HERE}/states.json"))
+        ruled = [st for st in states if not st.startswith("_") and states[st].get("none_for_bill_types")]
+        for st in states:
+            if not st.startswith("_"):
+                sessions.none_for_bill_types_from(states, st)  # raises on a rule it can't read
+        for st in ruled:
+            make_bill(self.repo, st, "2025-2026", "HR1")
+        if not ruled:
+            return
+        commit_all(self.repo)
+        for st in ruled:
+            r = self.build(st)
+            self.assertEqual(r.returncode, 0, st + ": " + r.stdout + r.stderr)
+
     def test_summary_label_with_note_keeps_the_label_and_adds_the_note(self):
         """Sartaj's #634 nit: usa's summary was labelled only by its note, the version's stage ("Introduced in
         Senate"), which reads like a bill version. label_with_note gives "CRS summary (Introduced in Senate)", and

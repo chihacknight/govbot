@@ -48,6 +48,18 @@ expect "an address on another line is not this filter's business" \
 expect "urllib3's warning names the proxy's address" \
   "$(echo "/opt/venv/lib/python3.9/site-packages/urllib3/connectionpool.py:1045: InsecureRequestWarning: Unverified HTTPS request is being made to host '198.51.100.4'. Adding certificate verification is strongly advised." | mask)" \
   "/opt/venv/lib/python3.9/site-packages/urllib3/connectionpool.py:1045: InsecureRequestWarning: Unverified HTTPS request is being made to host '<hidden>'. Adding certificate verification is strongly advised."
+# As the scraper image prints them (urllib3 2.8), for a page over http and one over https.
+expect "a connection error over http: the address is hidden in all three places, the page's URL stays" \
+  "$(echo "ProxyError: HTTPConnectionPool(host='203.0.113.7', port=3128): Max retries exceeded with url: http://www.example.gov/hb1?page=2 (Caused by ProxyError('Unable to connect to proxy', ConnectTimeoutError(<HTTPConnection(host='203.0.113.7', port=3128) at 0x2aaaad474d60>, 'Connection to 203.0.113.7 timed out. (connect timeout=60)')))" | mask)" \
+  "ProxyError: HTTPConnectionPool(host='<hidden>', port=3128): Max retries exceeded with url: http://www.example.gov/hb1?page=2 (Caused by ProxyError('Unable to connect to proxy', ConnectTimeoutError(<HTTPConnection(host='<hidden>', port=3128) at 0x2aaaad474d60>, 'Connection to <hidden> timed out. (connect timeout=60)')))"
+expect "a connection error over https, IPv6" \
+  "$(echo "HTTPSConnectionPool(host='www.example.gov', port=443): Max retries exceeded with url: /hb1 (Caused by NewConnectionError(\"HTTPSConnection(host='2001:db8::8', port=3128): Failed to establish a new connection: [Errno 111] Connection refused\"))" | mask)" \
+  "HTTPSConnectionPool(host='www.example.gov', port=443): Max retries exceeded with url: /hb1 (Caused by NewConnectionError(\"HTTPSConnection(host='<hidden>', port=3128): Failed to establish a new connection: [Errno 111] Connection refused\"))"
+expect "an older urllib3's timeout, which names the address once" \
+  "$(echo "ConnectTimeoutError(<urllib3.connection.HTTPSConnection object at 0x7f2>, 'Connection to 203.0.113.7 timed out. (connect timeout=60)')" | mask)" \
+  "ConnectTimeoutError(<urllib3.connection.HTTPSConnection object at 0x7f2>, 'Connection to <hidden> timed out. (connect timeout=60)')"
+SITE="21:35:56 ERROR scrapelib: HTTPSConnectionPool(host='www.example.gov', port=443): Read timed out. (read timeout=60)"
+expect "an error that names only the site is untouched" "$(echo "$SITE" | mask)" "$SITE"
 printf '%s\n' 'OS-level external IP for this scraper run is: <html>' '<head><title>503</title></head>' \
   '<body>your address is 203.0.113.7 (2001:db8::7)</body></html>' \
   'Requests lib external IP for this scraper run is: 2001:db8::1' \
@@ -79,8 +91,8 @@ cat > "$TMP/bin/docker" <<'FAKE'
 #!/usr/bin/env bash
 # fake docker: pull, image inspect, stop and rm succeed. `run` prints the image's two
 # external IP lines (to stdout and stderr, as the image may), urllib3's warning naming a
-# proxy, a line with a byte that isn't UTF-8, a few ordinary lines, and for scrape.sh writes
-# FAKE_BILLS bill files; exits FAKE_RUN_EXIT.
+# proxy, a line with a byte that isn't UTF-8, a few ordinary lines, FAKE_RUN_ERROR if set, and
+# for scrape.sh writes FAKE_BILLS bill files; exits FAKE_RUN_EXIT.
 case "$1" in pull|image|stop|rm) exit 0 ;; esac
 shift
 host_data=""; detached=no
@@ -103,6 +115,7 @@ if [ -n "$host_data" ] && [ "${FAKE_BILLS:-0}" -gt 0 ]; then
   for ((i = 1; i <= FAKE_BILLS; i++)); do echo "{\"identifier\": \"HB $i\"}" > "$host_data/${FAKE_STATE:-wy}/bill_$i.json"; done
   printf '%s (scrape)\nbills scrape:\n  duration:  0:00:01\n  objects:\n    bill: %s\n' "${FAKE_STATE:-wy}" "$FAKE_BILLS"
 fi
+[ -z "${FAKE_RUN_ERROR:-}" ] || echo "$FAKE_RUN_ERROR" >&2
 exit "${FAKE_RUN_EXIT:-0}"
 FAKE
 # Waits are not waited; the auto-save's own sleeps stay real.
@@ -177,6 +190,13 @@ expect "each of the 3 attempts seen as failed" "$(count 'scrape attempt' "$D/out
 expect "SCRAPE_EXIT_CODE" "$(sed -n 's/^SCRAPE_EXIT_CODE=//p' "$D/github_env")" 1
 expect "no address in the step log" "$(leaks "$D/stdout.log")" ""
 expect "no address in scrape-output.log" "$(leaks "$D/out/scrape-output.log")" ""
+
+echo "scrape.sh, a connection error is the line the summaries quote"
+FAKE_RUN_ERROR="21:35:58 ERROR openstates: HTTPConnectionPool(host='203.0.113.7', port=3128): Read timed out." \
+  FAKE_RUN_EXIT=1 run_scrape conn-error
+expect "the error in scrape-summary.json, masked" \
+  "$(jq -r .error_summary "$D/out/scrape-summary.json" | grep -cF "HTTPConnectionPool(host='<hidden>', port=3128)")" 1
+expect "no address in any file the run writes" "$(leaks -r "$D")" ""
 
 echo "scrape-ca.sh, the scraper fails with exit 3"
 FAKE_RUN_EXIT=3 run_ca ca-failed

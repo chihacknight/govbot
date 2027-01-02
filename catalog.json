@@ -1088,9 +1088,18 @@
         {
           "repo": "govbot-history/nd-legislation-data",
           "status": "history",
-          "sessions": "all",
+          "sessions": "every session without its own repo below",
           "browse": "https://github.com/govbot-history/nd-legislation-data",
           "data_json": "https://raw.githubusercontent.com/govbot-history/nd-legislation-data/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/nd-70",
+          "status": "session",
+          "sessions": [
+            "70"
+          ],
+          "browse": "https://github.com/govbot-data/nd-70",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/nd-70/HEAD/data.json"
         }
       ]
     },
@@ -1295,6 +1304,15 @@
           ],
           "browse": "https://github.com/govbot-data/ny-2025-2026",
           "data_json": "https://raw.githubusercontent.com/govbot-data/ny-2025-2026/HEAD/data.json"
+        },
+        {
+          "repo": "govbot-data/ny-2027-2028",
+          "status": "session",
+          "sessions": [
+            "2027-2028"
+          ],
+          "browse": "https://github.com/govbot-data/ny-2027-2028",
+          "data_json": "https://raw.githubusercontent.com/govbot-data/ny-2027-2028/HEAD/data.json"
         }
       ]
     },
