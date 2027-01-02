@@ -4,8 +4,8 @@
 //! Checked byte for byte against golden files of real Wyoming text (`tests/bill_text_clean.rs`).
 //!
 //! Detection is generic (it reads the text, not the state or media type). Verified on Wyoming
-//! (PDF: every line numbered, numbering restarts each page), Illinois (HTML) and Congress (XML),
-//! the last two already flowing text.
+//! (PDF: every line numbered, numbering restarts each page), Illinois (HTML: one long line with
+//! the page layout melted into it, see [`super::page_codes`]) and Congress (XML, flowing text).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -21,6 +21,9 @@ pub struct CleaningReport {
     /// Each distinct line removed as page furniture (a running header or footer) and how
     /// often it occurred.
     pub furniture_lines: BTreeMap<String, usize>,
+    /// Page codes removed from text laid out as one long line ([`super::page_codes`]), with
+    /// their page markers; their line numbers count in `line_number_markers_removed`.
+    pub page_codes_removed: usize,
 }
 
 /// Share of non-blank lines that must look numbered to call the document numbered.
@@ -36,6 +39,12 @@ const TEMPLATE_FURNITURE_MIN_DIGIT_DENSITY: f64 = 0.3;
 /// Cleans one body. See the module docs; the step-by-step reasons are on each helper.
 pub fn clean(body: &str) -> (String, CleaningReport) {
     let mut report = CleaningReport::default();
+    let unmelted = super::page_codes::strip(body).map(|(text, removed)| {
+        report.page_codes_removed = removed.page_codes;
+        report.line_number_markers_removed = removed.line_numbers;
+        text
+    });
+    let body = unmelted.as_deref().unwrap_or(body);
     let raw_lines: Vec<&str> = body.split('\n').collect();
 
     report.numbered_lines = detect_numbered(&raw_lines);
@@ -69,7 +78,10 @@ pub fn clean(body: &str) -> (String, CleaningReport) {
         }
     }
 
-    let text = remove_furniture_and_join(&tagged, &mut report.furniture_lines);
+    // Text whose page codes came out has no page furniture left, and its repeated short lines are
+    // real: three amended sections' headings "(230 ILCS 40/5)", "(230 ILCS 40/20)"... share one
+    // digit-blind template and would all be removed.
+    let text = remove_furniture_and_join(&tagged, unmelted.is_none(), &mut report.furniture_lines);
     (text, report)
 }
 
@@ -200,7 +212,7 @@ fn digit_density(s: &str) -> f64 {
 /// "HB0002- 2 -LRB104 03384 SPS 13406 b"), so a line also counts as furniture when its
 /// digit-blind template repeats, but only for digit-dense lines, so "Section 1 of this Act",
 /// "Section 2 of this Act" ... survive.
-fn remove_furniture_and_join(tagged: &[Tagged], removed: &mut BTreeMap<String, usize>) -> String {
+fn remove_furniture_and_join(tagged: &[Tagged], furniture: bool, removed: &mut BTreeMap<String, usize>) -> String {
     let mut counts: HashMap<&str, usize> = HashMap::new();
     let mut template_counts: HashMap<String, usize> = HashMap::new();
     for tl in tagged {
@@ -213,6 +225,9 @@ fn remove_furniture_and_join(tagged: &[Tagged], removed: &mut BTreeMap<String, u
         }
     }
     let is_furniture = |text: &str| {
+        if !furniture {
+            return false;
+        }
         if counts.get(text).copied().unwrap_or(0) >= FURNITURE_MIN_OCCURRENCE {
             return true;
         }
@@ -348,18 +363,44 @@ mod tests {
     fn template_furniture_with_varying_page_number() {
         let body = [
             "Section 3-5 of this Act.",
-            "HB0002- 2 -LRB104 03384 SPS 13406 b",
+            "Page 2 - 03384 13406",
             "Before any such change may take effect,",
             "the county board shall hold a hearing on the matter.",
-            "HB0002- 4 -LRB104 03384 SPS 13406 b",
+            "Page 4 - 03384 13406",
             "After the hearing concludes, the board shall issue findings.",
-            "HB0002- 6 -LRB104 03384 SPS 13406 b",
+            "Page 6 - 03384 13406",
         ]
         .join("\n");
         let (cleaned, report) = clean(&body);
-        assert!(!cleaned.contains("LRB104"), "{cleaned}");
+        assert!(!cleaned.contains("03384"), "{cleaned}");
         assert!(!report.furniture_lines.is_empty());
         assert!(cleaned.contains("Section 3-5 of this Act."));
+    }
+
+    /// Illinois's page footers on lines of their own go too, with their page codes.
+    #[test]
+    fn illinois_page_footers_on_their_own_lines() {
+        let body = [
+            "Section 3-5 of this Act.",
+            "HB0002- 2 -LRB104 03384 SPS 13406 b",
+            "Before any such change may take effect,",
+            "HB0002- 4 -LRB104 03384 SPS 13406 b",
+        ]
+        .join("\n");
+        let (cleaned, report) = clean(&body);
+        assert!(!cleaned.contains("LRB104") && !cleaned.contains("HB0002"), "{cleaned}");
+        assert_eq!(report.page_codes_removed, 2);
+        assert!(cleaned.contains("Section 3-5 of this Act."));
+    }
+
+    #[test]
+    fn statute_headings_in_unmelted_text_are_not_furniture() {
+        let body = "LRB104 00001 ABC 00001 b1    (230 ILCS 40/5)2    Sec. 5. Definitions. Text of five here and more words 3here.4    (230 ILCS 40/20)5    Sec. 20. Direct dispensing. Text of twenty and 6more.7    (230 ILCS 40/25)8    Sec. 25. Restriction. Text of twenty five and 9more words.";
+        let (text, report) = clean(body);
+        assert!(report.furniture_lines.is_empty(), "{:?}", report.furniture_lines);
+        for h in ["(230 ILCS 40/5)", "(230 ILCS 40/20)", "(230 ILCS 40/25)"] {
+            assert!(text.contains(h), "{h} missing: {text}");
+        }
     }
 
     #[test]

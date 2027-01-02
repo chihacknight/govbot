@@ -8,6 +8,7 @@ pub mod chunk;
 pub mod clean;
 pub mod corpus;
 pub mod extracted_text;
+pub mod page_codes;
 pub mod tokenize;
 pub mod vectors;
 

@@ -30,7 +30,8 @@ fn bills_dir(repos: &Path, repo: &str) -> std::path::PathBuf {
 }
 
 /// HB3262: Introduced, an amendment and Engrossed (Engrossed should win). HB9999: only an
-/// amendment (no authoritative version). HB0001: no `files/` at all.
+/// amendment (no authoritative version). HB0001: no `files/` at all. HB0007: its Enrolled
+/// text is ilga.gov's "too large to show" notice, so Introduced stands in.
 fn build(repos: &Path, repo: &str) {
     let base = bills_dir(repos, repo);
     write(&base.join("HB3262/metadata.json"), &metadata("HB3262", "Test Bill", r#""Planningandzoninglaw", "Airpollution""#));
@@ -48,6 +49,16 @@ fn build(repos: &Path, repo: &str) {
     );
 
     write(&base.join("HB0001/metadata.json"), &metadata("HB0001", "No Text Yet", r#""Budgetact""#));
+
+    write(&base.join("HB0007/metadata.json"), &metadata("HB0007", "A Long Budget", ""));
+    write(&base.join("HB0007/files/bill_content_Introduced_extracted.txt"), &extracted("Introduced", "introduced body"));
+    write(
+        &base.join("HB0007/files/bill_content_Enrolled_extracted.txt"),
+        &extracted(
+            "Enrolled",
+            "Full Text of HB0007 Illinois General Assembly ILGA.GOV HB0007 - 104th General Assembly The full text of the file you requested is too large for display in this window. You may either view the PDF version linked above or click here to view the file in another window.",
+        ),
+    );
 }
 
 fn read_all(repos: &Path) -> Vec<(String, BillText)> {
@@ -71,7 +82,7 @@ fn picks_the_most_authoritative_version() {
     let bills = read_all(tmp.path());
 
     let ids: Vec<&str> = bills.iter().map(|(_, b)| b.record.identifier.as_str()).collect();
-    assert_eq!(ids, ["HB0001", "HB3262", "HB9999"]);
+    assert_eq!(ids, ["HB0001", "HB0007", "HB3262", "HB9999"]);
     let get = |id: &str| &bills.iter().find(|(_, b)| b.record.identifier == id).unwrap().1;
 
     let hb3262 = get("HB3262");
@@ -89,6 +100,11 @@ fn picks_the_most_authoritative_version() {
     let hb0001 = get("HB0001");
     assert!(hb0001.versions.is_empty() && hb0001.authoritative().is_none());
     assert_eq!(hb0001.record.subjects(), ["Budgetact"]);
+
+    // The placeholder is not a version: the bill's text is its Introduced one.
+    let hb0007 = get("HB0007");
+    assert_eq!(hb0007.versions.len(), 1);
+    assert_eq!(hb0007.authoritative().unwrap().note, "Introduced");
 }
 
 #[test]
@@ -98,7 +114,7 @@ fn a_session_in_two_repos_is_read_once_from_the_pair() {
     build(tmp.path(), "il-104th");
     let bills = read_all(tmp.path());
 
-    assert_eq!(bills.len(), 3, "each bill once, not twice");
+    assert_eq!(bills.len(), 4, "each bill once, not twice");
     assert!(bills.iter().all(|(repo, _)| repo == "il-104th"), "read from the session pair");
 }
 

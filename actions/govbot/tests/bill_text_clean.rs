@@ -48,3 +48,17 @@ fn wy_hb0002_enrolled() {
     assert!(!cleaned.contains("Code. 1"), "a bare footer digit leaked onto a sentence");
     check_golden("wy_hb0002_enrolled_cleaned.golden.txt", &cleaned);
 }
+
+/// Illinois (HTML): one long line with page codes, markers and line numbers melted into it.
+#[test]
+fn il_sb3270_introduced() {
+    let et = extracted_text::read(&fixture("il_sb3270_extracted.txt")).unwrap();
+    assert_eq!(et.media_type, "text/html");
+
+    let (cleaned, report) = clean(&et.body);
+    assert_eq!(report.page_codes_removed, 8);
+    assert!(!cleaned.contains("LRB104"), "a page code is left");
+    assert!(cleaned.contains("won or purchased by a player"), "a line number is stuck to a word");
+    assert!(cleaned.contains("\n\nSec. 5. Definitions."), "paragraphs were not restored");
+    check_golden("il_sb3270_cleaned.golden.txt", &cleaned);
+}
