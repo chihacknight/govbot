@@ -990,6 +990,44 @@
    }
   ]
  },
+ "ne": {
+  "checked_on": "109",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "one-line title",
+    "note": "Nebraska's one-liner, not the formal title ('A BILL FOR AN ACT relating to ...'), which is only in the bill's PDF."
+   }
+  },
+  "version_sources": [
+   {
+    "match": "\\b(AM|FA|ER)\\d+",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Statement of Intent",
+    "source": "sponsor_statement",
+    "label_note": "the introducer's statement of intent"
+   },
+   {
+    "match": "^Fiscal Note",
+    "source": "fiscal_note",
+    "label_note": "the Legislative Fiscal Office's page for the bill (view_fiscal.php), which lists and links its fiscal notes' PDFs; OpenStates types it application/pdf"
+   },
+   {
+    "match": "^Committee Statement",
+    "source": "committee_report",
+    "label_note": "the committee's statement on the bill"
+   },
+   {
+    "match": "\\b(AM|FA)\\d+",
+    "source": "amendment_text",
+    "label_note": "an amendment listed on the bill's page with its outcome in the label (withdrawn, lost, not considered, divided, ...); the adopted ones are the bill's versions"
+   }
+  ]
+ },
  "az": {
   "rebuild": {
    "*": "",
