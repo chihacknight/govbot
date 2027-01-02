@@ -1105,5 +1105,48 @@ class BuiltRepoSettings(RepoCase):
         self.assertEqual((cites["status"], cites["where_to_get_it"].split(";")[0]), ("not_collected", "bill JSON sectionAffectedList[].secNo"))
 
 
+    def test_wi_amendments_are_not_bill_text_and_documents_are_sorted(self):
+        ls = self.assert_sorted("wi", "2025", versions=[
+            ("Bill Text", "pdf_text"), ("Text as Enrolled", "pdf_text"), ("Enrolled Joint Resolution", "pdf_text"),
+            ("Senate Amendment 1", "amendment_text"), ("Assembly Substitute Amendment 1", "amendment_text")],
+            documents=[("AB464: Fiscal Estimate From DOR", "fiscal_note"),
+                       ("ASA1-AB204: Fiscal Estimate From DOR (Supplemental)", "fiscal_note"),
+                       ("AB499: Health Insurance Mandate Report", "fiscal_note"),
+                       ("AB1213 ROCP for Committee on Agriculture", "committee_report"),
+                       ("SB69: Report of the Joint Survey Committee on Tax Exemptions", "committee_report"),
+                       ("LC Amendment Memo", "amendment_summary"),
+                       ("LC Bill Hearing Materials", None), ("Amendment Histories", None),
+                       ("Wisconsin Ethics Commission information", None), ("2025 Senate Bill 1146", None)])
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        # hearing materials may hold the authors' testimony among others': not collected, never "none"
+        self.assertEqual((status["sponsor_statement"], status["state_summary"]), ("not_collected", "not_collected"))
+
+    def test_wi_and_ny_site_menus_are_named_on_the_text(self):
+        for st, sess, url, fname, words in [
+                ("wi", "2025", "https://docs.legis.wisconsin.gov/2025/related/proposals/ab100", "bill_content_Bill_Text.html",
+                 "Wisconsin Legislature: AB100: Bill Text Skip navigation Home Documents ... Menu»2025»Related Documents»Proposal Text»"
+                 "AB100: Bill Text Up Up 2025 - 2026 LEGISLATURE " + "words. " * 20 + "Citations Administrative Code Index Reference lines Clear highlighting"),
+                ("ny", "2025-2026", "https://assembly.state.ny.us/leg/?default_fld=&bn=A00100&Text=Y", "bill_content_Bill_Text.html",
+                 "Bill Search and Legislative Information | New York State Assembly Skip to main content ... A00100 Summary:BILL NOA00100 ... "
+                 "A00100 Text: STATE OF NEW YORK " + "words. " * 20 + "Go to top Sitemap Request Information Directions and Maps")]:
+            with self.subTest(st=st):
+                d = self.one_bill(st, sess)
+                self.saved_version(d, url, "Bill Text", "text/html", fname, "<html><body><p>text</p></body></html>", words)
+                commit_all(self.repo)
+                text = [l for l in self.sorted_lines(st, sess) if l["source"] == "state_text"]
+                self.assertEqual([l["status"] for l in text], ["have"])
+                self.assertIn("page_text_mixed_in", {c["code"] for c in text[0]["caveats"]})
+                self.assertIn("heading and menu", text[0]["state_note"])
+
+    def test_nc_adopted_amendments_are_not_bill_text(self):
+        ls = self.assert_sorted("nc", "2025", versions=[
+            ("Filed", "pdf_text"), ("Edition 2", "pdf_text"), ("Ratified", "pdf_text"), ("SL 2025-29", "pdf_text"),
+            ("Adopted", "pdf_text"), ("Adopted Amendment A1", "amendment_text"), ("Adopted Amendment A2: ACE-7-V-4", "amendment_text")],
+            documents=[("Amend Tabled A10 Amendment", None), ("Edition 2 Fiscal Note", None)])
+        # only adopted amendments are versions: a bill without one is not collected, not "none"
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        self.assertEqual(status.get("fiscal_note"), "not_collected")
+
+
 if __name__ == "__main__":
     unittest.main()
