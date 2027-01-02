@@ -4,7 +4,7 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 
     cd actions/substance && python3 test_build.py      (needs jsonschema)
 """
-import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -924,6 +924,134 @@ class ForExtract(unittest.TestCase):
         self.assertEqual([(l["status"], l["text"]) for l in ls if l["source"] == "state_summary"], [("have", "A new synopsis.")])
         stats = json.load(open(f"{self.tmp.name}/il-out3/il.stats.json"))
         self.assertEqual(stats["carried_over_superseded"], ["il~104th~HB1 state_summary:earlier:0"])
+
+
+WA_REPORT = "http://lawfilesext.leg.wa.gov/Biennium/2025-26/Htm/Bill%20Reports/House/"
+html_link = lambda url: {"url": url, "media_type": "text/html"}
+
+
+class EachLink(RepoCase):
+    """each_link on a document rule (Substance's review of #721, 1): WA's "Report" lists the analysis before the
+    hearing and each committee's report under one note, DE's "Fiscal Note" sometimes two notes. Without it a document
+    is one line, for its first link."""
+    RULES = [{"match": "^Report$", "source": "state_summary", "label_note": "a bill report"},
+             {"match": "^Fiscal Note$", "source": "fiscal_note"}]
+
+    def states(self, each_link):
+        rules = [dict(r, each_link=True) if each_link else r for r in self.RULES]
+        return {"wa": {"checked_on": "2025-2026", "document_sources": rules}}
+
+    def build_with(self, states, *more, out=None):
+        code = ("import runpy, sys; sys.path.insert(0, %r); import sessions; S = %r; "
+                "sessions.settings = lambda st: sessions.settings_from(S, st); "
+                "sys.argv = [%r, 'wa', '--repo', %r, '--out', %r] + %r; runpy.run_path(sys.argv[0], run_name='__main__')"
+                % (HERE, states, f"{HERE}/build.py", self.repo, out or self.out, list(more)))
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    def bill(self, name, documents):
+        make_bill(self.repo, "wa", "2025-2026", name)
+        p = f"{self.repo}/country:us/state:wa/sessions/2025-2026/bills/{name}/metadata.json"
+        md = json.load(open(p))
+        md["documents"] = documents
+        write(p, json.dumps(md))
+
+    def docs(self, ls):
+        return [l for l in ls if l["source"] in ("state_summary", "fiscal_note") and l["id"] != f"{l['source']}:status"]
+
+    def test_one_line_per_link_and_single_links_unchanged(self):
+        reports = [html_link(WA_REPORT + f) for f in ("1195%20HBA%20HOUS%2025.htm", "1195%20HBR%20APP%2025.htm",
+                                                      "1195%20HBR%20HOUS%2025.htm")]
+        de = [pdf(f"https://legis.delaware.gov/json/BillDetail/GetPdfDocument?fileAttachmentId={n}") for n in (656574, 656575)]
+        self.bill("HB1195", [{"note": "Report", "date": "", "links": reports}, {"note": "Fiscal Note", "date": "", "links": de}])
+        self.bill("HB1001", [{"note": "Report", "date": "", "links": [html_link(WA_REPORT + "1001%20HBA%20HOUS%2025.htm")]},
+                             {"note": "Fiscal Note", "date": "", "links": de[:1]}])
+        commit_all(self.repo)
+        before, after = f"{self.tmp.name}/before", f"{self.tmp.name}/after"
+        for out, on in ((before, False), (after, True)):
+            r = self.build_with(self.states(on), out=out)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(json.load(open(f"{out}/wa.checks.json"))["ok"])
+        old, new = self.docs(self.lines("wa", "2025-2026", "HB1195", out=before)), self.docs(self.lines("wa", "2025-2026", "HB1195", out=after))
+        # today: one line per document, for its first link; the other links get no line
+        self.assertEqual([(l["id"], l["label"]) for l in old],
+                         [(f"state_summary:url:{reports[0]['url']}", "Report"), (f"fiscal_note:url:{de[0]['url']}", "Fiscal Note")])
+        # each_link: a line per link, each with its own id and link, labelled by its file name (DE's names are all
+        # "GetPdfDocument": by their place instead)
+        self.assertEqual([(l["id"], l["link"], l["label"], l["status"]) for l in new],
+                         [(f"state_summary:url:{x['url']}", x["url"], f"Report ({n})", "link_only") for x, n in
+                          zip(reports, ("1195 HBA HOUS 25.htm", "1195 HBR APP 25.htm", "1195 HBR HOUS 25.htm"))]
+                         + [(f"fiscal_note:url:{x['url']}", x["url"], f"Fiscal Note (file {i} of 2)", "link_only")
+                            for i, x in enumerate(de, 1)])
+        self.assertTrue(all(l["state_note"] == "a bill report" for l in new[:3]))
+        self.assertEqual(new[0]["where_to_get_it"], old[0]["where_to_get_it"])
+        # a document with one link: byte for byte the same with each_link or without
+        with open(f"{before}/wa/2025-2026/HB1001/substance.jsonl", "rb") as f, \
+             open(f"{after}/wa/2025-2026/HB1001/substance.jsonl", "rb") as g:
+            self.assertEqual(f.read(), g.read())
+
+    def test_a_held_link_points_at_its_own_original(self):
+        """With the archive fetch's record: each fetched link is its own original with its own text and no other
+        formats; a link the fetch didn't get stays link only. Without each_link the first fetched link is the line
+        and the others its other_formats."""
+        links = [html_link(WA_REPORT + f) for f in ("9%20HBA%20HOUS%2025.htm", "9%20HBR%20APP%2025.htm", "9%20HBR%20HOUS%2025.htm")]
+        self.bill("HB9", [{"note": "Report", "date": "", "links": links}])
+        commit_all(self.repo)
+        fetch = f"{self.tmp.name}/fetched"
+        os.makedirs(f"{fetch}/blobs")
+        recs, shas = [], []
+        for lk, words in zip(links[:2], ("The analysis before the hearing, in its own words.", "The Appropriations committee's report.")):
+            body = f"<html><body><p>{words}</p></body></html>".encode()
+            sha = hashlib.sha256(body).hexdigest()
+            shas.append(sha)
+            write(f"{fetch}/blobs/{sha}", body)
+            recs.append(json.dumps({"bill_dir": "country:us/state:wa/sessions/2025-2026/bills/HB9", "url": lk["url"],
+                                    "at": "2026-12-08T04:00:00Z", "http": None, "content_type": "text/html",
+                                    "outcome": "ok", "sha256": sha, "bytes": len(body)}))
+        write(f"{fetch}/wa.jsonl", "\n".join(recs) + "\n")
+        before, after = f"{self.tmp.name}/before", f"{self.tmp.name}/after"
+        for out, on in ((before, False), (after, True)):
+            r = self.build_with(self.states(on), "--documents", f"{fetch}/wa.jsonl", out=out)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(json.load(open(f"{out}/wa.checks.json"))["ok"])
+        old = self.docs(self.lines("wa", "2025-2026", "HB9", out=before))
+        self.assertEqual([(l["status"], l["original"]["other_formats"]) for l in old],
+                         [("have", [{"media_type": "text/html", "url": x["url"]} for x in links[1:]])])
+        new = self.docs(self.lines("wa", "2025-2026", "HB9", out=after))
+        self.assertEqual([(l["id"], l["status"]) for l in new],
+                         [(f"state_summary:sha256:{shas[0]}", "have"), (f"state_summary:sha256:{shas[1]}", "have"),
+                          (f"state_summary:url:{links[2]['url']}", "link_only")])
+        held = new[:2]
+        self.assertEqual([l["original"]["source_url"] for l in held], [x["url"] for x in links[:2]])
+        self.assertEqual([l["original"]["other_formats"] for l in held], [[], []])
+        self.assertEqual(len({l["original"]["path"] for l in held}), 2)
+        self.assertIn("analysis before the hearing", held[0]["text"])
+        self.assertIn("Appropriations committee", held[1]["text"])
+        files = json.load(open(f"{after}/wa.documents.json"))["files"]
+        self.assertEqual(sorted((x["path"], x["blob"]) for x in files), sorted((l["original"]["path"], l["original"]["sha256"]) for l in held))
+
+    def test_each_link_is_checked(self):
+        rule = {"match": "^Report$", "source": "state_summary"}
+        sessions.settings_from({"wa": {"document_sources": [dict(rule, each_link=True)]}}, "wa")  # fine
+        sessions.settings_from({"wa": {"document_sources": [dict(rule, each_link=False)]}}, "wa")
+        bad = [({"document_sources": [dict(rule, each_link="yes")]}, "each_link is true or false"),
+               ({"document_sources": [dict(rule, each_link=1)]}, "each_link is true or false"),
+               ({"document_sources": [dict(rule, skip=True, each_link=True)]}, "on a rule that skips"),
+               ({"each_link": True, "document_sources": [rule]}, "not at each_link"),
+               ({"version_sources": [{"match": ".", "source": "state_text", "each_link": True}]}, "not at version_sources/0/each_link"),
+               ({"also_inside": [{"document_match": ".", "source": "sponsor_statement", "label": "x", "each_link": True}]},
+                "not at also_inside/0/each_link")]
+        for entry, says in bad:
+            with self.assertRaisesRegex(ValueError, "states.json wa: .*" + re.escape(says), msg=entry):
+                sessions.settings_from({"wa": entry}, "wa")
+        states = json.load(open(f"{HERE}/states.json"))
+        for st in states:  # the real file: every entry reads
+            if not st.startswith("_"):
+                sessions.settings_from(states, st)
+        self.bill("HB1", [])
+        commit_all(self.repo)
+        r = self.build_with({"wa": bad[0][0]})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stderr.strip(), "states.json wa: document_sources rule 1: each_link is true or false, not 'yes'")
 
 
 class BuiltRepoSettings(RepoCase):

@@ -36,7 +36,7 @@ For govbot extract's run in CI (fresh repos, two-branch mode):
                   commit of the folder this program runs from.
 Needs jsonschema for the checks.
 """
-import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime
+import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sessions
@@ -469,6 +469,39 @@ def missing_originals(bill_key, bill_dir, files):
                  f"(e.g. {gone[0]})")
 
 
+def link_name(lk):
+    """A link's own name: its note or text when OpenStates gives one, else its file name ('1195 HBR APP 25.htm')."""
+    name = (lk.get("note") or lk.get("text") or "").strip()
+    if name:
+        return name
+    path = urllib.parse.urlsplit(lk.get("url") or "").path
+    return urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1]) or (lk.get("url") or "")
+
+
+def documents_by_rule(md, cfg, stats):
+    """[(document, its rule, the links its lines are made from, label)] for the bill's documents a rule sorts (the
+    rest are counted in stats). A document is one line, for its first link, the others being other formats of it,
+    unless its rule says each_link: then each of several links is a document of its own, with no other formats,
+    labelled by the note and the link's name (or 'file 2 of 3' when the names don't tell them apart). WA's "Report"
+    lists the analysis before the hearing and each committee's report under one note. A document with one link
+    is read the same way either way."""
+    out = []
+    for d in md.get("documents") or []:
+        rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
+        if not rule or rule.get("skip"):
+            stats["documents_unmapped"][d.get("note", "")[:40]] += 1
+            continue
+        links = d.get("links") or [{}]
+        if not (rule.get("each_link") and len(links) > 1):
+            out.append((d, rule, links, d.get("note")))
+            continue
+        names = [link_name(lk) for lk in links]
+        if len(set(names)) < len(names) or not all(names):
+            names = [f"file {i} of {len(links)}" for i in range(1, len(links) + 1)]
+        out.extend((d, rule, [lk], f"{d['note']} ({n})" if d.get("note") else n) for lk, n in zip(links, names))
+    return out
+
+
 def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     md = json.load(open(f"{bill_dir}/metadata.json"))
     files = f"{FILES_ROOT}/{rel_dir}/files" if FILES_ROOT else f"{bill_dir}/files"
@@ -741,15 +774,10 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     used_names = set()  # files/documents/ names in this bill, lower-cased (a clone on macOS ignores case)
     url_paths = {}  # a fetched document's url -> its path, so a document listed twice is one file
     sha_paths = {}  # ... and its sha256 -> its path, so two links to the same bytes are one file too
-    for di, d in enumerate(md.get("documents") or []):
-        rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
-        if not rule or rule.get("skip"):
-            stats["documents_unmapped"][d.get("note", "")[:40]] += 1
-            continue
+    for d, rule, links, label in documents_by_rule(md, cfg, stats):
         s = rule["source"]
-        common = dict(by_settings=True, label=d.get("note"), date=d.get("date") or None, state_note=rule.get("label_note"),
+        common = dict(by_settings=True, label=label, date=d.get("date") or None, state_note=rule.get("label_note"),
                       written_by=rule.get("written_by") or rows[s].get("written_by") or None)
-        links = d.get("links") or [{}]
         fetched = next((FETCHED[(rel_dir, x.get("url"))] for x in links if (rel_dir, x.get("url")) in FETCHED), None)
         held = None  # the document's original, when govbot holds it with its text
         again = next((x.get("url") for x in links if x.get("url") in carried_used), None)
@@ -972,7 +1000,10 @@ def main():
         sess = sessions.pick(REPO, st, arg("--session"))
     except ValueError as e:
         sys.exit(f"{st}: {e}")
-    cfg = sessions.settings(st)
+    try:
+        cfg = sessions.settings(st)
+    except ValueError as e:
+        sys.exit(str(e))  # it names states.json and the state
     RUN_NOT_CHECKED[:] = sessions.run_not_checked(cfg, sess)
     try:
         NONE_FOR_TYPES.update({r["source"]: r for r in sessions.none_for_bill_types(st)})
