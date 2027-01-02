@@ -347,7 +347,7 @@ jobs:
               -f sha="$GITHUB_SHA" -F force=true >/dev/null
           else
             gh release create nightly --prerelease --target "$GITHUB_SHA" \
-              --title nightly --notes "Nightly build of main."
+              --title nightly --notes "Nightly build of main (the last merge that changed the CLI or the bundle)."
           fi
           # Leftovers from a run that died mid-swap.
           gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
