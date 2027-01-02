@@ -4,7 +4,7 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 
     cd actions/substance && python3 test_build.py      (needs jsonschema)
 """
-import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
+import csv, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -509,6 +509,15 @@ def builder():
 
 OR_SUMMARY = ("measure summary (not the plain-language Digest, which is a separate line when collected; the text keeps "
               "Oregon's HTML tags: words inside [<i>...</i>] are deleted, words inside <b>...</b> are new)")
+
+
+class SourceMapShape(unittest.TestCase):
+    def test_every_row_has_the_header_s_columns(self):
+        # an unquoted comma in a cell shifts the row's later columns (the builder reads them by name)
+        with open(f"{HERE}/source_map.csv", encoding="utf-8", newline="") as f:
+            rows = list(csv.reader(f))
+        bad = [r[:2] for r in rows[1:] if r and len(r) != len(rows[0])]
+        self.assertEqual(bad, [])
 
 
 class NewRepoSettings(unittest.TestCase):
