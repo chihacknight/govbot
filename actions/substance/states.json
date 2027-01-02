@@ -958,25 +958,37 @@
    "title": {
     "source": "state_title",
     "label": "title",
-    "note": "Puerto Rico's title, in Spanish: for most bills the long title ('Para enmendar ...'), naming the laws and articles the bill changes."
+    "note": "Puerto Rico's title, in Spanish. For most bills it is the long title ('Para enmendar ...', 'To amend ...'), naming the laws and articles the bill changes; a nomination's names the person and the post."
    }
   },
+  "none_for_bill_types": [
+   {
+    "source": "sponsor_statement",
+    "classification": ["appointment"],
+    "note": "A nomination has no Exposición de Motivos (statement of reasons)."
+   },
+   {
+    "source": "amendment_text",
+    "classification": ["appointment"],
+    "note": "A nomination has no marked-up reprint (entirillado); an amended nomination ('Nombramiento enmendado') is shown with its texts."
+   }
+  ],
   "version_sources": [
    {
     "match": "Votación Final|Cuerpo de Origen concurre|conforme a la Regla|^Confirmado por|aprueba informe|^Cuerpo recibe|^Se reconsider|viva voz",
     "skip": true
    },
    {
-    "match": "^Nominad|^Notificado a|^Nombramiento|^Veto",
+    "match": "^Nominado solicita|^Notificado a|^Nombramiento retirado|^Veto",
     "skip": true
-   },
-   {
-    "match": "^(?!Entirillado).*Informe|^Comisión (no recomienda|concurre)",
-    "source": "committee_report"
    },
    {
     "match": "^Entirillado",
     "source": "amendment_text"
+   },
+   {
+    "match": "Informe|^Comisión (no recomienda|concurre)",
+    "source": "committee_report"
    }
   ],
   "document_sources": [],
@@ -986,12 +998,16 @@
     "label": "Exposición de Motivos (printed in the bill)",
     "versions": "^(Radicado|Texto de Aprobación|Se dispone|Ley \\d|Res\\. Conj|Proyecto Sustitutivo)",
     "start": "EXPOSICI[OÓ0]N DE MOTIVOS",
-    "end": "DECR[EÉ]TASE|RESU[EÉ]LVESE"
+    "end": "DECR[EÉ]T[AEÉ]\\s*S\\s*-?\\s*E|RESU[EÉ]L\\s*V[AE]\\s*SE"
    }
   ]
  },
  "ne": {
   "checked_on": "109",
+  "rebuild": {
+   "*": "",
+   "109": "2027-01-02-ne-settings"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -1014,7 +1030,7 @@
    {
     "match": "^Fiscal Note",
     "source": "fiscal_note",
-    "label_note": "the Legislative Fiscal Office's page for the bill (view_fiscal.php), which lists and links its fiscal notes' PDFs; OpenStates types it application/pdf"
+    "label_note": "the Legislative Fiscal Office's page listing the bill's fiscal notes (a web page, not a PDF)"
    },
    {
     "match": "^Committee Statement",
@@ -1024,7 +1040,7 @@
    {
     "match": "\\b(AM|FA)\\d+",
     "source": "amendment_text",
-    "label_note": "an amendment listed on the bill's page with its outcome in the label (withdrawn, lost, not considered, divided, ...); the adopted ones are the bill's versions"
+    "label_note": "an amendment listed on the bill's page with its outcome in the label (withdrawn, lost, not considered, divided, ...); adopted ones, where collected, are shown with the bill's texts"
    }
   ]
  },
