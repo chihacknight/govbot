@@ -994,7 +994,7 @@
    "title": {
     "source": "state_title",
     "label": "short description",
-    "note": "Indiana's short description ('Housing matters.'); the long title ('A BILL FOR AN ACT to amend the Indiana Code concerning ...') is only in the bill's text."
+    "note": "Indiana's short description ('Housing matters.'). For a bill, the long title ('A BILL FOR AN ACT to amend the Indiana Code concerning ...') is only in its text."
    },
    "subject": {
     "source": "state_tags",
@@ -1011,12 +1011,12 @@
    {
     "match": "^Fiscal Note: ",
     "source": "fiscal_note",
-    "label_note": "the fiscal note on the version named (e.g. HB1084.01.INTR = introduced), as a PDF; its link is Indiana's keyed API (api.iga.in.gov), which answers 403 without a key, and the public copy is on iga.in.gov"
+    "label_note": "the fiscal note on the version named (e.g. HB1084.01.INTR = introduced), as a PDF. Its link is Indiana's keyed API (api.iga.in.gov), which answers 403 without a key. The public copy is in the bill's folder on iga.in.gov, under fiscal-notes, named as in the label: e.g. https://iga.in.gov/pdf-documents/125/2027/house/bills/HB1011/fiscal-notes/HB1011.01.INTR.FN001.pdf"
    },
    {
     "match": "^(Floor|Committee) Amendment: ",
     "source": "amendment_text",
-    "label_note": "a floor or committee amendment to the version named, as a PDF; its link is Indiana's keyed API (api.iga.in.gov), which answers 403 without a key"
+    "label_note": "a floor or committee amendment to the version named, as a PDF. Its link is Indiana's keyed API (api.iga.in.gov), which answers 403 without a key. The public copy is in the bill's folder on iga.in.gov, under amendments, named as in the label: e.g. https://iga.in.gov/pdf-documents/124/2026/senate/bills/SB0267/amendments/SB0267.02.COMS.AMS001.pdf"
    }
   ]
  },
@@ -1042,7 +1042,7 @@
    "title": {
     "source": "state_title",
     "label": "catchline",
-    "note": "Virginia's short catchline ('Minimum wage; increases'); the long title ('A BILL to amend and reenact § ...') is only in the bill's text."
+    "note": "Virginia's short catchline ('Minimum wage; increases'). For a bill, the long title ('A BILL to amend and reenact § ...') is only in its text."
    },
    "subject": {
     "source": "state_tags",
