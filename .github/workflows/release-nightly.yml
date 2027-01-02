@@ -6,7 +6,11 @@ on:
   # the pull-request list below, plus the generated locale table (it is compiled into govbot, so a session
   # merge must ship it) and VERSION. Other merges (pipeline, docs, data settings) leave the last nightly in
   # place, and so skip Windows nightly and the end-to-end test, which run after a nightly is published.
-  # To publish one by hand, run this workflow from the Actions tab.
+  # To publish one by hand, run this workflow from the Actions tab. A daily run makes up for a nightly that failed
+  # (a macOS runner that never started, 01-01): it builds only when a file on the list changed since the commit the
+  # `nightly` tag points at (the `due` job), so a quiet day costs one short job.
+  schedule:
+    - cron: "20 5 * * *" # daily, 05:20 UTC: before the end-to-end test (06:00) and Windows nightly (06:40)
   push:
     branches: [ "main" ]
     paths:
@@ -68,8 +72,54 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Every event but the daily schedule builds. The schedule builds when main has a change on the push list (the
+  # same files, as git pathspecs) that the published nightly doesn't: the last such commit isn't an ancestor of the
+  # commit the `nightly` tag points at. No tag, or a tag git can't place, builds too.
+  due:
+    name: Is a nightly due
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != schedule ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" --jq .object.sha 2>/dev/null || true)"
+          # The push list as git pathspecs. build-bundle.sh sits in a folder the list leaves out, so it is asked
+          # about on its own.
+          main_list=(.github/workflows/release-nightly.yml VERSION actions/govbot actions/mcp
+            scripts/windows-checkout.sh scripts/windows_sparse_dirs.py scripts/windows-vc-runtime.sh
+            ':(exclude,glob)actions/govbot/**/*.md' ':(exclude)actions/govbot/tests' ':(exclude)actions/govbot/mocks'
+            ':(exclude)actions/govbot/tapes' ':(exclude)actions/govbot/examples' ':(exclude)actions/govbot/scripts'
+            ':(exclude)actions/govbot/action.yml' ':(exclude)actions/govbot/justfile'
+            ':(exclude,glob)actions/mcp/**/*.md' ':(exclude)actions/mcp/scenarios' ':(exclude)actions/mcp/__snapshots__'
+            ':(exclude)actions/mcp/scripts')
+          build=false
+          for last in "$(git log -1 --format=%H HEAD -- "${main_list[@]}")" \
+                      "$(git log -1 --format=%H HEAD -- actions/mcp/scripts/build-bundle.sh)"; do
+            [ -n "$last" ] || continue
+            if [ -z "$tag" ] || ! git merge-base --is-ancestor "$last" "$tag" 2>/dev/null; then
+              echo "Not in the published nightly (${tag:0:7}): $(git log -1 --format='%h %s' "$last")"
+              build=true
+            fi
+          done
+          [ "$build" = true ] || echo "The published nightly (${tag:0:7}) has every change on the list: nothing to build."
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.os }} (${{ matrix.arch }})
+    needs: due
+    if: needs.due.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     # Windows is the newest target: a Windows-only break must not hold back the other
     # builds or the bundle. Its file is then missing from that night's release (warned below).
