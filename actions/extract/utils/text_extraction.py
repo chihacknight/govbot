@@ -32,6 +32,7 @@ from .xml_extractor import extract_text_from_xml
 from .html_extractor import download_html_content, extract_text_from_html
 from .extractor_info import header_lines as extractor_header_lines
 from .pdf_extractor import extract_pdf, large_header_line
+from . import too_big
 
 
 def create_safe_filename(
@@ -244,23 +245,32 @@ def candidate_paths(url: str, media_type: str, item_note: str, files_dir: Path, 
     return file_extension, filename, text_filename, target_dir
 
 
+def held(metadata_file: Path, content_file: Path, text_file: Path, url: str) -> bool:
+    """Extract has this version: its original and its text, or its text alone when the original was too big to
+    keep (listed in too_big.LIST)."""
+    if not text_file.exists():
+        return False
+    return content_file.exists() or too_big.listed(metadata_file.parent, url) is not None
+
+
 def versions_not_held(metadata_file: Path, files_dir: Path) -> list:
     """The notes of the bill's versions[] extract would download but holds no copy of: none of its candidates has
-    both its file and its extracted text in files_dir (the test extract itself makes before downloading). A version
-    whose only link is text/plain is left out: extract doesn't download that type."""
+    both its file and its extracted text in files_dir (the test extract itself makes before downloading; a text
+    whose original was too big to keep counts, see held). A version whose only link is text/plain is left out:
+    extract doesn't download that type."""
     with open(metadata_file, "r", encoding="utf-8") as f:
         metadata = json.load(f)
     missing = []
     for item in metadata.get("versions") or []:
         # a text/plain link alone isn't one extract downloads: marking it would send the bill down the full path for nothing
         candidates = [c for c in version_candidates(item.get("links") or []) if "text/plain" not in c[1].lower()]
-        held = False
+        have = False
         for url, media_type in candidates:
             _, filename, text_filename, target_dir = candidate_paths(url, media_type, item.get("note", ""), files_dir)
-            if (target_dir / filename).exists() and (target_dir / text_filename).exists():
-                held = True
+            if held(metadata_file, target_dir / filename, target_dir / text_filename, url):
+                have = True
                 break
-        if candidates and not held:
+        if candidates and not have:
             missing.append(item.get("note", ""))
     return missing
 
@@ -342,7 +352,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     content_file = target_dir / filename
                     text_file = target_dir / text_filename
 
-                    if content_file.exists() and text_file.exists():
+                    if held(metadata_file, content_file, text_file, url):
                         print(
                             f"   ⏭️  Already have {array_name} '{item_note}' "
                             f"({filename}) — skipping"
@@ -360,6 +370,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     has_visual_markup = False
                     pdf_tool = None
                     pdf_large = None
+                    not_kept = None  # the text header line of a version whose original is over too_big.LIMIT
 
                     if "xml" in media_type.lower():
                         content = download_bill_text(url)
@@ -406,6 +417,32 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         )
                         content_failure_reasons.add("download_failed")
                         continue
+
+                    if len(content) > too_big.LIMIT:
+                        # Too big for refs/govbot/files (see too_big.py): the original isn't written, it goes on
+                        # the repo's list for a separate store, and a PDF's text (read already, the light way) is
+                        # kept. An HTML or XML page this big isn't parsed.
+                        size, sha = len(content), hashlib.sha256(content).hexdigest()
+                        text_kept = "pdf" in media_type.lower() and bool(extracted_text)
+                        too_big.add(metadata_file.parent, url=url, version=item_note, media_type=media_type,
+                                    size=size, sha256=sha, text_kept=text_kept)
+                        print(f"   📦 {size} bytes ({too_big.mib(size)}): over govbot's {too_big.mib(too_big.LIMIT)} limit for "
+                              f"refs/govbot/files, so the original isn't kept; listed in {too_big.LIST}"
+                              + ("; its text is kept" if text_kept else ""))
+                        if not text_kept:
+                            record_failed_bill(
+                                bill_id=bill_id,
+                                error_type="too_big",
+                                error_message=f"{size} bytes, over the {too_big.LIMIT}-byte limit for originals",
+                                url=url,
+                                metadata_file=str(metadata_file),
+                                additional_info={"media_type": media_type, "item_note": item_note},
+                            )
+                            content_failure_reasons.add("too_big")
+                            if "pdf" in media_type.lower():
+                                content_failure_reasons.add("no_text_layer")
+                            continue
+                        not_kept = too_big.header_line(size, sha)
 
                     if "pdf" in media_type.lower() and not extracted_text:
                         # Downloaded a genuine PDF, but no library could pull
@@ -487,19 +524,21 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     # Save the original exactly as the server sent it -- bytes
                     # for PDF, XML and HTML alike. (XML/HTML used to be saved
                     # from response.text, re-encoded; that mangled DE/WA/WV.)
-                    print(f"   💾 Saving {file_extension.upper()} to: {content_file}")
-                    try:
-                        if is_binary_content:
-                            with open(content_file, "wb") as f:
-                                f.write(content)
-                        else:
-                            with open(content_file, "w", encoding="utf-8") as f:
-                                f.write(content)
-                        print(f"   ✅ {file_extension.upper()} saved successfully")
-                    except Exception as e:
-                        print(f"   ❌ Error saving {file_extension.upper()}: {e}")
-                        had_save_error = True
-                        continue
+                    # Not one over too_big.LIMIT (not_kept): its text says so instead.
+                    if not not_kept:
+                        print(f"   💾 Saving {file_extension.upper()} to: {content_file}")
+                        try:
+                            if is_binary_content:
+                                with open(content_file, "wb") as f:
+                                    f.write(content)
+                            else:
+                                with open(content_file, "w", encoding="utf-8") as f:
+                                    f.write(content)
+                            print(f"   ✅ {file_extension.upper()} saved successfully")
+                        except Exception as e:
+                            print(f"   ❌ Error saving {file_extension.upper()}: {e}")
+                            had_save_error = True
+                            continue
 
                     # Save extracted text -- a single clean read, no artificial
                     # section-splitting.
@@ -517,6 +556,8 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             f.write(extractor_header_lines(media_type, pdf_tool))
                             if pdf_large:
                                 f.write(large_header_line(pdf_large))
+                            if not_kept:
+                                f.write(not_kept)
                             if has_visual_markup:
                                 f.write(
                                     "Visual Markup Detected: true -- this document likely "

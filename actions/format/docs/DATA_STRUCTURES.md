@@ -555,6 +555,10 @@ Other documents a bill only links to aren't saved yet. In an older repo it is on
 original, and the `files/` folders are in `refs/govbot/files` at the same paths: a ref that isn't a branch, so a
 clone doesn't download it. It is only added to, never merged into `main`, and pushed before `main`. A repo has
 the marker or it doesn't; extract and format stop on the ref or a pointer without it. Details: `actions/extract/utils/files_branch.py`.
+A file over 95 MiB isn't kept in `refs/govbot/files` (GitHub refuses files of 100 MiB or more): it is listed in
+`.windycivi/originals_too_big.jsonl` (bill, version, link, size, sha256, when seen; only added to) for a separate
+store not built yet, a PDF's text is still kept, and its `substance.jsonl` line says `too_big` with the size.
+Details: `actions/extract/utils/too_big.py`.
 
 **Any change to a vote's member rows is a correction, renames included** (decided
 2026-11-24). On 2026-01-01 GA's scraper renamed one voter from "ISLAM PARKES" to

@@ -267,7 +267,11 @@ repo that has none. Readers and site slices that look for originals on `main` fi
 the layout, not missing data (`git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then
 `git show refs/govbot/files:<path>`, `<path>` being the `original.path` of a `substance.jsonl` line). Where it is
 written for readers: the data repo template README, `llms.txt`, `actions/format/docs/DATA_STRUCTURES.md`;
-the code is `actions/extract/utils/files_branch.py` and `two_branch.py`.
+the code is `actions/extract/utils/files_branch.py` and `two_branch.py`. **Size limit** (`utils/too_big.py`): an original
+over 95 MiB (GitHub refuses 100 MiB; one would fail every save's `files` push, and main waits for it) isn't kept in the
+ref: it goes on main's append-only `.windycivi/originals_too_big.jsonl` for a separate store (not built; needs
+Tamara's OK), a PDF's text is still kept, and the builder's line gets a `too_big` caveat with the limit and size.
+`FilesView.record` refuses any new file over it with an `::error::` (and lists it), so no push can carry one.
 
 ## Pages Dashboard
 

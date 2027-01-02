@@ -35,7 +35,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
+
+try:
+    from . import too_big
+except ImportError:  # run as a script (save.sh's `files_branch.py push`)
+    import too_big
 
 REF = "refs/govbot/files"  # on the server: the originals (not a branch, so no clone downloads them)
 OLD_BRANCH = "refs/heads/files"  # on the server: where they were before the switch to REF
@@ -281,12 +286,28 @@ class FilesView:
                 dest.write_bytes(body)
         return folder
 
-    def record(self, bill_rel: str, folder: Path) -> List[str]:
+    def record(self, bill_rel: str, folder: Path,
+               on_too_big: Optional[Callable[[str, Path, int], None]] = None) -> List[str]:
         """What extract left in the bill's scratch files/: each new or changed file is stored in the view and
         recorded for the next commit. A file on `files` that's missing here stays there (never deleted).
-        Returns the recorded paths."""
+        The guard: a new or changed file over too_big.LIMIT is never recorded (GitHub refuses a push with a file
+        of 100 MiB or more, and main waits for `files`): the log has an ::error:: naming it, on_too_big(path, file,
+        bytes) is called (extract lists it for a separate store), and the rest of the bill is recorded. One
+        already on `files` unchanged is left as it is. Returns the recorded paths."""
         folder = Path(folder)
         found = sorted(p for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
+        for p in [p for p in found if p.stat().st_size > too_big.LIMIT]:
+            path = f"{bill_rel}/files/{p.relative_to(folder).as_posix()}"
+            oid = self.g("hash-object", str(p)).stdout.strip()  # not written to the view
+            if self.pending.get(path, self.entries.get(path, (None, None))[1]) == oid:
+                continue  # already on files (or recorded), unchanged
+            found.remove(p)
+            size = p.stat().st_size
+            print(f"::error::{path} is {size} bytes, over the {too_big.LIMIT}-byte limit for refs/govbot/files "
+                  f"(GitHub refuses files of 100 MiB or more): not recorded, so the save isn't blocked"
+                  + (f"; listed in {too_big.LIST}" if on_too_big else ""), file=sys.stderr)
+            if on_too_big:
+                on_too_big(path, p, size)
         if not found:
             return []
         oids = self.g("hash-object", "-w", "--stdin-paths", input="".join(f"{p}\n" for p in found)).stdout.split()

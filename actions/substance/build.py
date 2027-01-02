@@ -107,9 +107,28 @@ CAVEATS = {
     "link_gone": "The state's server says the document is no longer at this link (see 'state_note').",
     "link_refused": "The state's server refused govbot's request (see 'state_note'); the document may still be there for a browser.",
     "http_error": "The state's server answered with an error (see 'state_note').",
-    "too_big": "The document is over 20 MB, so govbot didn't keep it.",
+    # Said with the limit that applied, and the size where known, by too_big_caveat (govbot extract's limit for
+    # refs/govbot/files) and TOO_BIG_FETCH (the 2026-12-08 archive fetch's); this is for a reason with neither.
+    "too_big": "The document is over govbot's size limit for keeping a copy, so govbot didn't keep one.",
     "large_pdf": "The PDF is over govbot's limit for a full read (300 pages or 20 MB; 'count' is its pages, when known): its text was read page by page with one tool, and it was not checked for struck-through (deleted) words.",
 }
+
+TOO_BIG_FETCH = "The document is over 20 MB, so govbot didn't keep it."  # the 2026-12-08 archive fetch's limit
+
+
+def too_big_caveat(big, text_kept):
+    """too_big for a version whose original govbot extract didn't keep in refs/govbot/files (over the limit
+    GitHub's file size sets; actions/extract/utils/too_big.py): its entry in the repo's TOO_BIG_LIST gives the
+    limit that applied and the size. Sizes in MiB, called MB, like the limit (95 MiB)."""
+    mb = lambda n: f"{n / 1024 / 1024:.1f}".removesuffix(".0")
+    says = (f"The original is over the {mb(big['limit_bytes'])} MB that govbot's git storage can hold (this one is "
+            f"{mb(big['bytes'])} MB), so govbot didn't keep a copy with the other originals. It is listed in the "
+            f"repo's {TOO_BIG_LIST} to be kept in a separate store, which isn't set up yet; until then the link "
+            "is to the state's file.")
+    if text_kept:
+        says += " The text here was read from that file when govbot downloaded it."
+    return {"code": "too_big", "says": says}
+
 
 # What this program did not check, per kind of line (decision 2: a line only looks clean if we checked it).
 # Never empty for extracted text, so an empty 'caveats' can't be read as "nothing could be wrong".
@@ -247,6 +266,16 @@ def extract_step(kind, header):
     return {"by": "govbot extract", "tools": EXTRACTORS[kind],
             "tool_used": header.get("tool_used") or NOT_RECORDED, "version": header.get("version") or NOT_RECORDED}
 
+
+# Originals govbot extract didn't keep in refs/govbot/files for their size: (bill folder, url) -> the newest entry of
+# the repo's list (actions/extract/utils/too_big.py). Only entries with a link; the files guard's have none.
+TOO_BIG_LIST = ".windycivi/originals_too_big.jsonl"
+TOO_BIG = {}
+if REPO and os.path.exists(f"{REPO}/{TOO_BIG_LIST}"):
+    for raw in open(f"{REPO}/{TOO_BIG_LIST}", encoding="utf-8"):
+        if raw.strip() and json.loads(raw).get("url"):
+            rec = json.loads(raw)
+            TOO_BIG[(rec["bill"], rec["url"])] = rec
 
 # Fetched documents: the fetch's record per (bill folder, url), the last try winning, and govbot extract's
 # own HTML/XML functions (actions/extract/utils), so anyone can re-run the reading and get the same text.
@@ -568,7 +597,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 if kind_of(lk.get("media_type")) == pref:
                     fn = safe_filename(lk["url"], note, pref)
                     for sub in ("", "documents/"):
-                        if os.path.exists(f"{files}/{sub}{fn}") and os.path.exists(f"{files}/{sub}{text_name(fn, pref)}"):
+                        if (os.path.exists(f"{files}/{sub}{fn}") or (rel_dir, lk["url"]) in TOO_BIG) and \
+                                os.path.exists(f"{files}/{sub}{text_name(fn, pref)}"):
                             found = (lk, pref, sub + fn, sub + text_name(fn, pref))
                             break
                     if found:
@@ -585,6 +615,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                         for sub in ("", "documents/"):
                             if not held and os.path.exists(f"{files}/{sub}{fn}"):
                                 held = (lk2, pref, sub + fn)
+            big_lk = next((x for x in v.get("links") or [] if (rel_dir, x.get("url")) in TOO_BIG), None)
+            big = TOO_BIG[(rel_dir, big_lk["url"])] if big_lk and not held else None
             # the source follows the file held (a held PDF is pdf_text), else the first link
             s = rule["source"] if rule else (("pdf_text" if held[1] == "pdf" else "state_text") if held
                                              else ("state_text" if kind_of(lk.get("media_type")) in ("xml", "html") else "pdf_text"))
@@ -604,6 +636,13 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                                    "media_type": lk2.get("media_type"), "source_url": lk2.get("url"), "other_formats": []},
                          where_to_get_it="the original (see 'original'), or the link"))
+            elif big:  # downloaded, too big to keep, and no text kept
+                add(line(bill_key, s, rows[s], id=f"{s}:sha256:{big['sha256']}", status="tried_failed", label=note,
+                         version=note, by_settings=bool(rule), date=v.get("date") or None, read_from=kind_of(big_lk.get("media_type")),
+                         link=big_lk.get("url"), caveats=[too_big_caveat(big, False)] + (extract_reasons(unavailable) if unavailable else []),
+                         not_checked=["reason_per_bill"] if unavailable else [],
+                         state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})" if unavailable else None,
+                         where_to_get_it="the link"))
             elif unavailable:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", label=note, version=note,
                          by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), caveats=extract_reasons(unavailable),
@@ -619,11 +658,12 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             continue
         lk, kind, fn, tn = found
         s = rule["source"] if rule else ("pdf_text" if kind == "pdf" else "state_text")
-        ob = open(f"{files}/{fn}", "rb").read()
-        sha = hashlib.sha256(ob).hexdigest()
+        big = None if os.path.exists(f"{files}/{fn}") else TOO_BIG[(rel_dir, lk["url"])]  # its text, not its original
+        ob = None if big else open(f"{files}/{fn}", "rb").read()
+        sha = big["sha256"] if big else hashlib.sha256(ob).hexdigest()
         header, text = read_extracted(f"{files}/{tn}")
         ph = cfg.get("placeholder_text", {}).get(kind)
-        if ph and re.search(ph["pattern"], text):  # the state's page showed a notice, not the text (decision 2)
+        if ph and not big and re.search(ph["pattern"], text):  # the state's page showed a notice, not the text (decision 2)
             pdf = next((x for x in v.get("links") or [] if kind_of(x.get("media_type")) == "pdf"), None)
             stats["placeholders"][s] += 1
             add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
@@ -649,15 +689,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             nc.insert(1, "deleted_words_check_unrecorded")
         others = [{"media_type": x.get("media_type"), "url": x.get("url")} for x in v.get("links") or [] if x is not lk]
         tn_note = cfg.get("text_notes", {}).get(kind)
+        if big:  # the text, without its original: the state's link, and why
+            cav.append(too_big_caveat(big, True))
         add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", label=note, version=note,
                  by_settings=bool(rule) or bool(cfg.get("text_caveats", {}).get(kind)) or bool(tn_note),
                  date=v.get("date") or None, read_from=kind, how="extracted", extractor=ext, text=text,
-                 original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
-                           "media_type": lk.get("media_type"), "source_url": lk.get("url"), "other_formats": others},
-                 caveats=cav, not_checked=nc, state_note=tn_note))
+                 original=None if big else {"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha,
+                                            "bytes": len(ob), "media_type": lk.get("media_type"),
+                                            "source_url": lk.get("url"), "other_formats": others},
+                 link=lk.get("url") if big else None, caveats=cav, not_checked=nc, state_note=tn_note))
         texts_for_cut.append((note, kind, text, cav, sha, nc, ext))
         for rule2 in cfg.get("items_from_original", []):
-            if kind != rule2["kind"]:
+            if kind != rule2["kind"] or ob is None:
                 continue
             got = sorted(set(m.decode("utf-8", "replace") for m in re.findall(rule2["regex"].encode(), ob)))
             if not got:
@@ -727,7 +770,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                      **{**common, "state_note": "; ".join(x for x in (common["state_note"], f"not fetched: {fetched.get('why') or 'site skipped'}") if x)},
                      where_to_get_it="the link"))
             return
-        code = {"js_placeholder": "placeholder_only", "too_big": "too_big", "error": "download_failed"}.get(fetched["outcome"])
+        code = {"js_placeholder": "placeholder_only", "too_big": {"code": "too_big", "says": TOO_BIG_FETCH},
+                "error": "download_failed"}.get(fetched["outcome"])
         if not code:  # http_<code>
             http = fetched["outcome"].split("_", 1)[1]
             code = "link_gone" if http in ("404", "410") else "link_refused" if http in ("401", "403") else "http_error"

@@ -555,6 +555,33 @@ class EndToEnd(unittest.TestCase):
                          (main, files_tip))
         self.assertFalse(list((self.root / "scratch").rglob("*.*")), "scratch copies left behind")
 
+    def test_originals_over_the_limit_arent_kept_and_are_listed_on_main(self):
+        # a tiny limit stands in for 95 MiB: every version the site serves is over it; HB1's filed version on
+        # files (over it too) stays as it is
+        files_before = self.repo.tree(fb.REF)
+        rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150")
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertEqual(sorted(self.site.asked), ["/HB1.xml", "/HB2.xml"])
+        self.assertEqual(self.repo.tree(fb.REF), files_before)  # nothing added, nothing deleted
+        listed = [json.loads(x) for x in self.repo.show("main", ".windycivi/originals_too_big.jsonl").splitlines()]
+        self.assertEqual(sorted((e["bill"], e["url"], e["text_kept"]) for e in listed),
+                         [(f"{BILLS}/{b}", f"{self.site.url}/{b}.xml", False) for b in ("HB1", "HB2")])
+        self.assertEqual({e["bytes"] for e in listed}, {len(xml(f"{b} as introduced")) for b in ("HB1", "HB2")})
+        for b in ("HB1", "HB2"):
+            lines = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/{b}/substance.jsonl").decode().splitlines()]
+            [intro] = [l for l in lines if l["version"] == "Introduced" and l["source"] == "state_text"]
+            self.assertEqual(intro["status"], "tried_failed")
+            self.assertEqual(intro["caveats"][0]["code"], "too_big")
+            self.assertIn("listed in the repo's .windycivi/originals_too_big.jsonl", intro["caveats"][0]["says"])
+        filed = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/HB1/substance.jsonl").decode().splitlines()]
+        self.assertEqual([l["status"] for l in filed if l["version"] == "Filed" and l["source"] == "state_text"], ["have"])
+        # the next run: nothing changed, nothing asked for, the list as it was
+        main = git(self.repo.bare, "rev-parse", "main")
+        rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150")
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertEqual(len(self.site.asked), 2)
+        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+
     def test_a_failing_builder_stops_extract_and_commits_nothing_of_its_bills(self):
         rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=sys.executable + "-missing")
         self.assertNotEqual(rc, 0)

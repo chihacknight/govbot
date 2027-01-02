@@ -71,6 +71,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from . import too_big
 from .files_branch import FilesView, Refused
 
 SUBSTANCE = Path(__file__).resolve().parents[2] / "substance"  # actions/substance
@@ -239,7 +240,9 @@ class TwoBranch:
         """Extract has handled the bill (whatever came of it): record its files, hold its stamp (a function
         writing metadata.json's _processing) for the flush, and flush or save when due."""
         bill = self.rel(metadata_file)
-        self.view.record(bill, self.scratch / bill / "files")
+        self.view.record(bill, self.scratch / bill / "files", on_too_big=lambda path, f, size: too_big.add(
+            self.workspace / bill, url=None, version=None, media_type=None, size=size, sha256=too_big.sha256_of(f),
+            text_kept=False, found_by="files guard", path=path))
         if stamp is not None:
             self.stamps[bill] = stamp
         if bill not in self.touched:
