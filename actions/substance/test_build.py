@@ -1125,10 +1125,11 @@ class BuiltRepoSettings(RepoCase):
                        ("SB69: Report of the Joint Survey Committee on Tax Exemptions", "committee_report"),
                        ("LC Amendment Memo", "amendment_summary"),
                        ("LC Bill Hearing Materials", None), ("Amendment Histories", None),
-                       ("Wisconsin Ethics Commission information", None), ("2025 Senate Bill 1146", None)])
+                       ("Wisconsin Ethics Commission information", None), ("2025 Senate Bill 1146", None),
+                       ("2025 Wisconsin Act 33: LC Act Memo", "state_summary")])
         status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
         # hearing materials may hold the authors' testimony among others': not collected, never "none"
-        self.assertEqual((status["sponsor_statement"], status["state_summary"]), ("not_collected", "not_collected"))
+        self.assertEqual(status["sponsor_statement"], "not_collected")
 
     def test_wi_and_ny_site_menus_are_named_on_the_text(self):
         for st, sess, url, fname, words in [
@@ -1151,10 +1152,33 @@ class BuiltRepoSettings(RepoCase):
         ls = self.assert_sorted("nc", "2025", versions=[
             ("Filed", "pdf_text"), ("Edition 2", "pdf_text"), ("Ratified", "pdf_text"), ("SL 2025-29", "pdf_text"),
             ("Adopted", "pdf_text"), ("Adopted Amendment A1", "amendment_text"), ("Adopted Amendment A2: ACE-7-V-4", "amendment_text")],
-            documents=[("Amend Tabled A10 Amendment", None), ("Edition 2 Fiscal Note", None)])
-        # only adopted amendments are versions: a bill without one is not collected, not "none"
+            documents=[("Amend Tabled A10 Amendment", None), ("Edition 2 Fiscal Note", None),
+                       ("Conf Com Reported Conference Report", "committee_report")])
         status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        # fiscal notes aren't read yet: not collected, not "none"
         self.assertEqual(status.get("fiscal_note"), "not_collected")
+
+    def test_nc_and_wi_a_bill_with_no_amendment_line_isnt_none(self):
+        # only some amendments are collected (NC: adopted ones; WI: OpenStates misses some offered), so no "none"
+        for st, first in (("nc", "Filed"), ("wi", "Bill Text")):
+            with self.subTest(st=st):
+                self.one_bill(st, "2025", versions=[first])
+                commit_all(self.repo)
+                am = [l["status"] for l in self.sorted_lines(st, "2025") if l["source"] == "amendment_text"]
+                self.assertEqual(am, ["not_collected"])
+                # a bill no conference committee reported on has no conference report (NC); WI's committee records
+                cr = [l["status"] for l in self.sorted_lines(st, "2025") if l["source"] == "committee_report"]
+                self.assertEqual(cr, ["none_for_this_bill"])
+
+    def test_ny_text_not_available_page_is_a_placeholder(self):
+        d = self.one_bill("ny", "2025-2026")
+        self.saved_version(d, "https://assembly.state.ny.us/leg/?default_fld=&bn=A03002&Text=Y", "Bill Text", "text/html",
+                           "bill_content_Bill_Text.html", "<html><body><p>text</p></body></html>",
+                           "Bill Search and Legislative Information | New York State Assembly ... State Debt Budget.Go to top"
+                           "A03002 Text:Text not availableGo to top Sitemap Request Information Directions and Maps")
+        commit_all(self.repo)
+        text = [l for l in self.sorted_lines("ny", "2025-2026") if l["source"] == "state_text"]
+        self.assertEqual([(l["status"], [c["code"] for c in l["caveats"]]) for l in text], [("tried_failed", ["placeholder_only"])])
 
 
 if __name__ == "__main__":

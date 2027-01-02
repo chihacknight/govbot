@@ -294,7 +294,13 @@
    ]
   },
   "text_notes": {
-   "html": "The text starts with the New York State Assembly site's heading and menu ('Bill Search and Legislative Information | New York State Assembly Skip to main content ...') and the bill page's summary block (bill number, same-as, sponsor, the laws it amends, a one-line summary), before the bill's own words, and ends with the site's 'Go to top Sitemap Request Information Directions and Maps' footer."
+   "html": "The text starts with the New York State Assembly site's heading and menu ('Bill Search and Legislative Information | New York State Assembly Skip to main content ...') and the bill page's summary block (bill number, companion bill, sponsor, the laws it amends, a one-line summary), before the bill's own words, and ends with the site's 'Go to top Sitemap Request Information Directions and Maps' footer."
+  },
+  "placeholder_text": {
+   "html": {
+    "pattern": "Text:Text not available",
+    "note": "The Assembly's page for this bill says 'Text not available'; the text is in the PDF version."
+   }
   }
  },
  "nj": {
@@ -962,6 +968,10 @@
  },
  "wi": {
   "checked_on": "2025",
+  "rebuild": {
+   "*": "",
+   "2025": "2027-01-02-wi-settings"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -986,7 +996,7 @@
    {
     "match": "Health Insurance Mandate Report|Housing Report",
     "source": "fiscal_note",
-    "label_note": "an impact report filed with the bill's fiscal estimates"
+    "label_note": "an impact report, in the bill's fiscal-estimate folder on the site; not an agency fiscal estimate"
    },
    {
     "match": " ROCP for ",
@@ -1002,6 +1012,11 @@
     "match": "^LC Amendment Memo$",
     "source": "amendment_summary",
     "label_note": "the Legislative Council's memo on the bill's amendments"
+   },
+   {
+    "match": "LC Act Memo$",
+    "source": "state_summary",
+    "label_note": "the Legislative Council's memo on the act the bill became"
    }
   ],
   "text_caveats": {
@@ -1010,11 +1025,15 @@
    ]
   },
   "text_notes": {
-   "html": "The text starts with the Wisconsin Legislature site's heading and menu ('Wisconsin Legislature: AB100: Bill Text Skip navigation Home Documents ...' down to the page's path, e.g. 'Menu»2025»Related Documents»Proposal Text»AB100: Bill Text Up Up') before the bill's own words, and ends with the site's 'Citations Administrative Code Index Reference lines Clear highlighting' footer."
+   "html": "The text starts with the Wisconsin Legislature site's heading and menu (for example 'Wisconsin Legislature: AB100: Bill Text Skip navigation Home Documents ...' down to the page's path, 'Menu»2025»Related Documents»Proposal Text»AB100: Bill Text Up Up') before the document's own words, and ends with the site's 'Citations Administrative Code Index Reference lines Clear highlighting' footer."
   }
  },
  "nc": {
   "checked_on": "2025",
+  "rebuild": {
+   "*": "",
+   "2025": "2027-01-02-nc-settings"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -1031,7 +1050,13 @@
     "source": "amendment_text"
    }
   ],
-  "document_sources": []
+  "document_sources": [
+   {
+    "match": "Conference Report$",
+    "source": "committee_report",
+    "label_note": "a conference committee's report"
+   }
+  ]
  },
  "az": {
   "rebuild": {
