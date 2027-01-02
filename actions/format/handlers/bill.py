@@ -28,7 +28,8 @@ from utils.path_utils import build_bill_path
 # compares with the one it recorded at the bill's last extraction (text_extraction_from_content_update).
 # test_bill_nightly.py checks this list against build.py. Sponsorships and extras aren't here: the builder
 # doesn't read them (add a field here when it starts to; that rebuilds only the bills whose field changes).
-CONTENT_FIELDS = ("title", "other_titles", "subject", "abstracts", "citations", "versions", "documents")
+CONTENT_FIELDS = ("title", "other_titles", "subject", "abstracts", "citations", "versions", "documents",
+                  "classification")  # classification: states.json none_for_bill_types (#709)
 # Compared without regard to order: Congress's scraper returns a bill's other titles in a different order every
 # night (about 1,850 usa-119 bills), with the same titles. Versions and documents keep their order.
 UNORDERED_FIELDS = ("other_titles",)
