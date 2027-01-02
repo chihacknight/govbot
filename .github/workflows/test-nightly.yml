@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'scripts/nightly_real_data_test.sh'
       - '.github/workflows/test-nightly.yml'
 
 # A new push to a pull request cancels that PR's older run. Every other run (main, schedule, manual) gets
@@ -38,61 +39,14 @@ jobs:
           govbot --version
           govbot --help
 
-      - name: Run govbot clone all
+      # Every data repo, without the bill PDFs: with them the runner's disk fills up.
+      - name: Clone real data
         id: clone
-        run: |
-          # Clone all repositories
-          govbot clone all --verbose
-
-          # Verify at least one repository was cloned.
-          # clone runs in the workspace, so data lands in $CWD/govbot_data/repos.
-          REPO_COUNT=$(ls -1 "${GITHUB_WORKSPACE}/govbot_data/repos" 2>/dev/null | wc -l)
-          if [ "$REPO_COUNT" -eq 0 ]; then
-            echo "::error::govbot clone all failed - no repositories were cloned"
-            exit 1
-          fi
-
-          echo "Clone completed successfully - $REPO_COUNT repositories"
+        run: bash scripts/nightly_real_data_test.sh clone
 
       - name: Run govbot logs and validate output
         id: logs
-        run: |
-          # Capture logs output
-          OUTPUT=$(govbot logs --limit 10 2>&1) || {
-            echo "::error::govbot logs command failed with exit code $?"
-            echo "Output: $OUTPUT"
-            exit 1
-          }
-
-          # Check for empty output
-          if [ -z "$OUTPUT" ]; then
-            echo "::error::govbot logs produced empty output"
-            exit 1
-          fi
-
-          # Count number of log entries (each line should be valid JSON)
-          LINE_COUNT=$(echo "$OUTPUT" | wc -l)
-          echo "Log entries retrieved: $LINE_COUNT"
-
-          if [ "$LINE_COUNT" -eq 0 ]; then
-            echo "::error::govbot logs produced zero entries"
-            exit 1
-          fi
-
-          # Validate that output is valid JSON Lines format
-          echo "$OUTPUT" | while read -r line; do
-            if [ -n "$line" ]; then
-              echo "$line" | jq . > /dev/null 2>&1 || {
-                echo "::error::Invalid JSON in govbot logs output"
-                echo "Invalid line: $line"
-                exit 1
-              }
-            fi
-          done
-
-          echo "Logs validation completed successfully"
-          echo "Sample output (first 3 lines):"
-          echo "$OUTPUT" | head -3
+        run: bash scripts/nightly_real_data_test.sh logs
 
       - name: Summary
         if: always()
