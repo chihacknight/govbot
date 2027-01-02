@@ -550,12 +550,14 @@ def fetch_repo(api, repo, now, since, known_ids):
             return None
 
     # A pair listed in jurisdictions.yml before its scraper repo is made: one fact, not four 404s. The repo itself
-    # is read only after the workflow's 404 (1 more call), so a 404 inside a repo that exists stays an error.
+    # is read only after the workflow's 404 (1 more call), so a 404 inside a repo that exists stays an error. A repo
+    # with runs judged before that now reads 404 (deleted, made private) isn't "not created": its 404s stay errors.
     try:
         wf = api.get(f"repos/{scr}/actions/workflows/{WORKFLOW}")
-    except ApiError as e:
+    except (ApiError, ValueError, KeyError, json.JSONDecodeError) as e:  # a garbled reply is an error, as attempt()
         wf = None
-        if e.status == 404 and attempt("scraper repo", lambda: _maybe(api.get, f"repos/{scr}") is None):
+        if (isinstance(e, ApiError) and e.status == 404 and not known_ids
+                and attempt("scraper repo", lambda: _maybe(api.get, f"repos/{scr}") is None)):
             r["not_created"] = True
             return r
         r["errors"].append(f"workflow: {e}")

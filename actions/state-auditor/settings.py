@@ -72,7 +72,9 @@ def frozen_sha(doc, judge_constants):
     """The sha256 of frozen_set's canonical JSON (sorted keys, no spaces, UTF-8)."""
     import hashlib
     import json
-    text = json.dumps(frozen_set(doc, judge_constants), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    # default=str: an unquoted YAML date (`since: 2027-01-05`) is a date object; check() names it, the hash mustn't crash
+    text = json.dumps(frozen_set(doc, judge_constants), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 

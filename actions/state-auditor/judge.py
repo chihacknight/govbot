@@ -366,12 +366,12 @@ def cron_next(expr, after, days=400):
 
 def run_allowance(cron, last, cfg):
     """Hours a missed-run limit waits beyond a daily schedule's: 0 for a daily cron; for a longer one (CA 2025-26
-    monthly), the hours from its last scheduled run to its next slot, less a day; `run_interval_hours`, if set,
-    instead of the cron. So the limits count from when the next run was due, not from the last one."""
-    if cfg.get("run_interval_hours"):
-        return max(0.0, cfg["run_interval_hours"] - 24.0)
+    monthly), the hours from its last scheduled run to its next slot, less a day. `run_interval_hours` only for a
+    cron that can't be read (0: the daily limits). So the limits count from when the next run was due."""
     due = cron_next(cron, last)
-    return max(0.0, hours(last, due) - 24.0) if due else 0.0
+    if due:
+        return max(0.0, hours(last, due) - 24.0)
+    return max(0.0, (cfg.get("run_interval_hours") or 0) - 24.0)
 
 
 def dropped_slots(cron, scheduled_created, now, max_delay_h, days=8):
@@ -470,10 +470,14 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     for r in repos:
         key = r["scraper"]
         cfgs[key], srcs[key] = settings_mod.resolve(settings_doc, r["state"], r["session"], r["runner"])
-        if r.get("not_created"):  # listed before its repo is made: named once, not a failure, nothing read
+        if r.get("not_created") and not verdicts.get(key):  # listed before its repo is made: named once, nothing read
             report["not_created"].append(r["name"])
             unreadable.add(key)  # an item it had stays as it was
             continue
+        if r.get("not_created"):  # runs judged before, now no repo (deleted, made private): unreadable, never quiet
+            r = dict(r, errors=list(r.get("errors") or []) + [
+                "scraper repo: HTTP 404 (its runs were judged before: deleted, renamed or made private?)",
+                "run history: not read (no scraper repo)"])
         report["unreadable"] += [f"{r['name']}: {e}" for e in r.get("errors") or []]
         if r["schedule"] != "manual":
             if r.get("cron_live") is None:
@@ -646,10 +650,14 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                        "due": last + dt.timedelta(hours=24 + allow) if allow else None}
 
     # Missed runs: every expected repo late at once is one fleet line, not per-state items.
+    # Only repos due a run by now count: a longer schedule whose slot hasn't come (CA monthly) can't be late.
     late = {k: m for k, m in missed.items() if m["late"] > m["cfg"]["missed_run_log_hours"]}
-    if missed and len(late) == len(missed) and len(missed) >= glob["fleet_min_states"]:
-        report["fleet"].append(f"No scheduled scrape was created for any of the {len(missed)} scheduled repos "
-                               f"in over {glob['missed_run_log_hours']} h (GitHub, not the scrapers).")
+    due_now = {k: m for k, m in missed.items() if m["due"] is None or m["due"] <= now}
+    if due_now and len(late) == len(due_now) and len(due_now) >= glob["fleet_min_states"]:
+        not_due = len(missed) - len(due_now)
+        report["fleet"].append(f"No scheduled scrape was created for any of the {len(due_now)} scheduled repos "
+                               f"in over {glob['missed_run_log_hours']} h (GitHub, not the scrapers)."
+                               + (f" {not_due} more with a longer schedule weren't due a run yet." if not_due else ""))
     else:
         for k, m in sorted(late.items(), key=lambda kv: kv[1]["name"]):
             cfg = m["cfg"]
@@ -658,7 +666,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                 since_txt += f" (its schedule `{m['cron']}`: due {m['due']:%m-%d %H:%M} UTC)"
             note = f" ({cfg['missed_run_note']})" if cfg["missed_run_note"] else ""
             if m["late"] > cfg["missed_run_needs_you_hours"]:
-                candidate(f"missed:{k}", repo=k, name=m["name"], kind="missed", since=iso(m["last"]), count=1,
+                candidate(f"missed:{k}", repo=k, name=m["name"], kind="missed", since=iso(m["due"] or m["last"]), count=1,
                           what=f"{m['name']}: no scheduled run for {since_txt}{note}",
                           evidence=f"https://github.com/{k}/actions/workflows/openstates-scrape.yml",
                           check="the workflow page: is the schedule on, and did GitHub create the runs?",

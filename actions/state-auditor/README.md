@@ -214,6 +214,8 @@ check"), as the 2026 held-out test froze `frozen-settings.json` before it scored
   with `python3 settings.py freeze audit-settings.example.yml`, update the hash here, and say so in the PR.
 - **Not in it:** PA's and NE's longer waits and the per-state `unchanged` / `no_scrape` limits from the 2026
   replay belong to checks this auditor doesn't have yet (stage C); `quiet_days` is read and frozen but not used yet.
+  Each pair's cron isn't in it either: it lives in `jurisdictions.yml` (and the live workflow), and it decides when a
+  pair is late, so moving a pair from daily to monthly changes its limit while the hash and "settings OK" stay the same.
 
 ### Known limits of failure causes
 

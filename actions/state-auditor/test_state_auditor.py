@@ -3078,6 +3078,16 @@ class Ready2027(unittest.TestCase):
         import judge as judge_mod
         self.assertEqual(judge_mod.words("S7_SESSION_LISTED_UNKNOWN"), "the site lists a session the scraper doesn't know yet (a new session?)")
 
+    def test_an_unquoted_date_is_a_problem_not_a_crash(self):
+        import settings as settings_mod
+        import yaml
+        doc = yaml.safe_load("defaults: {}\nstates:\n  pa:\n    why: a start date\n    since: 2027-01-05\n")
+        self.assertIsInstance(doc["states"]["pa"]["since"], dt.date)
+        self.assertEqual(len(settings_mod.frozen_sha(doc, {})), 64)
+        _, rep = audit(self.healthy(3), settings_doc=doc)
+        self.assertTrue(any("since" in p for p in rep["settings_problems"]), rep["settings_problems"])
+        self.assertIsNotNone(rep["settings_not_frozen"])
+
     def test_settings_ok_only_without_problems_and_frozen(self):
         import settings as settings_mod
         _, rep = audit(self.healthy(3))
@@ -3101,7 +3111,7 @@ class Ready2027(unittest.TestCase):
 
     # ------------------------------------------------------------------ listed, not created yet
 
-    def fetched(self, scraper_exists, repo_fails=False):
+    def fetched(self, scraper_exists, repo_fails=False, known=(), workflow_raises=None):
         import fetch
         from github_api import ApiError
         calls = []
@@ -3109,6 +3119,8 @@ class Ready2027(unittest.TestCase):
         class Api:
             def get(self, path):
                 calls.append(path)
+                if workflow_raises is not None and path.endswith("/actions/workflows/openstates-scrape.yml"):
+                    raise workflow_raises
                 if path == "repos/org/ak-35-scraper":
                     if repo_fails:
                         raise ApiError(502, "Bad Gateway")
@@ -3125,7 +3137,7 @@ class Ready2027(unittest.TestCase):
                 raise ApiError(404, "Not Found")
         r = fetch.fetch_repo(Api(), {"name": "AK 35", "scraper": "org/ak-35-scraper", "data": "data/ak-35",
                                      "kind": "pair", "state": "ak", "session": "35", "schedule": "0 4 * * *",
-                                     "runner": "github", "seeded": False}, NOW, "2026-12-01", set())
+                                     "runner": "github", "seeded": False}, NOW, "2026-12-01", set(known))
         return r, calls
 
     def test_a_pair_listed_before_its_repo_exists_is_one_fact(self):
@@ -3159,12 +3171,39 @@ class Ready2027(unittest.TestCase):
             f"{w}: HTTP 404: Not Found" for w in ("workflow", "workflow file", "run history", "format runs")])
         _, rep = audit([old] + self.healthy(3))
         self.assertEqual(len(rep["unreadable"]), 4)
-        # An item open for it (listed and created before) stays as it was while it reads as not created
+        # An item open for it stays as it was; with runs judged before, the 404 is unreadable, not "not created"
         s1, _ = audit([repo("AK 35", daily(1, 3, lambda k: fresh(), end="2026-12-08T08:00:00"), session="35",
                             state="ak")] + self.healthy(3))
         self.assertEqual(list(s1["items"]), ["missed:org/ak-35-scraper"])
         s2, rep = audit([new] + self.healthy(3, end="2026-12-11T05:00:00"), now=at("2026-12-11T20:00:00"), state=s1)
         self.assertEqual((list(s2["items"]), rep["cleared_today"]), (["missed:org/ak-35-scraper"], []))
+        self.assertEqual((rep["not_created"], rep["runs_not_checked"]), ([], ["AK 35"]))
+
+    def test_a_repo_that_disappears_is_unreadable_not_listed_not_created(self):
+        # NJ 222 with good runs, then a 404: named under Couldn't read and Runs not checked, as on main
+        nj = lambda runs, **kw: repo("NJ 222", runs, session="222", state="nj", **kw)  # noqa: E731
+        s1, rep1 = audit([nj(daily(1, 4, lambda k: fresh()))] + self.healthy(3))
+        self.assertEqual((rep1["new_items"], rep1["unreadable"]), ([], []))
+        gone = nj([], not_created=True, cron_live=None, workflow_state=None)
+        _, rep = audit([gone] + self.healthy(3, end="2026-12-11T05:00:00"), now=at("2026-12-11T20:00:00"), state=s1)
+        log = render.daily_log(rep)
+        self.assertEqual((rep["not_created"], rep["runs_not_checked"], rep["cron_not_checked"]),
+                         ([], ["NJ 222"], ["NJ 222"]))
+        self.assertIn("NJ 222: scraper repo: HTTP 404 (its runs were judged before: deleted, renamed or made private?)",
+                      rep["unreadable"])
+        self.assertNotIn("Listed, not created yet", log)
+        self.assertNotIn("all inputs read", log)
+        # The fetch: a repo with runs judged before never reads as not created; its 404s stay errors (main's lines)
+        r, calls = self.fetched(scraper_exists=False, known={5})
+        self.assertFalse(r["not_created"])
+        self.assertNotIn("repos/org/ak-35-scraper", calls)
+        self.assertEqual([e.split(":")[0] for e in r["errors"]][:3], ["workflow", "workflow file", "run history"])
+
+    def test_a_garbled_workflow_reply_is_one_error_not_a_crash(self):
+        for exc in (ValueError("Expecting value: line 1 column 1 (char 0)"), KeyError("state")):
+            r, _ = self.fetched(scraper_exists=True, workflow_raises=exc)
+            self.assertFalse(r["not_created"])
+            self.assertEqual(r["errors"][0].split(":")[0], "workflow")
 
     # ------------------------------------------------------------------ schedules longer than daily
 
@@ -3190,6 +3229,20 @@ class Ready2027(unittest.TestCase):
         end = iso(now - dt.timedelta(hours=15))[:-1]
         return audit([ca] + self.healthy(3, end=end), now=now)
 
+    def test_a_monthly_pair_not_due_leaves_the_fleet_line(self):
+        # Mid-January: CA ran at its 01-02 slot (next 02-02); four daily repos with no scheduled run for 80 h
+        ca = repo("CA 20252026", [run(1, "2027-01-02T07:05:00")], schedule="3 7 2 * *", session="20252026", state="ca")
+        daily4 = [repo(f"R{k}", daily(100 * (k + 1), 3, lambda _: fresh(), end="2027-01-12T04:00:00")) for k in range(4)]
+        _, rep = audit([ca] + daily4, now=at("2027-01-15T12:00:00"))
+        self.assertEqual(rep["new_items"], [])
+        self.assertEqual(rep["fleet"], ["No scheduled scrape was created for any of the 4 scheduled repos in over 30 h "
+                                        "(GitHub, not the scrapers). 1 more with a longer schedule weren't due a run yet."])
+        # Once CA is due and late too, it counts in the five
+        _, rep = audit([ca] + daily4, now=at("2027-02-04T12:00:00"))
+        self.assertEqual(rep["new_items"], [])
+        self.assertEqual(rep["fleet"], ["No scheduled scrape was created for any of the 5 scheduled repos in over 30 h "
+                                        "(GitHub, not the scrapers)."])
+
     def test_a_monthly_pair_is_late_only_after_its_slot(self):
         # Tonight's audit (01-01 23:37 UTC): 428 h since its last run, but the next slot is 01-02 07:03
         _, rep = self.ca(at("2027-01-01T23:37:00"))
@@ -3203,8 +3256,9 @@ class Ready2027(unittest.TestCase):
         _, rep = self.ca(at("2027-01-03T13:10:00"))
         self.assertEqual([it["what"] for it in rep["new_items"]],
                          ["CA 20252026: no scheduled run for 466 h (its schedule `3 7 2 * *`: due 01-02 07:03 UTC)"])
+        self.assertEqual(rep["new_items"][0]["since"], "2027-01-02T07:03:00Z")  # from the missed slot, not the last run
 
-    def test_daily_pairs_are_as_before_and_an_interval_setting_overrides(self):
+    def test_daily_pairs_are_as_before_and_an_interval_setting_only_for_an_unread_cron(self):
         import judge as judge_mod
         for cron in ("0 4 * * *", "0 4,16 * * *", "*/30 * * * *"):
             self.assertEqual(judge_mod.run_allowance(cron, at("2026-12-09T04:10:00"), {"run_interval_hours": 0}), 0.0)
@@ -3212,13 +3266,18 @@ class Ready2027(unittest.TestCase):
                          approx_equal(143.9166, 0.001))  # to the next Monday 12:00, less a day
         self.assertEqual(judge_mod.run_allowance("not a cron", at("2026-12-14T12:05:00"), {"run_interval_hours": 0}),
                          0.0)  # a cron that doesn't read: the daily limits, so it's never hidden
+        self.assertEqual(judge_mod.run_allowance("not a cron", at("2026-12-14T12:05:00"), {"run_interval_hours": 168}),
+                         144.0)  # the setting: only for a cron that can't be read
         self.assertEqual(judge_mod.run_allowance("0 4 * * *", at("2026-12-14T12:05:00"), {"run_interval_hours": 168}),
-                         144.0)
+                         0.0)  # a cron that reads wins: a leftover setting can't hide a daily repo's missed runs
         doc = {"defaults": SETTINGS["defaults"], "states": {"bb": {"why": "a weekly run", "run_interval_hours": 168}}}
-        late60 = repo("BB", daily(10, 3, lambda k: fresh(), end="2026-12-08T08:00:00"))
+        odd = "0 4 31 2 *"  # names no real date: doesn't read
+        late60 = repo("BB", daily(10, 3, lambda k: fresh(), end="2026-12-08T08:00:00"), schedule=odd)
         _, rep = audit([late60] + self.healthy(3), settings_doc=doc)
-        self.assertEqual(rep["new_items"], [])
-        self.assertEqual(rep["run_problems"], [])
+        self.assertEqual((rep["new_items"], rep["run_problems"]), ([], []))
+        daily60 = repo("BB", daily(10, 3, lambda k: fresh(), end="2026-12-08T08:00:00"))
+        _, rep = audit([daily60] + self.healthy(3), settings_doc=doc)
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["missed"])
 
 
 def approx_equal(value, tol):
