@@ -511,6 +511,11 @@ class AnyRepo(RepoCase):
         self.assertIn("tx: 2 documents with the note 'AM1030246' and 1 more like it in 2 bills (e.g. AM1030246, AM1030332) "
                       "match no document rule in states.json: they have no line", c["flags"])
         self.assertIn("FLAG: tx: 3 documents with the note 'Bill Stage Summary'", r.stdout)
+        # each flag's kind, without its counts or examples: what extract keeps a night by
+        self.assertEqual(len(c["flag_kinds"]), len(c["flags"]))
+        self.assertEqual([k for k in c["flag_kinds"] if k.startswith("documents_no_rule")],
+                         ["documents_no_rule:Bill Stage Summary", "documents_no_rule:AM#", "documents_no_rule:A Lonely Note",
+                          "documents_no_rule:Kind A", "documents_no_rule:Kind B", "documents_no_rule_more"])
         hb2 = self.lines("tx", TX_CHECKED, "HB2")
         self.assertEqual(len([l for l in hb2 if l["source"] in ("state_text", "pdf_text") and l["version"]]), 2)
         skip = {"document_sources": [{"match": "^Bill Stage", "skip": True}]}
@@ -691,6 +696,24 @@ class NewRepoSettings(unittest.TestCase):
         c = json.load(open(f"{self.out}/vt.checks.json"))
         self.assertFalse([f for f in c["flags"] if "the same text in" in f], c["flags"])
         self.assertEqual([(e["groups"], e["bills"]) for e in c["repeated_texts"]["expected"]], [(1, 5)])
+
+    def test_repeated_texts_past_five_are_named_in_their_flag(self):
+        """Review of #727 at 11a243a, 5: the flag for the texts past the first five named checks.json's
+        repeated_texts, which extract's run deletes: it names them itself."""
+        words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]
+        for w in words:
+            for n in range(1, 6):
+                made_up(self.repo, "vt", "2025-2026", f"JRS{w}{n}", versions=["As Introduced"],
+                        texts={"As Introduced": f"A made-up resolution about {w}, the same in every bill of its kind. " * 3})
+        commit_all(self.repo)
+        self.assertEqual(self.build("vt").returncode, 0)
+        c = json.load(open(f"{self.out}/vt.checks.json"))
+        more = [f for f in c["flags"] if "more text" in f]
+        self.assertEqual(len(more), 1, c["flags"])
+        self.assertNotIn("see repeated_texts", more[0])
+        self.assertRegex(more[0], r"^vt: 1 more text repeated in 5\+ bills: 'A made-up resolution about \w+, [^']*' "
+                                  r"\(5 bills\)$")
+        self.assertEqual(c["flag_kinds"][c["flags"].index(more[0])], "repeated_texts_more")
 
     def test_ga_long_title_code_titles_and_versions_sorted(self):
         ls, by = self.run_one(

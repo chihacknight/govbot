@@ -7,6 +7,7 @@ against a made-up state site, with the data repo on a local server that allows p
 Needs extract's packages and jq; the substance builder also needs jsonschema (SUBSTANCE_PYTHON can name another
 Python that has it).
 """
+import collections
 import hashlib
 import http.server
 import signal
@@ -1172,8 +1173,9 @@ class FileNames(unittest.TestCase):
 
 
 class BuilderFlags(unittest.TestCase):
-    """The builder's check flags (review of #727, 1): each a ::warning:: in extract's log, and kept in the data
-    repo's .windycivi/errors/substance_flags.json for the daily digest, since the builder's --out is deleted."""
+    """The builder's check flags (review of #727 at 7070d25, 1, and at 11a243a): each a ::warning:: in extract's log,
+    and kept in the data repo's .windycivi/errors/substance_flags.json, since the builder's --out is deleted. Nothing
+    reads that file yet: it is there for a reader."""
 
     def stub(self):
         from utils import two_branch as tb
@@ -1182,53 +1184,109 @@ class BuilderFlags(unittest.TestCase):
         ws = Path(tmp.name)
 
         class Stub(tb.TwoBranch):
-            def __init__(self):  # only what build and save_flags use
+            def __init__(self):  # only what build, _flush and save_flags use
                 self.workspace, self.scratch, self.made_by, self.flags = ws, ws / "scratch", None, []
+                self.touched, self.stamps, self.counts = [], {}, collections.Counter()
+                self.view = type("View", (), {"commit": lambda *a, **k: None, "pending": False, "tip": None})()
         return tb, Stub(), ws
 
-    def test_build_warns_each_flag_and_keeps_it(self):
+    @staticmethod
+    def no_rule(n, bills):
+        """A batch's checks.json with n documents of IL's appointment note, as check.py words and keys them."""
+        one = n == 1
+        flag = (f"il: {n} document{'' if one else 's'} with the note 'AM1030246' in {len(bills)} "
+                f"bill{'s' if len(bills) != 1 else ''} (e.g. {', '.join(bills[:3])}) match{'es' if one else ''} no "
+                f"document rule in states.json: {'it has' if one else 'they have'} no line")
+        return {"ok": True, "flags": [flag, "il: 2 carried document lines left out: ... (e.g. a link)"],
+                "flag_kinds": ["documents_no_rule:AM#", "carried_over_dropped"],
+                "documents_no_rule": {"AM#": {"count": n, "notes": [f"AM10302{i}" for i in range(len(bills))][:5],
+                                              "bills": len(bills), "first": bills[:20]}}}
+
+    def test_build_warns_each_flag_escaped_and_returns_it(self):
         import contextlib, io
         tb, t, ws = self.stub()
-        flags = ["fl: 3 documents with the note 'X' in 2 bills (e.g. HB1, HB2) match no document rule in states.json: they have no line"]
+        checks = {"ok": True, "flags": ["fl: 1 carried document line left out (e.g. https://x/a%20b\r\n::error::no)"],
+                  "flag_kinds": ["carried_over_dropped"]}
 
         def run(cmd, **kw):
             out = Path(cmd[cmd.index("--out") + 1])
-            write(out / "fl.checks.json", json.dumps({"ok": True, "flags": flags}))
+            write(out / "fl.checks.json", json.dumps(checks))
             return subprocess.CompletedProcess(cmd, 0, "fl checks ok", "")
         real, tb.subprocess.run = tb.subprocess.run, run
         self.addCleanup(setattr, tb.subprocess, "run", real)
         printed = io.StringIO()
         (ws / "out").mkdir()
         with contextlib.redirect_stdout(printed):
-            t.build(ws / "out", "fl", "2027", ["HB1"])
-            t.build(ws / "out", "fl", "2027", ["HB2"], files_root=ws, control=True)  # a control: not news
-        self.assertIn(f"::warning::substance fl 2027: {flags[0]}", printed.getvalue())
-        self.assertEqual(t.flags, [("fl", "2027", flags[0])])
+            got = t.build(ws / "out", "fl", "2027", ["HB1"])
+            control = t.build(ws / "out", "fl", "2027", ["HB2"], files_root=ws, control=True)  # a control: not news
+        self.assertIn("::warning::substance fl 2027: fl: 1 carried document line left out "
+                      "(e.g. https://x/a%2520b%0D%0A::error::no)\n", printed.getvalue())
+        self.assertNotIn("\n::error::", printed.getvalue())
+        self.assertEqual((got, control, t.flags), ([("fl", "2027", checks)], [], []))  # kept once committed
 
-    def test_save_flags_keeps_a_week_one_per_flag_per_night(self):
+    def test_a_note_is_added_up_over_the_nights_batches(self):
+        """The review's reproduction: batches of 1, 3 and 90 IL documents left two entries, and the 90 was lost."""
+        from datetime import timezone
+        tb, t, ws = self.stub()
+        now = datetime(2027, 1, 20, 6, 0, tzinfo=timezone.utc)
+        for n, bills in ((1, ["SR1"]), (3, ["SR2", "SR3"]), (90, [f"HR{i}" for i in range(40)])):
+            t.flags = [("il", "104th", self.no_rule(n, bills))]
+            t.save_flags(now)
+        entries = json.loads((ws / tb.FLAGS_FILE).read_text())
+        self.assertEqual(entries[0], {"night": "2027-01-20", "state": "il", "session": "104th",
+                                      "documents_no_rule": "AM#", "count": 94, "bills": 43,
+                                      "notes": ["AM103020", "AM103021", "AM103022", "AM103023", "AM103024"],
+                                      "examples": ["SR1", "SR2", "SR3", "HR0", "HR1"]})
+        self.assertEqual(entries[1], {"night": "2027-01-20", "state": "il", "session": "104th",
+                                      "kind": "carried_over_dropped", "batches": 3,
+                                      "flag": "il: 2 carried document lines left out: ... (e.g. a link)"})
+        self.assertEqual(len(entries), 2)  # the no-rule flags' own wording is in the added-up entry, not kept again
+
+    def test_a_batch_built_again_bill_by_bill_isnt_counted_twice(self):
+        tb, t, ws = self.stub()
+        ok = self.no_rule(3, ["SR2", "SR3"])
+
+        def build(out, st, sess, names, files_root=None, control=False):
+            if sess == "105th":
+                raise tb.BuildFailed("the second session's build failed")
+            return [(st, sess, ok)]
+        t.build = build
+        with self.assertRaises(tb.BuildFailed):  # the first session built, the batch didn't: nothing kept
+            t._flush({("il", "104th"): [], ("il", "105th"): []})
+        self.assertEqual(t.flags, [])
+        self.assertFalse((ws / tb.FLAGS_FILE).exists())
+        t._flush({("il", "104th"): []})  # built again on its own, and committed: counted once
+        self.assertEqual(json.loads((ws / tb.FLAGS_FILE).read_text())[0]["count"], 3)
+
+    def test_save_flags_keeps_a_week_one_per_kind_per_night(self):
         from datetime import timezone, timedelta
         tb, t, ws = self.stub()
         path = ws / tb.FLAGS_FILE
         now = datetime(2027, 1, 20, 6, 0, tzinfo=timezone.utc)
-        t.flags = [("il", "104th", "il: 800 documents with the note 'AM1030246' ..."),
-                   ("il", "104th", "il: 12 documents with the note 'AM1030999' ...")]  # digits aside, one flag
+        t.flags = [("fl", "2027", {"flags": ["fl: the same text in 30 bills ...", "fl: the same text in 31 bills ..."],
+                                   "flag_kinds": ["repeated_text:WHEREAS", "repeated_text:WHEREAS"]})]
         t.save_flags(now)
-        self.assertEqual(json.loads(path.read_text()), [{"night": "2027-01-20", "state": "il", "session": "104th",
-                                                         "flag": "il: 800 documents with the note 'AM1030246' ..."}])
+        self.assertEqual(json.loads(path.read_text()), [{"night": "2027-01-20", "state": "fl", "session": "2027",
+                                                         "kind": "repeated_text:WHEREAS", "batches": 2,
+                                                         "flag": "fl: the same text in 30 bills ..."}])
         self.assertEqual(t.flags, [])
-        t.flags = [("il", "104th", "il: 5 documents with the note 'AM1' ...")]
+        t.flags = [("fl", "2027", {"flags": ["x"], "flag_kinds": ["repeated_text:WHEREAS"]})]
         t.save_flags(now + timedelta(days=1))  # the next night: its own entry
         self.assertEqual([e["night"] for e in json.loads(path.read_text())], ["2027-01-20", "2027-01-21"])
-        t.save_flags(now + timedelta(days=7))  # a week on: the first night's entry is gone
+        t.flush = lambda: None
+        t.save_flags = lambda: tb.TwoBranch.save_flags(t, now + timedelta(days=7))
+        t.finish()  # a week on, in a run that built nothing: the first night's entry is gone
         self.assertEqual([e["night"] for e in json.loads(path.read_text())], ["2027-01-21"])
-        t.save_flags(now + timedelta(days=9))  # nothing left: the file goes
+        tb.TwoBranch.save_flags(t, now + timedelta(days=9))  # nothing left: the file goes
         self.assertFalse(path.exists())
-        t.save_flags(now)  # no flags, no file: nothing written
+        tb.TwoBranch.save_flags(t, now)  # no flags, no file: nothing written
         self.assertFalse(path.exists())
         write(path, "{not json")
-        t.flags = [("il", "104th", "x")]
-        t.save_flags(now)
-        self.assertEqual(json.loads(path.read_text()), [{"night": "2027-01-20", "state": "il", "session": "104th", "flag": "x"}])
+        t.flags = [("fl", "2027", {"flags": ["x"]})]  # no flag_kinds: the text, digits aside, is the kind
+        tb.TwoBranch.save_flags(t, now)
+        self.assertEqual(json.loads(path.read_text()), [{"night": "2027-01-20", "state": "fl", "session": "2027",
+                                                         "kind": "x", "flag": "x", "batches": 1}])
+
 
 if __name__ == "__main__":
     unittest.main()

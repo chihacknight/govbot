@@ -37,6 +37,7 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │   │   ├── text_extraction_errors/          # Text extraction failures
 │   │   ├── event_archive/                   # Events waiting for their bill, or naming none
 │   │   ├── event_failed/                    # Tonight's events that found their bill but weren't saved
+│   │   ├── substance_flags.json             # The substance builder's check flags, last 7 nights (two-branch repos, only if any)
 │   │   └── orphaned_placeholders_tracking.json
 │   ├── vote_key_renames.jsonl               # Likely vote-key renames, kept until relabelled (only if any)
 │   ├── relabels/                            # One manifest per one-time vote-key relabel (only if any)
@@ -781,6 +782,28 @@ Located in the `.windycivi/errors/` folder alongside other data quality issues a
 - Data quality issues from source
 
 ---
+
+## 🚩 Substance Check Flags (`.windycivi/errors/substance_flags.json`)
+
+Two-branch repos only, written by extract (`actions/extract/utils/two_branch.py`). When extract builds bills'
+`substance.jsonl`, the builder's checks (`actions/substance/check.py`) can flag things that leave the lines right
+but incomplete: documents whose note no document rule in states.json matches (they get no line), held documents
+mostly unread, the same text in many bills, carried lines left out, a source map text with a literal brace. Each
+flag is a GitHub `::warning::` in the run's log, and the builder's own report is deleted with its output folder, so
+the flags are also kept here, for the last 7 nights, saved with `main`. Nothing reads this file yet: it is there
+for a reader (the daily digest could, as it reads `vote_key_changes.json`). A JSON list, one entry per night,
+state, session and:
+
+- note no document rule matches (digits as `#`, so IL's `AM1030246`, `AM1030332`... are one):
+  `{"night", "state", "session", "documents_no_rule", "count", "bills", "notes", "examples"}`. `count` (documents)
+  and `bills` are added up over the night's batches; `notes` and `examples` (bills) hold up to 5 each. A bill built
+  again in a second run the same night counts again.
+- other flag kind (check.py's `flag_kinds`, e.g. `carried_over_dropped`, `repeated_text:<start>`):
+  `{"night", "state", "session", "kind", "flag", "batches"}`, with the first batch's wording and how many batches
+  flagged it.
+
+`night` is the run's UTC date. Entries older than 7 nights go at the next run, even one that builds nothing; the
+file is removed when none is left.
 
 ## ⏰ Processing Metadata (`_processing`)
 
