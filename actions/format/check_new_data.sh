@@ -65,13 +65,23 @@ at_edge() {
 }
 
 # The newest commit touching _data/<st>/ is the edge commit: none of the cloned commits may have touched it (20
-# refused nights that change only .windycivi/, vi-36's quiet nights). Fetch 200 more commits and look again. If it
-# is still the edge (or the fetch fails) we can't tell which scrape this data is from: treated as partial below.
+# refused nights that change only .windycivi/, vi-36's quiet nights). Fetch 200 more commits and look again; still
+# the edge (a repo quiet for 220+ commits, which is small), fetch the whole history once. If a fetch fails we can't
+# tell which scrape this data is from: treated as partial below (shallow-edge).
 EDGE=no
+data_sha() { git -C "$SCRAPER_DIR" log -1 --format="%H" -- "_data/${STATE}/" 2>/dev/null || echo "$SCRAPER_DATA_SHA"; }
 if at_edge "$SCRAPER_DATA_SHA"; then
   echo "🔍 ${SCRAPER_DATA_SHA:0:8} is at the clone's shallow edge: fetching 200 more commits to find the last one that touched _data/${STATE}/"
   if git -C "$SCRAPER_DIR" fetch -q --deepen=200 origin 2>/dev/null; then
-    SCRAPER_DATA_SHA=$(git -C "$SCRAPER_DIR" log -1 --format="%H" -- "_data/${STATE}/" 2>/dev/null || echo "$SCRAPER_DATA_SHA")
+    SCRAPER_DATA_SHA=$(data_sha)
+    if at_edge "$SCRAPER_DATA_SHA"; then
+      echo "🔍 Still at the edge after 200 more: fetching the whole history"
+      if git -C "$SCRAPER_DIR" fetch -q --unshallow origin 2>/dev/null; then
+        SCRAPER_DATA_SHA=$(data_sha)
+      else
+        echo "⚠️ Couldn't fetch the whole scraper history"
+      fi
+    fi
   else
     echo "⚠️ Couldn't fetch more scraper history"
   fi
@@ -140,8 +150,15 @@ if [ "$SCRAPE_KIND" = partial ] && [ -z "$LAST_PROCESSED_SHA" ]; then
     summary "## 📊 Format Summary for ${STATE}"
     summary ""
     if [ "$AGE_S" -ge $(( HOLD_HOURS * 3600 )) ]; then
-      echo "::error title=First load waiting::First load waiting more than ${HOLD_HOURS} h for a complete scrape (${WHAT}, waiting ${AGE}). Nothing loaded: check the scraper repo's runs; start one if none is running."
-      summary "❌ **First load waiting more than ${HOLD_HOURS} h** for a complete scrape (\`${WHAT}\`, waiting ${AGE}). Nothing loaded: check the scraper repo's runs; start one if none is running."
+      if [ "$SCRAPE_WHY" = shallow-edge ]; then
+        # A scrape won't help here: the data may be complete, the history to tell was unreachable.
+        ADVICE="the scraper history couldn't be fetched to tell which scrape this data is from; rerun this format, or run it with force-update to load it as it is."
+      else
+        ADVICE="check the scraper repo's runs; start one if none is running."
+      fi
+      # The title "First load waiting" is matched exactly by the state-auditor (#731): change it only with them.
+      echo "::error title=First load waiting::First load waiting more than ${HOLD_HOURS} h for a complete scrape (${WHAT}, waiting ${AGE}). Nothing loaded: ${ADVICE}"
+      summary "❌ **First load waiting more than ${HOLD_HOURS} h** for a complete scrape (\`${WHAT}\`, waiting ${AGE}). Nothing loaded: ${ADVICE}"
       out "data-is-new=false"
       exit 1
     fi

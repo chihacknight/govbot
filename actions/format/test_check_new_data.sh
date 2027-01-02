@@ -138,6 +138,15 @@ dc() {
   git -C "$r" add -A; GIT_COMMITTER_DATE="@$t +0000" GIT_AUTHOR_DATE="@$t +0000" git -C "$r" commit -q -m "$m"
   git -C "$r" rev-parse HEAD
 }
+quiet() {  # <repo> <count> <first epoch>: that many refused nights' final commits on main, an hour apart, touching
+  # only .windycivi/warning_history.json; in one fast-import, so hundreds take no time (the worktree isn't updated)
+  local r="$1" n="$2" t="$3" i
+  { for i in $(seq 1 "$n"); do
+      printf 'commit refs/heads/main\ncommitter t <t@t> %s +0000\ndata <<MSG\n%s\nMSG\n' $((t + (i - 1) * H)) "$FINAL"
+      [ "$i" = 1 ] && printf 'from %s\n' "$(git -C "$r" rev-parse HEAD)"
+      printf 'M 644 inline .windycivi/warning_history.json\ndata <<TXT\n%s\nTXT\n\n' "$i"
+    done; } | git -C "$r" fast-import --quiet
+}
 newrepo() { rm -rf "$1"; git init -q -b main "$1"; echo x > "$1/README.md"; git -C "$1" add -A; git -C "$1" commit -q -m "Initial files from jurisdictions.yml"; }
 H=3600; T0=1800000000
 
@@ -190,7 +199,7 @@ echo "the newest _data commit is the clone's edge (Sartaj, nit 3: an auto-save, 
 S="$TMP/scenF"; newrepo "$S"
 dc "$S" $((NOWR - 30 * H)) "$FINAL" a.json >/dev/null
 FA=$(dc "$S" $((NOWR - 25 * H)) "$AUTOSAVE" b.json)
-for i in $(seq 24 -1 5); do dc "$S" $((NOWR - i * H)) "$FINAL" >/dev/null; done
+quiet "$S" 20 $((NOWR - 24 * H))
 git clone -q --depth 20 "file://$S" "$TMP/scenF-clone" 2>/dev/null; S="$TMP/scenF-clone"
 expect "the clone's _data log shows only its edge commit" "$(git -C "$S" log --format=%s -- _data/fl | wc -l | tr -d ' ') $(git -C "$S" log -1 --format=%s -- _data/fl)" "1 $FINAL"
 run ""
@@ -202,6 +211,25 @@ run ""
 expect "the fetch fails: partial (shallow-edge), held, says so" "$RC $GO $(has "$OUT" "treated as partial") $(has "$OUT" "shallow-edge")" "0 data-is-new=false yes yes"
 run "0000000000000000000000000000000000000000"
 expect "  and a later load goes ahead marked partial" "$RC $GO $(has "$GE" "SCRAPE_WHY=shallow-edge")" "0 data-is-new=true yes"
+
+echo "still at the edge after 200 more (a repo quiet for 230 commits): fetches the whole history once"
+S="$TMP/scenG"; newrepo "$S"
+GD=$(dc "$S" $((NOWR - 300 * H)) "$FINAL" a.json)
+quiet "$S" 230 $((NOWR - 230 * H))
+git clone -q --depth 20 "file://$S" "$TMP/scenG-clone" 2>/dev/null; S="$TMP/scenG-clone"
+run "$GD"
+expect "finds the real data commit: unchanged (not a nightly partial re-format)" \
+  "$RC $GO $(has "$OUT" "fetching the whole history") $(has "$OUT" "Scraper data SHA: ${GD:0:8}")" "0 data-is-new=false yes yes"
+expect "the clone is whole now" "$(git -C "$S" rev-parse --is-shallow-repository)" false
+
+echo "a first load at the edge, 48 h or more old, the fetch failing: red, and the advice is force-update, not a scrape"
+S="$TMP/scenH"; newrepo "$S"
+dc "$S" $((NOWR - 100 * H)) "$AUTOSAVE" a.json >/dev/null
+quiet "$S" 25 $((NOWR - 90 * H))
+git clone -q --depth 20 "file://$S" "$TMP/scenH-clone" 2>/dev/null; S="$TMP/scenH-clone"; git -C "$S" remote set-url origin "file://$TMP/nowhere"
+run ""
+expect "red, nothing loaded" "$RC $GO" "1 data-is-new=false"
+expect "the same title, shallow-edge, force-update" "$(has "$OUT" "::error title=First load waiting::First load waiting more than 48 h for a complete scrape (shallow-edge ") $(has "$OUT" "run it with force-update to load it as it is.") $(has "$OUT" "start one if none is running")" "yes yes no"
 
 echo "N1: a final commit that changes nothing in _data still says Scrape-Complete: yes"
 S="$TMP/scenD"; newrepo "$S"

@@ -29,6 +29,7 @@ if [ -z "$MARKER_SHA" ]; then
   summary "ℹ️ **No bills in this repo yet** (its first format hasn't run): nothing to extract."
   exit 0
 fi
+# The title "No bills" is matched exactly by the state-auditor (#731): change it only with them.
 echo "::error title=No bills::Format has run (${MARKER_SHA:0:7}) but this repo has no bills: check .windycivi/errors/ (a wrong session id files every bill under wrong_session/)."
 outputs
 summary "❌ **No bills, though format has run** (\`${MARKER_SHA:0:7}\`): check \`.windycivi/errors/\`."
