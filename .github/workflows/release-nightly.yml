@@ -444,6 +444,7 @@ jobs:
           # tag stays behind, so the next daily `due` run sees this commit as unpublished and builds again.
           missing=""
           [ -f release_files/govbot.mcpb ] || missing="$missing govbot.mcpb"
+          [ -f release_files/govbot-mcp-version.json ] || missing="$missing govbot-mcp-version.json"
           [ -f release_files/govbot-windows-x86_64.zip ] || missing="$missing govbot-windows-x86_64.zip"
           if [ -n "$missing" ]; then
             echo "::warning::Nightly released without:$missing. The nightly tag stays at the last complete build, so the next daily run builds again."
