@@ -1105,5 +1105,40 @@ class BuiltRepoSettings(RepoCase):
         self.assertEqual((cites["status"], cites["where_to_get_it"].split(";")[0]), ("not_collected", "bill JSON sectionAffectedList[].secNo"))
 
 
+    def test_pr_reports_and_tallies_are_not_bill_text(self):
+        ls = self.assert_sorted("pr", "2025-2028", versions=[
+            ("Radicado", "pdf_text"), ("Texto de Aprobación Final enviado al Senado", "pdf_text"),
+            ("Se dispone que sea enrolado", "pdf_text"), ("Ley 17-2026", "pdf_text"),
+            ("1er Informe Comisión rendido con enmiendas", "committee_report"),
+            ("1er Informe de Comité de Conferencia rendido", "committee_report"),
+            ("Comisión no recomienda su aprobación", "committee_report"),
+            ("Entirillado del Informe", "amendment_text"), ("Entirillado Electrónico Informe de Conferencia", "amendment_text"),
+            ("Aprobado por Cámara en Votación Final", None), ("Senado aprueba informe de Comité de Conferencia", None),
+            ("Nominado", None), ("Notificado a la Gobernadora", None), ("Veto expreso", None)])
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        # no web text is collected for PR (Word and PDF only): not "none"
+        self.assertEqual(status["state_text"], "not_collected")
+
+    def test_pr_exposicion_de_motivos_is_cut_from_the_bill(self):
+        d = self.one_bill("pr", "2025-2028")
+        self.saved_version(d, "https://sutra.oslpr.org/SutraFilesGen/1/PC0001-ta.pdf", "Texto de Aprobación Final enviado al Senado",
+                           "application/pdf", "PC0001-ta_Texto_de_Aprobación_Final_enviado_al_Senado.pdf", "%PDF-1.4 test",
+                           "LEY Para enmendar la Ley 7-2019. EXPOSICIÓN DE MOTIVOS La Ley 7-2019 busca transparencia. " + "palabras. " * 20 +
+                           "DECRÉTASE POR LA ASAMBLEA LEGISLATIVA DE PUERTO RICO: Sección 1.- ...")
+        commit_all(self.repo)
+        st = [l for l in self.sorted_lines("pr", "2025-2028") if l["source"] == "sponsor_statement"]
+        self.assertEqual([(l["status"], l["how"]) for l in st], [("have", "cut_from_text")])
+        self.assertTrue(st[0]["text"].startswith("La Ley 7-2019 busca transparencia."))
+
+    def test_ne_amendments_are_not_bill_text_and_documents_are_sorted(self):
+        ls = self.assert_sorted("ne", "109", versions=[
+            ("Introduced", "pdf_text"), ("Final Reading", "pdf_text"), ("Slip Law", "pdf_text"),
+            ("Bostar AM123", "amendment_text"), ("ER45", "amendment_text")],
+            documents=[("Statement of Intent", "sponsor_statement"), ("Fiscal Note", "fiscal_note"),
+                       ("Committee Statement", "committee_report"), ("Conrad FA12 (withdrawn)", "amendment_text"),
+                       ("Conrad MO442 (withdrawn)", None), ("Enrollment and Review ST57 (recorded)", None)])
+        self.assertEqual([l["label"] for l in ls if l["source"] == "state_title"], ["one-line title"])
+
+
 if __name__ == "__main__":
     unittest.main()
