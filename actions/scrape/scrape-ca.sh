@@ -150,6 +150,11 @@ if [ "$exit_code" -eq 0 ] && [ "$BILL_JSON" -gt 0 ]; then
 
   COPIED_COUNT=$(find "${OUTPUT_DIR}/_data/${STATE}" -type f -name '*.json' 2>/dev/null | wc -l | tr -d ' ')
   echo "✅ ${COPIED_COUNT} scraped files in ${OUTPUT_DIR}/_data/${STATE}/"
+  # _data/ca is now this whole scrape, as after an accepted scrape.sh night: the commit says
+  # Scrape-Complete: yes and merges with merge_keep_scrape.sh's exact mode. (CA has no shrink guard.)
+  if [ -n "${GITHUB_ENV:-}" ]; then
+    echo "SCRAPE_REPLACED_DATA=true" >> "$GITHUB_ENV"
+  fi
 
   # Create tarball
   tar zcf scrape-snapshot-nightly.tgz --mode=755 -C "$JSON_DIR" .
@@ -165,8 +170,11 @@ fi
 # session is named: then OpenStates' active sessions really can be empty. When a session is named, an
 # empty result means the session or its data is wrong (CA 20252026: the daily file has none of its
 # bills), so it is S3_SESSION_CONFIG, which action.yml warns about.
+# S7_SESSION_LISTED_UNKNOWN as in scrape.sh: the site lists a session the scraper doesn't know yet.
 if [ "$exit_code" -eq 0 ] && [ "$BILL_JSON" -gt 0 ]; then
   FAILURE_TYPE="NONE"
+elif grep -qE "were reported by .*get_session_list\(\) but were not found" "$SCRAPE_LOG" 2>/dev/null; then
+  FAILURE_TYPE="S7_SESSION_LISTED_UNKNOWN"
 elif grep -qE "no objects returned" "$SCRAPE_LOG" 2>/dev/null; then
   if [ -n "$SESSION" ]; then
     FAILURE_TYPE="S3_SESSION_CONFIG"
@@ -215,6 +223,10 @@ if [ -f "$WARNING_HISTORY_FILE" ]; then
   EXISTING_HISTORY="$(cat "$WARNING_HISTORY_FILE")"
 fi
 ERROR_SUMMARY="$({ grep -E 'ERROR|Traceback|Error:' "$SCRAPE_LOG" 2>/dev/null || true; } | tail -1 | cut -c1-200)"
+if [ "$FAILURE_TYPE" = "S7_SESSION_LISTED_UNKNOWN" ]; then
+  LISTED=$(sed -n 's/.*Session(s) \(.*\) were reported by .*get_session_list() but were not found.*/\1/p' "$SCRAPE_LOG" 2>/dev/null | tail -1 || true)
+  ERROR_SUMMARY=$(printf "the site lists %s, which the scraper doesn't know yet" "${LISTED:-a session}" | cut -c1-200)
+fi
 echo "$EXISTING_HISTORY" | jq \
   --arg today "$(date -u +%Y-%m-%d)" \
   --arg failure_type "${FAILURE_TYPE}" \

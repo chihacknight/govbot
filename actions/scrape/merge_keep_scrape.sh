@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bring origin's branch into this run's scrape commit, keeping this run's data.
-# Usage, in the scraper repo after committing: merge_keep_scrape.sh <state> <branch> [exact]
+# Usage, in the scraper repo after committing: [SCRAPE_COMPLETE=yes|no] merge_keep_scrape.sh <state> <branch> [exact]
 # exact only when this run replaced _data/<state> with its whole scrape (scrape.sh sets
 # SCRAPE_REPLACED_DATA); otherwise a clean merge keeps what others pushed there.
 #
@@ -17,6 +17,7 @@
 # - A conflict inside _data/<state> resolves to this run's files, exactly (its whole tree).
 # - exact (a final commit whose _data is the complete scrape): _data/<state> is this run's
 #   tree after any merge, clean or not, so no other copy of a bill comes along.
+# - A conflict in .windycivi/shrink_guard.json takes origin's side (see below).
 # - A conflict anywhere else aborts the merge and fails: nothing says which side is right.
 # - Nothing this merge produced holds a conflict marker. (Only the files that differ from
 #   both sides are checked: a marker file already on either side isn't this merge's doing,
@@ -38,6 +39,15 @@ if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
   [ "$pulled" -eq 0 ] && exit 0  # already up to date
   echo "❌ git pull failed without a merge to resolve" >&2
   exit 1
+fi
+
+# The shrink guard's state (scrape.sh): a re-run or a queued run started before another run's push,
+# so both changed it. Origin's side: the other run's base and missing counts stand, and this run's
+# are dropped, which at worst counts a missing bill once less (a removal comes a night later).
+GUARD=".windycivi/shrink_guard.json"
+if unmerged | grep -qxF "$GUARD"; then
+  git checkout --theirs -- "$GUARD" && git add -- "$GUARD" || abort "couldn't take origin's ${GUARD}"
+  echo "ℹ️ ${GUARD} changed on both sides: keeping origin's"
 fi
 
 OTHER="$(unmerged | grep -v "^${DATA}/" || true)"
@@ -62,5 +72,9 @@ MERGED="$(comm -12 <(git diff --cached --name-only "$RUN" -- "$DATA" | sort) \
 WITH_MARKERS="$(printf '%s\n' "$MERGED" | grep -v '^$' | tr '\n' '\0' | \
   xargs -0 -r git grep --cached -l -E '^(<{7,}|>{7,}) ' -- 2>/dev/null || true)"
 [ -z "$WITH_MARKERS" ] || abort "Conflict markers in files this merge wrote: $(echo "$WITH_MARKERS" | head -5 | tr '\n' ' ')"
-git commit -q --no-edit -m "🔄 Auto-merge: kept scraped data" || abort "git commit failed"
+# SCRAPE_COMPLETE (yes/no, from the caller): the trailer of the commit this merge is for, so the
+# merge commit, which can end up as the branch's tip, says the same. The subject stays.
+TRAILER=()
+[ -z "${SCRAPE_COMPLETE:-}" ] || TRAILER=(-m "Scrape-Complete: ${SCRAPE_COMPLETE}")
+git commit -q --no-edit -m "🔄 Auto-merge: kept scraped data" "${TRAILER[@]+"${TRAILER[@]}"}" || abort "git commit failed"
 echo "✅ Merged origin/${BRANCH}, keeping this run's ${DATA}"

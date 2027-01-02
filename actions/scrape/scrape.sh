@@ -132,10 +132,12 @@ touch "$AUTOSAVE_FLAG"
       git config --local user.name "GitHub Action" 2>/dev/null || true
       git add "_data/${STATE}/" 2>/dev/null || true
       if ! git diff --staged --quiet; then
-        git commit -m "🔄 Auto-save in-progress scrape for ${STATE} - $(date -u +%Y-%m-%dT%H:%M:%SZ)" || true
+        # Its body says it isn't a complete scrape (format reads the trailer; the subject stays).
+        git commit -m "🔄 Auto-save in-progress scrape for ${STATE} - $(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+          -m "Scrape-Complete: no" || true
         for i in 1 2 3; do
           # Conflicts in _data resolve to this run's files; never commits conflict markers.
-          if bash "${SCRIPT_DIR}/merge_keep_scrape.sh" "${STATE}" "${BRANCH}" 2>&1 && \
+          if SCRAPE_COMPLETE=no bash "${SCRIPT_DIR}/merge_keep_scrape.sh" "${STATE}" "${BRANCH}" 2>&1 && \
              git push origin "${BRANCH}" 2>&1; then
             echo "✅ Auto-saved progress (attempt $i)"
             break
@@ -321,47 +323,73 @@ else
 fi
 echo "Found ${COUNT_JSON} JSON files in $JSON_DIR"
 
-# exit_code == 0 only means the docker scraper itself didn't crash -- it does
-# NOT mean this run produced a complete dataset. A run that gets cut short
-# (e.g. cancelled by a newer trigger and replaced by a fresh, short-lived one;
-# or a retry attempt within this same run that returns less than an earlier
-# attempt already did) can still exit 0 with a handful of real files, which
-# used to be enough to trigger the wipe below and silently replace a larger,
-# good dataset with a smaller one -- confirmed happening for real on IL (a
-# single run's last retry produced ~4k files after auto-save had already
-# captured ~19k earlier in that same run) and FL (a fresh run, started after
-# an in-progress 6-hour run got cancelled, "succeeded" with a fraction of a
-# full scrape and overwrote the larger dataset the cancelled run had already
-# saved). Comparing against what's already committed catches both: within a
-# single run there's no legitimate reason a later retry has fewer real bills
-# than an earlier one already did today, and across runs the existing count
-# already reflects this run's own auto-saves, not stale history -- so a
-# shrink here is always suspicious, never normal session growth (which only
-# ever adds bills over time).
+# The shrink guard. exit_code == 0 only means the docker scraper didn't crash -- it does NOT
+# mean this run produced a complete dataset. A run cut short (cancelled and replaced by a
+# short-lived one, or a retry that returns less than an earlier attempt) can still exit 0 with a
+# handful of real files: IL (a single run's last retry produced ~4k files after auto-save had
+# already captured ~19k) and FL (a fresh run after a cancelled 6-hour one "succeeded" with a
+# fraction of a full scrape). Taking such a scrape as complete would replace a good dataset with
+# a small one.
+#
+# The rule (Ruth, 2027-01-02): a scrape may lose up to 25 bills, 2% of a big session or 10% of a
+# small one, and at least 1, before we hold it:
+#   allowed drop = max(1, floor(2% of base), min(25, floor(10% of base)))
+# so a base of 9 allows 1, 36 allows 3, 250 or more allows 25, 1,250 or more allows 2%. The numbers
+# are the GUARD_* settings below. "The base" is the last complete scrape that lost nothing: it moves
+# up only on a complete scrape with no drop (or a gain). A scrape that drops within the tolerance is
+# accepted, but the base stays, so several small drops in a row add up and are held once their
+# total passes the tolerance. It comes down only by the bills a complete scrape removes as gone
+# (3 qualifying nights; see merge_scrape.sh), in that same run, or by a reset by hand. So the base
+# is the session's highest complete count, less ids confirmed gone, and there is no separate check
+# against the session's high (the max(10%, 50) once planned): the tolerance against the base is
+# already tighter.
+#
+# Until 2027-01 the comparison was with _data/<state> itself: the last complete scrape plus every
+# auto-save since, this run's own included. Once an identifier changed or left the site it stayed
+# in that folder, and every later night was refused though the site had lost nothing (2027-01-01:
+# NV 1,031 fresh against 1,186 in the folder; IA 4,250 against 4,252; PA 5,282 against 5,290).
+#
+# Where the base comes from, first found wins:
+#   1. .windycivi/shrink_guard.json in the checkout ("base"), kept up to date below and committed
+#      with every scrape;
+#   2. the nightly release's tarball (action.yml downloads it into SCRAPE_BASELINE_TGZ when the
+#      state file is missing: a repo's first night after this change). Only an accepted scrape
+#      makes that tarball, so it is the last complete scrape;
+#   3. _data/<state> itself (the old comparison, which holds more often), when neither exists:
+#      its bills, less the files this run's own auto-saves put there (the same names as in
+#      $JSON_DIR), so a bill new in this scrape doesn't raise the base it is measured against.
+#      Bills that left the site still count, and no held night removes them, so such a repo can
+#      stay held. That is why held nights are counted (held_nights): from the 3rd in a row the
+#      run ends red (after the merge and the commit), naming the reset in the README.
+# With none of them (a new repo) there is nothing to compare with, and the scrape is accepted.
+#
+# A manual run that names another session than the repo's own (SCRAPE_SESSION_TYPED, from the
+# workflow's session input) skips the guard: its files are copied in, nothing is removed, and the
+# base and the missing counts don't move.
 EXISTING_DIR="${OUTPUT_DIR}/_data/${STATE}"
-if [ -d "$EXISTING_DIR" ]; then
-  EXISTING_COUNT=$(find "$EXISTING_DIR" -type f -name '*.json' 2>/dev/null | wc -l | tr -d ' ')
-else
-  EXISTING_COUNT=0
-fi
+GUARD_FILE="${OUTPUT_DIR}/.windycivi/shrink_guard.json"
+GUARD_MIN_DROP=1      # bills, always allowed
+GUARD_PCT=2           # % of the base, always allowed
+GUARD_CAP=25          # bills, allowed once the base is big enough ...
+GUARD_SMALL_PCT=10    # ... and at most this % of the base
+# The same check as action.yml's, which decides whether to download the nightly tarball.
+GUARD_BASE_JQ='.base.bills | select(type == "number" and . >= 0) | floor'
+HOLD_RED_AT=3
+GUARD_TMP="$(mktemp -d)"
+trap 'rm -rf "$GUARD_TMP"' EXIT
 
-# OpenStates assigns a fresh random UUID to every bill file on every scrape,
-# even when the underlying bill content hasn't changed -- a raw file-count
-# comparison can't tell "the site actually removed bills" (real, worth
-# blocking) apart from "same bills, some stale duplicate-UUID copies of them
-# already sitting in the repo" (not a real shrink at all). Confirmed on MT
-# (2026-07-24): 2,529 of 4,495 real bills each had exactly one byte-identical
-# duplicate under a different UUID already committed -- from a prior run's
-# auto-save that never got cleaned up because *that* run also tripped this
-# same guard, which skips the wipe that would normally clean it out. That
-# alone explained the entire 7,024-vs-4,495 gap. Counting distinct
-# `identifier` fields instead of raw files means the guard only trips on an
-# actual drop in real bills, and doesn't keep compounding once triggered.
-# Scoped to bill_*.json specifically -- vote_event/person/organization/
-# jurisdiction objects also have their own unrelated `identifier` fields
-# (e.g. a vote event's own identifier, not the bill's), and mixing those in
-# would inflate the distinct count with values that have nothing to do with
-# bill duplication.
+allowed_drop() {  # <base> -> bills
+  local b="$1" a p s
+  a="$GUARD_MIN_DROP"
+  p=$(( b * GUARD_PCT / 100 )); [ "$p" -le "$a" ] || a="$p"
+  s=$(( b * GUARD_SMALL_PCT / 100 )); [ "$s" -le "$GUARD_CAP" ] || s="$GUARD_CAP"
+  [ "$s" -le "$a" ] || a="$s"
+  echo "$a"
+}
+
+# OpenStates assigns a fresh random UUID to every bill file on every scrape, so files can't be
+# counted: distinct `identifier` fields of bill_*.json are. (vote_event/person/organization/
+# jurisdiction objects have their own unrelated `identifier` fields, so they stay out.)
 count_distinct_identifiers() {
   local dir="$1"
   if [ -d "$dir" ]; then
@@ -378,66 +406,309 @@ count_distinct_identifiers() {
   fi
 }
 
-REAL_SHRINK=false
-if [ "$exit_code" -eq 0 ] && [ "$COUNT_JSON" -gt 0 ] && [ "$COUNT_JSON" -lt "$EXISTING_COUNT" ]; then
-  FRESH_IDENTIFIERS=$(count_distinct_identifiers "$JSON_DIR")
-  EXISTING_IDENTIFIERS=$(count_distinct_identifiers "$EXISTING_DIR")
-  echo "ℹ️ File count shrank (${COUNT_JSON} < ${EXISTING_COUNT} files) -- checking distinct bill identifiers: fresh=${FRESH_IDENTIFIERS}, existing=${EXISTING_IDENTIFIERS}"
-  if [ "$FRESH_IDENTIFIERS" -lt "$EXISTING_IDENTIFIERS" ]; then
-    REAL_SHRINK=true
+# The folder's bills, less the files with the same name as this run's (its own auto-saves).
+count_folder_base() {
+  [ -d "$EXISTING_DIR" ] || { echo 0; return; }
+  ( cd "$EXISTING_DIR" && find . -type f -name 'bill_*.json' | sort ) > "$GUARD_TMP/folder_names" 2>/dev/null || :
+  { [ -d "$JSON_DIR" ] && ( cd "$JSON_DIR" && find . -type f -name 'bill_*.json' | sort ); } > "$GUARD_TMP/own_names" 2>/dev/null || :
+  comm -23 "$GUARD_TMP/folder_names" "$GUARD_TMP/own_names" | tr '\n' '\0' \
+    | ( cd "$EXISTING_DIR" && xargs -0 -I{} sh -c 'jq -r ".identifier // empty" "$1" 2>/dev/null || true' _ {} ) \
+    | sort -u | wc -l | tr -d ' '
+}
+
+# Sets BASE (a number, or empty), BASE_AT, BASE_RUN and BASE_FROM.
+BASE=""; BASE_AT=""; BASE_RUN=""; BASE_FROM=""
+find_base() {
+  local n tmp
+  if [ -f "$GUARD_FILE" ] && n="$(jq -er "$GUARD_BASE_JQ" "$GUARD_FILE" 2>/dev/null)"; then
+    BASE="$n"
+    BASE_AT="$(jq -r '.base.at // ""' "$GUARD_FILE" 2>/dev/null || true)"
+    BASE_RUN="$(jq -r '.base.run_id // ""' "$GUARD_FILE" 2>/dev/null || true)"
+    BASE_FROM=".windycivi/shrink_guard.json${BASE_AT:+, ${BASE_AT}}"
+    return
+  fi
+  if [ -n "${SCRAPE_BASELINE_TGZ:-}" ] && [ -f "${SCRAPE_BASELINE_TGZ}" ]; then
+    tmp="$(mktemp -d)"
+    if tar xzf "$SCRAPE_BASELINE_TGZ" -C "$tmp" 2>/dev/null; then
+      n="$(count_distinct_identifiers "$tmp")"
+      if [ "$n" -gt 0 ]; then
+        BASE="$n"; BASE_FROM="the nightly release's tarball"
+        rm -rf "$tmp"; return
+      fi
+    fi
+    rm -rf "$tmp"
+  fi
+  n="$(count_folder_base)"
+  if [ "$n" -gt 0 ]; then
+    BASE="$n"; BASE_FROM="_data/${STATE}: no record of an earlier complete scrape, so every bill in the folder counts, less this run's own auto-saves"
+  fi
+}
+
+# Failed pages this run, from the scrape log (failed_pages.awk, which lists its patterns):
+# $GUARD_TMP/failed.txt, the bills the log names (they keep their file and their streak starts
+# again), and $GUARD_TMP/unnamed.txt, the failure lines that name no bill. A night with any unnamed
+# failure moves no missing count (Ruth, 2027-01-02): a bill is removed only after 3 complete scrapes
+# in a row without it on which every failed page was named and none was that bill.
+classify_failures() {
+  : > "$GUARD_TMP/failed.txt"; : > "$GUARD_TMP/unnamed.txt"
+  [ -f "$SCRAPE_LOG" ] || return 0
+  LC_ALL=C awk -f "${SCRIPT_DIR}/failed_pages.awk" "$SCRAPE_LOG" > "$GUARD_TMP/failures.tsv" 2>/dev/null ||
+    echo "unnamed	U0 the log couldn't be read	" > "$GUARD_TMP/failures.tsv"   # the safe side
+  LC_ALL=C awk -F'\t' '$1 == "named" { print $2 }' "$GUARD_TMP/failures.tsv" | LC_ALL=C sort -u > "$GUARD_TMP/failed.txt"
+  LC_ALL=C awk -F'\t' '$1 == "unnamed"' "$GUARD_TMP/failures.tsv" > "$GUARD_TMP/unnamed.txt"
+  N_NAMED_IDS=$(wc -l < "$GUARD_TMP/failed.txt" | tr -d ' ')
+  N_UNNAMED_LINES=$(wc -l < "$GUARD_TMP/unnamed.txt" | tr -d ' ')
+  echo "🧮 Failed pages this run: ${N_NAMED_IDS} bills named in the log$( [ "$N_NAMED_IDS" -eq 0 ] || echo " ($(head -30 "$GUARD_TMP/failed.txt" | paste -sd ',' - | sed 's/,/, /g'))"); ${N_UNNAMED_LINES} failure lines that name no bill."
+  if [ "$N_UNNAMED_LINES" -gt 0 ]; then
+    echo "   So tonight moves no missing count. The first of them:"
+    head -5 "$GUARD_TMP/unnamed.txt" | cut -f2- | cut -c1-300 | sed 's/^/   /'
+  fi
+}
+
+# The merge, for an accepted or a held scrape. Reads the streaks in $GUARD_FILE; the caller writes
+# them back. The lists and counts go to $GUARD_TMP/lists. -> 0 when merged.
+merge_into_data() {  # <accepted|held>
+  mkdir -p "$EXISTING_DIR" "$(dirname "$GUARD_FILE")"
+  jq -r '.missing // {} | to_entries[] | .key as $s | .value | to_entries[] | [$s, .key, (.value | tostring)] | @tsv' \
+    "$GUARD_FILE" > "$GUARD_TMP/streaks_in.tsv" 2>/dev/null || : > "$GUARD_TMP/streaks_in.tsv"
+  classify_failures
+  rm -rf "$GUARD_TMP/lists"
+  MERGE_SCRAPE_UNNAMED="$N_UNNAMED_LINES" MERGE_SCRAPE_LISTS="$GUARD_TMP/lists" MERGE_SCRAPE_GIT=1 \
+    bash "${SCRIPT_DIR}/merge_scrape.sh" "$1" "$JSON_DIR" "$EXISTING_DIR" \
+    "$GUARD_TMP/streaks_in.tsv" "$GUARD_TMP/failed.txt" "$GUARD_TMP/streaks_out.tsv"
+}
+# After a merge: the commit's cleanup line (SCRAPE_CLEANUP_LINE, before the trailer), and the
+# bills missing from this scrape but kept, with their streak and why, in the log and the step
+# summary. Sets N_GONE (bill ids removed as gone).
+report_merge() {
+  local n_sup=0 n_gone_files=0 line
+  N_GONE=0
+  if [ -f "$GUARD_TMP/lists/counts.env" ]; then
+    n_sup="$(sed -n 's/^N_SUPERSEDED=//p' "$GUARD_TMP/lists/counts.env")"
+    n_gone_files="$(sed -n 's/^N_GONE_FILES=//p' "$GUARD_TMP/lists/counts.env")"
+    N_GONE="$(sed -n 's/^N_GONE=//p' "$GUARD_TMP/lists/counts.env")"
+  fi
+  if [ "$(( n_sup + n_gone_files ))" -gt 0 ]; then
+    line="Removed ${n_sup} superseded auto-save copies, plus ${n_gone_files} files of ids missing from 3 complete scrapes in a row with every failed page named; all stay in git history."
+    echo "🧹 ${line}"
+    if [ -n "${GITHUB_ENV:-}" ]; then echo "SCRAPE_CLEANUP_LINE=${line}" >> "$GITHUB_ENV"; fi
+  fi
+  [ -s "$GUARD_TMP/lists/kept.tsv" ] || return 0
+  # why: held, failed, unnamed, missing (streak < 3); gone lines are the removed ones.
+  awk -F'\t' '
+    BEGIN { w["held"] = "not in this held scrape"; w["failed"] = "its page failed (named in the log)"
+            w["unnamed"] = "unnamed failures tonight"; w["missing"] = "streak < 3"; w["gone"] = "removed: 3 qualifying nights" }
+    { print $3 "\t" $4 "\t" w[$1] }' "$GUARD_TMP/lists/kept.tsv" | LC_ALL=C sort > "$GUARD_TMP/kept_list.tsv"
+  echo "Missing from this scrape ($(wc -l < "$GUARD_TMP/kept_list.tsv" | tr -d ' ') bills): id, streak, why"
+  sed 's/\t/, /g; s/^/   /' "$GUARD_TMP/kept_list.tsv"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    {
+      echo "<details><summary>Missing from this scrape: $(wc -l < "$GUARD_TMP/kept_list.tsv" | tr -d ' ') bills (kept unless removed), with their streak and why</summary>"
+      echo
+      echo "| bill | streak | why |"
+      echo "|---|---|---|"
+      sed 's/|/\\|/g; s/\t/ | /g; s/^/| /; s/$/ |/' "$GUARD_TMP/kept_list.tsv"
+      echo
+      echo "</details>"
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+# When the merge fails, or the guard is skipped: this scrape's files copied in, nothing deleted.
+# If even the copy fails, whatever it copied stays (it only adds files). -> 0 when copied.
+copy_in() {
+  mkdir -p "$EXISTING_DIR" || return 1
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a "$JSON_DIR/" "$EXISTING_DIR/"
   else
-    echo "✅ Distinct bill identifiers did not shrink -- file-count drop looks like stale-duplicate cleanup, not real data loss. Proceeding with wipe+replace."
+    cp -R "$JSON_DIR"/. "$EXISTING_DIR"/
+  fi
+}
+# Writes $GUARD_FILE: <base bills or ""> <base at> <base run> <held nights in a row> <streaks TSV>.
+# With no streaks TSV, the missing counts stay as they were. The missing list goes to jq from a
+# file, so any number of bills fits.
+write_guard_file() {
+  mkdir -p "$(dirname "$GUARD_FILE")"
+  if [ -f "$5" ]; then
+    jq -R -s 'split("\n") | map(select(. != "") | split("\t")) |
+      reduce .[] as $r ({}; .[$r[0]][$r[1]] = ($r[2] | tonumber))' "$5" > "$GUARD_TMP/missing.json"
+  else
+    jq -c '.missing // {}' "$GUARD_FILE" > "$GUARD_TMP/missing.json" 2>/dev/null || echo '{}' > "$GUARD_TMP/missing.json"
+  fi
+  jq -n --arg bills "$1" --arg at "$2" --arg run "$3" --argjson held "$4" --arg session "$SESSION" \
+    --slurpfile missing "$GUARD_TMP/missing.json" \
+    '{base: (if $bills == "" then null else {bills: ($bills | tonumber), at: $at, run_id: $run} end),
+      session: $session, held_nights: $held, missing: $missing[0]}' > "${GUARD_FILE}.tmp" &&
+    mv "${GUARD_FILE}.tmp" "$GUARD_FILE"
+}
+# Held nights in a row before this one (0 when there is no record).
+HELD_BEFORE="$(jq -er '.held_nights | select(type == "number" and . >= 0) | floor' "$GUARD_FILE" 2>/dev/null || echo 0)"
+
+# Is this a manual run of another session than the repo's own? The repo's own is the session its
+# state file records (every run that isn't such a manual run records it). With no record yet: the
+# session of every bill in the folder, when they all have one session; an empty folder has none to
+# protect. Anything else counts as another session (the safe side: nothing removed, no base moved).
+other_session() {
+  local typed own
+  # A typed session is the one scraped ($SESSION, checked above): the workflow passes
+  # "inputs.session || <configured>".
+  [ -n "${SCRAPE_SESSION_TYPED:-}" ] || return 1
+  typed="$SESSION"
+  if [ -f "$GUARD_FILE" ] && own="$(jq -er '.session | strings' "$GUARD_FILE" 2>/dev/null)"; then
+    [ "$typed" != "$own" ]; return
+  fi
+  find "$EXISTING_DIR" -type f -name 'bill_*.json' -print0 2>/dev/null |
+    xargs -0 -n 500 jq -r '.legislative_session // "?"' 2>/dev/null | LC_ALL=C sort -u > "$GUARD_TMP/folder_sessions" || true
+  [ -s "$GUARD_TMP/folder_sessions" ] || return 1
+  [ "$(cat "$GUARD_TMP/folder_sessions")" != "$typed" ]
+}
+
+HELD=false
+OTHER=false
+FRESH_IDENTIFIERS=0
+if [ "$exit_code" -eq 0 ] && [ "$COUNT_JSON" -gt 0 ]; then
+  FRESH_IDENTIFIERS=$(count_distinct_identifiers "$JSON_DIR")
+  if other_session; then
+    OTHER=true
+    echo "🧮 Shrink guard: skipped. This manual run scraped session ${SESSION}, not the repo's own, so it isn't taken as complete: its ${FRESH_IDENTIFIERS} bills are copied into _data/${STATE}, nothing is removed, and the base and the missing counts don't move."
+  else
+    find_base
+    if [ -z "$BASE" ]; then
+      echo "🧮 Shrink guard: this scrape has ${FRESH_IDENTIFIERS} bills, and there is no earlier complete scrape to compare with: accepted. The base is now ${FRESH_IDENTIFIERS}."
+    else
+      ALLOWED_DROP="$(allowed_drop "$BASE")"
+      SHRINK_LIMIT=$(( BASE - ALLOWED_DROP ))
+      # A scrape with no bills at all is never complete when the base had some, however small.
+      if [ "$FRESH_IDENTIFIERS" -lt "$SHRINK_LIMIT" ] || { [ "$FRESH_IDENTIFIERS" -eq 0 ] && [ "$BASE" -gt 0 ]; }; then
+        HELD=true; VERDICT="held. The base stays ${BASE}."
+      elif [ "$FRESH_IDENTIFIERS" -ge "$BASE" ]; then
+        VERDICT="accepted. It lost nothing, so the base is now ${FRESH_IDENTIFIERS}."
+      else
+        VERDICT="accepted. It is $(( BASE - FRESH_IDENTIFIERS )) below the base, so the base stays ${BASE}."
+      fi
+      echo "🧮 Shrink guard: this scrape has ${FRESH_IDENTIFIERS} bills; the base (the last complete scrape that lost nothing) has ${BASE} (from ${BASE_FROM}). A scrape may lose up to ${GUARD_CAP} bills, ${GUARD_PCT}% of a big session or ${GUARD_SMALL_PCT}% of a small one, and at least ${GUARD_MIN_DROP}: ${ALLOWED_DROP} here, so the limit is ${SHRINK_LIMIT}: ${VERDICT}"
+    fi
   fi
 fi
 
-if [ "$REAL_SHRINK" = "true" ]; then
-  echo "⚠️ Fresh scrape produced ${FRESH_IDENTIFIERS} distinct bills, fewer than the ${EXISTING_IDENTIFIERS} already saved -- refusing to overwrite. Leaving existing data in place; this run's output is not being committed." >&2
+if [ "$OTHER" = "true" ]; then
+  if copy_in; then
+    if [ -n "${GITHUB_ENV:-}" ]; then echo "SCRAPE_COPIED_DATA=true" >> "$GITHUB_ENV"; fi
+    echo "::warning::${STATE}: a manual run of session ${SESSION}, not the repo's own: its files are copied into _data/${STATE}, nothing is removed, and it isn't taken as complete."
+  else
+    echo "::warning::${STATE}: a manual run of session ${SESSION}, not the repo's own, and its files couldn't be copied into _data/${STATE}; whatever was copied stays, nothing is removed."
+  fi
+  COUNT_JSON=0  # not this repo's complete scrape: no tarball, nothing new
+elif [ "$HELD" = "true" ]; then
+  # Held: not a complete scrape, so no tarball, the nightly release untouched, the base kept. But
+  # its files are the newest copies there are, so they are merged in: each bill it has replaces
+  # all its older copies, and a bill it lacks keeps only its newest older copy (merge_scrape.sh).
+  # Before 2027-01 a held night left the auto-saves' extra copies and lost the files written after
+  # the last auto-save. The commit step gives this commit its own subject ("🧩 Merged scrape data
+  # for <state> after shrink") and "Scrape-Complete: no".
+  echo "⚠️ Held: ${FRESH_IDENTIFIERS} bills is below the limit of ${SHRINK_LIMIT} (the base has ${BASE}). Not taken as a complete scrape; merging its files into _data/${STATE}. If the drop is real, reset the base: README, \"Resetting the base\"." >&2
   FAILURE_TYPE_OVERRIDE="P1_SHRINKING_OUTPUT"
+  HELD_NIGHTS=$(( HELD_BEFORE + 1 ))
+  if merge_into_data held; then
+    STREAKS="$GUARD_TMP/streaks_out.tsv"
+    report_merge
+    if [ -n "${GITHUB_ENV:-}" ]; then
+      echo "SCRAPE_MERGED_DATA=true" >> "$GITHUB_ENV"
+    fi
+  else
+    STREAKS=""  # the missing counts stay as they were
+    if copy_in; then
+      if [ -n "${GITHUB_ENV:-}" ]; then echo "SCRAPE_COPIED_DATA=true" >> "$GITHUB_ENV"; fi
+      echo "::warning::${STATE}: the held scrape couldn't be merged into _data/${STATE} (merge_scrape.sh's error is above): its files are copied in and nothing is removed."
+    else
+      echo "::warning::${STATE}: the held scrape couldn't be merged or copied into _data/${STATE}; nothing is removed."
+    fi
+  fi
+  case "$BASE_FROM" in
+    .windycivi/*) write_guard_file "$BASE" "$BASE_AT" "$BASE_RUN" "$HELD_NIGHTS" "$STREAKS" ;;
+    # From the tarball: record it, so the next night compares with the same number.
+    "the nightly release's tarball") write_guard_file "$BASE" "from the nightly tarball" "" "$HELD_NIGHTS" "$STREAKS" ;;
+    # From the folder: not a complete scrape's count, so not recorded as a base (the streaks and
+    # the held nights are); the next night looks for a record or a tarball again.
+    *) write_guard_file "" "" "" "$HELD_NIGHTS" "$STREAKS" ;;
+  esac
+  echo "⏸️ Held nights in a row: ${HELD_NIGHTS} (the run ends red from the ${HOLD_RED_AT}rd)."
+  # From the 3rd held night in a row the run ends red, in action.yml's last steps, after the merge
+  # and the commit. A real drop (bills withdrawn, a session split) holds every night until the
+  # base is reset by hand: README, "Resetting the base".
+  if [ "$HELD_NIGHTS" -ge "$HOLD_RED_AT" ] && [ -n "${GITHUB_ENV:-}" ]; then
+    echo "SHRINK_GUARD_HOLDING=${STATE}: ${HELD_NIGHTS} nights held, fresh ${FRESH_IDENTIFIERS} vs base ${BASE}; if the drop is real, reset the base (see README)" >> "$GITHUB_ENV"
+  fi
   COUNT_JSON=0  # so the summary/downstream logic reports this as "nothing new," not a success
 elif [ "$exit_code" -eq 0 ] && [ "$COUNT_JSON" -gt 0 ]; then
-  # Copy files directly to workspace _data directory
-  # Clean the directory first to avoid accumulating stale files with different UUIDs
+  # Accepted: a complete scrape. _data/<state> becomes this scrape, one file per bill: older copies
+  # go, and so do bills gone from the site, but only once 3 complete scrapes in a row have lacked
+  # them. Until then, and whenever a bill's page failed to load this run, it keeps its newest copy
+  # (merge_scrape.sh). This used to be a wipe and copy, which dropped every bill the scrape lacked
+  # that night, a failed page included (PA: 4-12 a night).
   mkdir -p "${OUTPUT_DIR}/_data/${STATE}"
-
-  # Copy all files from JSON_DIR to output directory
-  if [ -d "$JSON_DIR" ]; then
-    # Delete entire directory first for clean state, then copy all new files
-    echo "🧹 Cleaning _data/${STATE}/ directory..."
-    rm -rf "${OUTPUT_DIR}/_data/${STATE}"
-    mkdir -p "${OUTPUT_DIR}/_data/${STATE}"
-
-    # Copy all files (use rsync if available for better performance, otherwise cp)
-    if command -v rsync >/dev/null 2>&1; then
-      rsync -a "$JSON_DIR/" "${OUTPUT_DIR}/_data/${STATE}/"
+  if ! merge_into_data accepted; then
+    # Never a wipe: that would drop the bills kept from earlier (failed pages, bills missing 1-2
+    # times) and their votes. This scrape's files are copied in and nothing is deleted (the next
+    # good night clears the extra copies); if even the copy fails, whatever it copied stays. The
+    # base, the streaks and the held nights don't move, there is no tarball, and the commit says
+    # Scrape-Complete: no.
+    if copy_in; then
+      if [ -n "${GITHUB_ENV:-}" ]; then echo "SCRAPE_COPIED_DATA=true" >> "$GITHUB_ENV"; fi
+      echo "::warning::${STATE}: this scrape passed the shrink guard, but merge_scrape.sh failed (its error is above), so it isn't taken as complete: its files are copied into _data/${STATE}, nothing is removed, and the base and the missing counts don't move."
     else
-      cp -r "$JSON_DIR"/* "${OUTPUT_DIR}/_data/${STATE}/" 2>/dev/null || true
+      echo "::warning::${STATE}: this scrape passed the shrink guard, but merge_scrape.sh failed and its files couldn't be copied into _data/${STATE} either: nothing is removed, and the base and the missing counts don't move."
     fi
-
-    # Verify files were copied
+    COUNT_JSON=0  # as on a hold: nothing new
+  else
     COPIED_COUNT=$(find "${OUTPUT_DIR}/_data/${STATE}" -type f -name '*.json' 2>/dev/null | wc -l | tr -d ' ')
     echo "✅ ${COPIED_COUNT} scraped files in ${OUTPUT_DIR}/_data/${STATE}/"
-    # _data/<state> is now this whole scrape, so the commit step merges with
-    # merge_keep_scrape.sh's exact mode. Set only here: on a shrink, a failure or a
-    # quiet session the folder is still the checkout's, and exact would undo whatever
-    # was pushed to it during the run.
+    report_merge
+    # The base moves up only on a scrape that lost nothing; when it stays, so do its time and
+    # run. It comes down only by the bills removed tonight as gone (K), in this same run, so a
+    # confirmed removal doesn't use up the allowance for the rest of the session (DE, allowed 1,
+    # would be held every night after one). That, and a reset by hand, are the only ways down.
+    # An accepted scrape ends a run of held nights.
+    if [ -z "$BASE" ] || [ "$FRESH_IDENTIFIERS" -ge "$BASE" ]; then
+      write_guard_file "$FRESH_IDENTIFIERS" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${GITHUB_RUN_ID:-}" 0 "$GUARD_TMP/streaks_out.tsv"
+    elif [ "${N_GONE:-0}" -gt 0 ] && [ "${BASE_FROM#_data/}" = "$BASE_FROM" ]; then
+      NEW_BASE=$(( BASE - N_GONE )); [ "$NEW_BASE" -ge "$FRESH_IDENTIFIERS" ] || NEW_BASE="$FRESH_IDENTIFIERS"
+      echo "🧮 Base: ${N_GONE} bills were removed tonight as gone, so the base comes down by ${N_GONE}: ${BASE} to ${NEW_BASE}."
+      write_guard_file "$NEW_BASE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${GITHUB_RUN_ID:-}" 0 "$GUARD_TMP/streaks_out.tsv"
+    else
+      case "$BASE_FROM" in
+        .windycivi/*) write_guard_file "$BASE" "$BASE_AT" "$BASE_RUN" 0 "$GUARD_TMP/streaks_out.tsv" ;;
+        "the nightly release's tarball") write_guard_file "$BASE" "from the nightly tarball" "" 0 "$GUARD_TMP/streaks_out.tsv" ;;
+        # The folder's count isn't a complete scrape's; this scrape is.
+        *) write_guard_file "$FRESH_IDENTIFIERS" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${GITHUB_RUN_ID:-}" 0 "$GUARD_TMP/streaks_out.tsv" ;;
+      esac
+    fi
+    # _data/<state> is now this whole scrape (with the bills it keeps for now), so the commit step
+    # merges with merge_keep_scrape.sh's exact mode. Set only here: on a hold, a failure or a quiet
+    # session the folder isn't this run's alone, and exact would undo whatever was pushed to it
+    # during the run.
     if [ -n "${GITHUB_ENV:-}" ]; then
       echo "SCRAPE_REPLACED_DATA=true" >> "$GITHUB_ENV"
     fi
-  fi
 
-  # Also create tarball for artifacts/releases, built from the already-copied
-  # output directory rather than $JSON_DIR. Two reasons: (1) $JSON_DIR is
-  # written by the scraper Docker container as root, so chmod-ing it as the
-  # non-root runner user fails with "Operation not permitted" and (under
-  # set -e) silently kills the rest of the script -- the tarball, and every
-  # downstream stat that depends on it, just vanishes even though the real
-  # data already copied out fine. (2) Building from the copy also sidesteps
-  # GNU tar's --mode flag, which macOS's built-in BSD tar (self-hosted Mac
-  # runners) doesn't support and fails on silently -- same fix, one place.
-  chmod -R 755 "${OUTPUT_DIR}/_data/${STATE}"
-  tar zcf scrape-snapshot-nightly.tgz -C "${OUTPUT_DIR}/_data/${STATE}" .
-  cp scrape-snapshot-nightly.tgz "${OUTPUT_DIR}/scrape-snapshot-nightly.tgz"
-  echo "✅ Created local scrape tarball"
+    # The tarball for the nightly release and the date-stamped archive: this scrape's own files, as
+    # scraped, nothing kept from earlier. Built from a copy rather than $JSON_DIR. Two reasons: (1)
+    # $JSON_DIR is written by the scraper Docker container as root, so chmod-ing it as the non-root
+    # runner user fails with "Operation not permitted" and (under set -e) silently kills the rest of
+    # the script. (2) Building from the copy also sidesteps GNU tar's --mode flag, which macOS's
+    # built-in BSD tar (self-hosted Mac runners) doesn't support and fails on silently.
+    TAR_DIR="${WORKING_DIR}/_working/_tarball"
+    rm -rf "$TAR_DIR"; mkdir -p "$TAR_DIR"
+    if command -v rsync >/dev/null 2>&1; then
+      rsync -a "$JSON_DIR/" "$TAR_DIR/"
+    else
+      cp -r "$JSON_DIR"/* "$TAR_DIR/" 2>/dev/null || true
+    fi
+    chmod -R 755 "$TAR_DIR"
+    tar zcf scrape-snapshot-nightly.tgz -C "$TAR_DIR" .
+    rm -rf "$TAR_DIR"
+    cp scrape-snapshot-nightly.tgz "${OUTPUT_DIR}/scrape-snapshot-nightly.tgz"
+    echo "✅ Created local scrape tarball"
+  fi
 elif [ "$COUNT_JSON" -gt 0 ]; then
   echo "⚠️ Scrape failed (exit code ${exit_code}) despite ${COUNT_JSON} partial JSON file(s) on disk; discarding partial output and using nightly fallback."
 else
@@ -581,6 +852,19 @@ fi
 # wrote no scrape-summary.json and no warning_history entry (seen on OH's
 # 2026-11-27 run: the log stops at "Created local scrape tarball").
 ERROR_SUMMARY=$(echo "$ERRORS" | { grep -v '^\s*$' || true; } | tail -1 | tr '\n' ' ' | cut -c1-200)
+# TRACEBACKS keeps only 11 lines of each traceback (and 30 in all), so a deeper one lost its last
+# line, and error_summary was a frame line: nc-2025, run 53142273486 (2027-01-01), recorded
+# "    report = do_update(args, other, juris)". So for a traceback, take the exception line from the
+# log itself: the first unindented line after the frames, if it reads "Name: message" (the last
+# traceback's, when there are several).
+if [ "${FAILURE_TYPE_OVERRIDE:-}" != "I1_NO_IMAGE" ] && [ -n "$TRACEBACKS" ]; then
+  LAST_EXCEPTION=$(awk '
+    /^Traceback \(most recent call last\):/ { tb = 1; next }
+    tb && (/^[ \t]/ || /^$/) { next }
+    tb { if ($0 ~ /^[A-Za-z_][A-Za-z0-9_.]*(: |$)/) last = $0; tb = 0 }
+    END { print last }' "$SCRAPE_LOG" 2>/dev/null || true)
+  [ -z "$LAST_EXCEPTION" ] || ERROR_SUMMARY=$(printf '%s' "$LAST_EXCEPTION" | cut -c1-200)
+fi
 
 # Count unique error occurrences (rough estimate)
 if [ "${FAILURE_TYPE_OVERRIDE:-}" = "I1_NO_IMAGE" ]; then
@@ -606,6 +890,16 @@ if [ -n "${FAILURE_TYPE_OVERRIDE:-}" ]; then
   FAILURE_TYPE="$FAILURE_TYPE_OVERRIDE"
 elif [ "$exit_code" -eq 0 ]; then
   FAILURE_TYPE="NONE"
+elif grep -qE "were reported by .*get_session_list\(\) but were not found" "$SCRAPE_LOG" 2>/dev/null; then
+  # The site lists a session the scraper's jurisdiction doesn't have yet (nc-2025, run 53142273486,
+  # 2027-01-01: "Session(s) 2027-2028 Session were reported by NorthCarolina.get_session_list() but
+  # were not found in ..."). os-update checks this before it scrapes anything, whatever session it
+  # was given, so no bill was fetched. First in the list: this message is exact, and the looser
+  # checks below could match other lines of the log. The fix is the session added to the scraper
+  # (upstream, or our patch).
+  FAILURE_TYPE="S7_SESSION_LISTED_UNKNOWN"
+  LISTED=$(sed -n 's/.*Session(s) \(.*\) were reported by .*get_session_list() but were not found.*/\1/p' "$SCRAPE_LOG" 2>/dev/null | tail -1 || true)
+  ERROR_SUMMARY=$(printf "the site lists %s, which the scraper doesn't know yet" "${LISTED:-a session}" | cut -c1-200)
 elif grep -qE "ConnectionRefusedError|Errno 111" "$SCRAPE_LOG" 2>/dev/null; then
   FAILURE_TYPE="N1_ACTIVE_BLOCK"
   IS_ACTIVE_BLOCK="true"

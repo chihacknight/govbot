@@ -345,6 +345,9 @@ jobs:
       - name: the runner's IP address never reaches the scrape log (offline, fake docker)
         run: bash actions/scrape/test_mask_ip.sh
 
+      - name: the shrink guard, a held scrape's merge and the Scrape-Complete trailer (offline, fake docker, git repos)
+        run: bash actions/scrape/test_shrink_guard.sh
+
   format-snapshots:
     runs-on: ubuntu-latest
     needs: detect-changes

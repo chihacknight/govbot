@@ -78,6 +78,9 @@ chmod +x "$TMP/bin/sleep"
 
 run_case() {  # <name> <state> <session> <scrapers> [image] -> sets RC, ARGS, SUMMARY
   local d="$TMP/$1"; mkdir -p "$d/work" "$d/out"
+  # A checkout, as on a runner: merge_scrape.sh proves in git what it removes.
+  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    sh -c 'git init -q -b main "$1" && git -C "$1" commit -q --allow-empty -m start' _ "$d/out"
   export FAKE_DOCKER_LOG="$d/docker.log"; : > "$FAKE_DOCKER_LOG"
   : > "$d/github_env"
   PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 GITHUB_ENV="$d/github_env" \
@@ -257,6 +260,39 @@ unset FAKE_BILLS FAKE_RUN_EXIT
 expect "exit 1" "$RC" 1
 expect "job" "$(job_result scrape-failed)" green
 expect "the day is in the pushed warning_history.json" "$(pushed_type scrape-failed)" "UNKNOWN"
+
+# nc-2025, run 53142273486 (2027-01-01): three attempts, each a 14-line traceback ending in this.
+NC_ERROR="Session(s) 2027-2028 Session were reported by NorthCarolina.get_session_list() but were not found in NorthCarolina.legislative_sessions or NorthCarolina.ignored_scraped_sessions."
+NC_TRACEBACK="Traceback (most recent call last):
+  File \"/opt/venv/bin/os-update\", line 10, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File \"/opt/venv/lib/python3.13/site-packages/openstates/cli/update.py\", line 652, in main
+    report = do_update(args, other, juris)
+  File \"/opt/venv/lib/python3.13/site-packages/openstates/cli/update.py\", line 424, in do_update
+    active_sessions = check_session_list(juris)
+  File \"/opt/venv/lib/python3.13/site-packages/openstates/cli/update.py\", line 349, in check_session_list
+    raise CommandError(
+    ...<5 lines>...
+    )
+openstates.exceptions.CommandError: $NC_ERROR"
+
+echo "the site lists a session the scraper doesn't know (nc-2025, 2027-01-01)"
+export FAKE_BILLS=0 FAKE_RUN_EXIT=1 FAKE_RUN_ERROR="$NC_TRACEBACK"
+run_case nc-new-session nc 2025 ""
+expect "failure type" "$(jq -r .failure_type "$SUMMARY")" "S7_SESSION_LISTED_UNKNOWN"
+expect "summary names the session" "$(summary)" "the site lists 2027-2028 Session, which the scraper doesn't know yet"
+expect "not called a block by the site" "$(jq -r .is_active_block "$SUMMARY")" false
+expect "job, with the nightly release's older data (today's colour, unchanged)" "$(job_result nc-new-session)" green
+expect "the day is in the pushed warning_history.json" "$(pushed_type nc-new-session)" "S7_SESSION_LISTED_UNKNOWN"
+expect "a ::warning:: names it" "$(grep -c "^::warning::.*S7_SESSION_LISTED_UNKNOWN.*2027-2028 Session" "$TMP/nc-new-session/fail.log")" 1
+
+echo "a deep traceback: error_summary is its exception line, not a frame line"
+export FAKE_RUN_ERROR="${NC_TRACEBACK%openstates.exceptions.*}KeyError: 'sponsors'"
+run_case deep-traceback nc 2025 ""
+expect "failure type" "$(jq -r .failure_type "$SUMMARY")" "S4_SITE_STRUCTURE"
+expect "summary" "$(summary)" "KeyError: 'sponsors'"
+unset FAKE_BILLS FAKE_RUN_EXIT FAKE_RUN_ERROR
 
 echo "unsafe values are refused before docker runs"
 run_case bad-session tx '90R;rm -rf /' ""
