@@ -1,0 +1,179 @@
+{
+ "_about": "source_map.csv texts that the builder's lines print with a literal '{' or '}' (URL templates such as {bill}: the builder fills no placeholders), by field, jurisdiction and source, word for word, as on main when the check came in (2027-01-02). where_to_get_it: best_source on not_collected, stopped, unsure and rule_found_nothing lines; state_note: a status line's note (state_quirk, coverage). test_build.py fails on any other such text, or a listed one whose words change, until its braces go (build.printed_braces); a run's checks flag one. Fix a row with the real address or plain words; an entry no longer printed as listed is only a test warning, so remove it when convenient.",
+ "where_to_get_it": {
+  "ak": {
+   "committee_report": "Meeting/Detail page 'Detailed Minutes' tab (HTML), or plain text at https://www.akleg.gov/basis/Meeting/Text?Meeting={CMTE} {date} {time}; meetings listed on the bill page's Minutes tab"
+  },
+  "ar": {
+   "state_statutes": "https://www.arkleg.state.ar.us/Acts/CodeSection?section={title}&ddBienniumSession={biennium}%2F{sess}"
+  },
+  "az": {
+   "state_tags": "https://apps.azleg.gov/api/Keyword/?billStatusId={id}",
+   "state_statutes": "https://apps.azleg.gov/api/SectionsAffected/?billStatusId={id}",
+   "committee_report": "PDF only in practice: https://apps.azleg.gov/api/PublicDocument/?sessionId={id}&body={H|S}&docType=C&documentFormat=Pdf (one per meeting); tie to a bill by committee + date from https://apps.azleg.gov/api/Agenda/?billId={BillId}"
+  },
+  "ca": {
+   "state_statutes": "pubinfo bill_version_tbl.bill_xml: each <caml:ActionLine> has action= (IS_ADDED, IS_AMENDED, ...) and xlink:href=\"urn:caml:codes:{CODE}:caml#xpointer(...caml:LawSection[caml:Num='{section}'])\""
+  },
+  "ct": {
+   "state_text": "https://search.cga.state.ct.us/dl{yr}/TOB/DOC/{yr}{HB|SB}-{nnnnn}-R{nn}-{HB|SB}.DOCX"
+  },
+  "de": {
+   "committee_report": "POST https://legis.delaware.gov/json/BillDetail/GetCommitteeReportsByLegislationId?legislationId={id}",
+   "state_text": "https://legis.delaware.gov/json/BillDetail/GenerateHtmlDocument?legislationId={id}&legislationTypeId=1&docTypeId=2&legislationName={bill}"
+  },
+  "hi": {
+   "committee_report": "https://data.capitol.hawaii.gov/sessions/session{yr}/CommReports/{bill}_{ver}_{HSCR|SSCR|CCR}{n}_.htm"
+  },
+  "ia": {
+   "amendment_text": "https://www.legis.iowa.gov/docs/publications/AMDI/{ga}/attachments/{S3150}.html"
+  },
+  "il": {
+   "state_statutes": "BillStatus XML <reference>/<aliasreference> (ftp.ilga.gov/Legislation/{ga}/BillStatus/XML/{ga}00{type}{nnnn}.xml, e.g. 104 for the 104th General Assembly); bill page \"Statutes Amended In Order of Appearance\""
+  },
+  "ks": {
+   "state_statutes": "bill page \"Sections Affected\" (https://www.kslegislature.gov/b{biennium}/bills/{bill}/, e.g. b2025_26/bills/SB204)"
+  },
+  "ky": {
+   "amendment_summary": "bill page \"Proposed Amendments\" table (https://apps.legislature.ky.gov/record/{yy}RS/{bill}.html, e.g. 26RS/hb1)"
+  },
+  "la": {
+   "state_statutes": "Citator Index to Acts https://www.legis.la.gov/Legis/CitatorIndex.aspx?sid={yy}RS (e.g. 26RS, 2026)"
+  },
+  "ma": {
+   "state_text": "API /api/GeneralCourts/{gc}/Documents/{n} DocumentText (plain text); /Bills/{gc}/{n}/House/Bill/Text (HTML); enacted text /api/SessionLaws/{y}/{chapter} ChapterText",
+   "amendment_text": "API /api/GeneralCourts/{gc}/Documents/{n}/Branches/{House|Senate}/Amendments/{k} (Text, Sponsor, Action, RollCall)"
+  },
+  "md": {
+   "amendment_text": "PDF only (/{year}RS/amds/bil_{nnnn}/{BILL}_{id}.pdf; e.g. 2026RS)"
+  },
+  "me": {
+   "state_statutes": "display_ps.asp \"Affected Statute Titles and Sections\" table (https://legislature.maine.gov/legis/bills/display_ps.asp?LD={ld}&snum={legislature}, e.g. snum=133 for the 133rd, 2027-2028)"
+  },
+  "mi": {
+   "committee_report": "House/Senate Journal HTML ('Reports of Standing Committees'); per-bill committee actions in the Committee Bill Record (https://legislature.mi.gov/Committees/CBR?committeeID={id}); House meeting minutes PDF only (https://www.house.mi.gov/Document/?DocumentId={id}&DocumentType=CommitteeMeetingMinutes)"
+  },
+  "mn": {
+   "committee_report": "House Journal HTML (https://www.house.mn.gov/cco/journals/{biennium}/J{MMDD}{day}.htm, e.g. 2025-26; 'REPORTS OF STANDING COMMITTEES AND DIVISIONS'); House committee minutes HTML per meeting (https://www.house.mn.gov/Committees/minutes/{committee}/{id})"
+  },
+  "mo": {
+   "state_tags": "House XML <SubjectIndex><SubjectName>; Senate keyword index https://www.senate.mo.gov/BillTracking/bills/keywords?year={year}&session=R (e.g. 2026)"
+  },
+  "ms": {
+   "committee_report": "bill XML <CONFRPTS><CR_OTHER> /documents/{session}/html/cr/{HB1900}CR.htm (e.g. 20262E; 2026 for the regular session)"
+  },
+  "mt": {
+   "state_statutes": "api.legmt.gov/bills/v1/affectedMcaBillSections/findByBillId?billId={id} (title, chapter, section, AMEND/REPEAL)",
+   "committee_report": "PDF only: https://api-public.legmt.gov/docs/v1/documents/getMeetingMinutes?legislatureOrdinal={legislature}&committeeType=STANDING&committeeTypeCode=ST&committeeCode={code}&chamber={HOUSE|SENATE}&meetingDateTime={iso} (legislature: 69 for 2025, 70 for 2027) -> DocumentLink; meetings from committees/v1/standingCommitteeMeetings/search"
+  },
+  "nc": {
+   "state_title": "FiledBillsFeed XML <longtitle> (ncleg.gov/Legislation/Bills/FiledBillsFeed/{s}/{H|S})",
+   "state_statutes": "bill page HTML 'Statutes:' row (ncleg.gov/BillLookUp/{s}/{bill})",
+   "state_summary": "LRS digest HTML: webservices.ncleg.gov/BillDigests/{s}/{bill} -> lrs.sog.unc.edu; Legislative Analysis Division summaries are PDF only",
+   "fiscal_note": "PDF only (/Sessions/{s}/FiscalNotes/{House|Senate}/PDF/*.pdf, listed in the bill page edition table and fiscal-note RSS)",
+   "state_text": "/Sessions/{s}/Bills/{House|Senate}/HTML/{H|S}{n}v{e}.html (also RTF)"
+  },
+  "nd": {
+   "state_tags": "subject-index HTML (/assembly/{assembly}/regular/subject-index/major-topic.html -> {topic}.html) ({assembly} is e.g. 69-2025, the 2025 session)",
+   "state_statutes": "Session Laws bill-table.html (/assembly/{assembly}/session-laws/bill-table.html) ({assembly} is e.g. 69-2025, the 2025 session)",
+   "fiscal_note": "PDF only (/fiscal-notes/{lc}-fn.pdf, listed on /bill-index/bi{n}.html)",
+   "committee_report": "PDF only: standing committee reports in the daily journals, linked per action from https://ndlegis.gov/assembly/{assembly}/regular/bill-actions/ba{n}.html (e.g. ../journals/sr-dailyjnl-17.pdf#Page323, 2025); committee minutes not found online ({assembly} is e.g. 69-2025, the 2025 session)",
+   "amendment_summary": "PDF only (Statement of Purpose of Amendment, /documents/{lc}s.pdf)"
+  },
+  "ne": {
+   "state_statutes": "statute pages HTML reverse lookup (laws/statutes.php?statute={sec}: 'Source: Laws 2025, LB650, § 38'); Revisor's table is PDF only"
+  },
+  "nh": {
+   "committee_report": "legacy bs2016 billText.aspx?txtFormat=report&id={n} HTML (ids in billinfo.aspx 'Committee Reports' list)",
+   "state_text": "legacy bs2016 billText.aspx?sy={yr}&txtFormat=html&v={HI|HA|SA...}&id={bill}",
+   "amendment_text": "PDF only (pdf.aspx?q=amendment&id={yr}-{nnnn}{h|s})",
+   "amendment_summary": "Senate committee report HTML https://gc.nh.gov/bill_status/legacy/bs2016/billText.aspx?txtFormat=report&id={id} (linked from bill_docket.aspx); House Calendar reports PDF only (not checked)"
+  },
+  "nj": {
+   "state_title": "DB{yr}_TEXT.zip MAINBILL.TXT Synopsis; formal title in the bill HTML ('AN ACT concerning ...')",
+   "sponsor_statement": "introduced-version HTML (pub.njleg.state.nj.us/Bills/{yr}/{folder}/{n}_I1.HTM), section after 'STATEMENT'"
+  },
+  "nv": {
+   "state_tags": "Session subject index HTML (/Session/{s}/Reports/TablesAndIndex/Index.html)",
+   "state_summary": "NELIS Overview tab HTML 'Digest' (Bill/FillSelectedBillTab?selectedTab=Overview&billKey={key})"
+  },
+  "oh": {
+   "sponsor_statement": "PDF only (listed on legislature.ohio.gov/legislation/{ga}/{bill}/committee, e.g. 136 for the 136th General Assembly; files under the LIS API committees/.../testimony/)"
+  },
+  "ok": {
+   "state_tags": "https://www.oklegislature.gov/SubjectIndex.aspx?Alpha=<A-Z>&Session={session} (subject list) -> SubjectIndex.aspx?MainSubject=<subject>&Session={session} (e.g. 2700 for 2027, 2600 for 2026)",
+   "state_summary": "PDF only (cf_pdf/{yr} SUPPORT DOCUMENTS/BILLSUM/{House|Senate}/{bill} {ver} BILLSUM.PDF)",
+   "fiscal_note": "PDF only (cf_pdf/{yr} SUPPORT DOCUMENTS/impact statements/fiscal/{chamber}/{bill} {ver} FI.PDF)"
+  },
+  "pa": {
+   "state_tags": "topic HTML (/legislation/bills/topics/similar-bills-by-topic?...BillNbr={n})",
+   "amendment_text": "Bill History XML <amendments> + amendment / AIC HTML (/legislation/amendments/text/{yr}/0/A{n}?amendType=AIC&txtType=HTM)"
+  },
+  "ri": {
+   "state_tags": "status.rilegislature.gov category search (ASP.NET form POST); enacted laws only: https://webserver.rilegislature.gov/Lawrevision/plshort/pl{year}sub.htm (e.g. pl2026sub)",
+   "state_statutes": "POST https://status.rilegislature.gov/section_list.aspx?session={year} (e.g. 2026) with txtBill=<number> (+ __VIEWSTATE/__EVENTVALIDATION from a GET)",
+   "state_text": "https://webserver.rilegislature.gov/BillText/BillText{yy}/{House|Senate}Text{yy}/{H|S}{n}{suffix}.htm (e.g. 26 for 2026)"
+  },
+  "sc": {
+   "state_tags": "https://www.scstatehouse.gov/subjectsearch.php?AORB=B&session={session}&indexcode=<term value> (session: 127 for 2027-2028; HTML; bill numbers in bold spans, e.g. 'S*0154')",
+   "fiscal_note": "PDF only (index https://www.scstatehouse.gov/fiscalimpact.php?type=BILL&session={session}&bill_number={bill}, session: 127 for 2027-2028)",
+   "committee_report": "House/Senate Journal HTML (the day's journal, e.g. https://www.scstatehouse.gov/sess126_2025-2026/hj25/{yyyymmdd}.htm for 2025-2026)"
+  },
+  "sd": {
+   "fiscal_note": "https://sdlegislature.gov/api/Bills/FiscalNotes/{BillId} -> https://sdlegislature.gov/api/Bills/HTML/{DocumentId}",
+   "committee_report": "https://mylrc.sdlegislature.gov/api/Documents/{DocumentId}.html (DocumentId on committee actions in /api/Bills/ActionLog/{BillId}); .pdf too",
+   "state_text": "https://sdlegislature.gov/api/Bills/HTML/{DocumentId} (field DocumentHtml)",
+   "amendment_text": "https://sdlegislature.gov/api/Bills/Amendments/{BillId} -> https://sdlegislature.gov/api/Bills/HTML/{DocumentId}"
+  },
+  "tn": {
+   "state_title": "BillInfo page 'Show Caption Text' (https://wapp.capitol.tn.gov/apps/BillInfo/Default?BillNumber={bill}&ga={ga}, e.g. 114 for the 114th)"
+  },
+  "tx": {
+   "state_statutes": "LRL Index to Sections Affected: https://lrl.texas.gov/legis/ISAF/searchbill.cfm?billType={type}&billNumber={n}&legSession={LRL session code}&status=1 (HTML table: bill section, version, effect, code, article/section; e.g. 89-0, the code in LRL's link for HB 43 of the 89th Legislature); by code: POST https://lrl.texas.gov/legis/ISAF/billsByCode.cfm",
+   "amendment_text": "https://capitol.texas.gov/tlodocs/{session}/amendments/html/{bill}{chamber}{n}.HTM (list at /BillLookup/Amendments.aspx?LegSess={s}&Bill={b})"
+  },
+  "usa": {
+   "committee_report": "https://www.govinfo.gov/content/pkg/CRPT-{congress}{h|s}rpt{n}/html/CRPT-{congress}{h|s}rpt{n}.htm"
+  },
+  "ut": {
+   "state_summary": "https://le.utah.gov/data/{session}/{bill}.json fields generalProvisions + highlightedProvisions"
+  },
+  "va": {
+   "state_title": "https://lis.blob.core.windows.net/lisfiles/{LIS session code}/BILLS.CSV (e.g. 20261 for the 2026 regular session) Bill_description (short); the long 'A BILL to amend and reenact § ...' title is only in the text",
+   "fiscal_note": "PDF only (index https://lis.blob.core.windows.net/lisfiles/{LIS session code}/FiscalImpactStatements.csv, column HST_URL; e.g. 20261 for the 2026 regular session)"
+  },
+  "vi": {
+   "pdf_text": "PDF only (https://billtracking.legvi.org/pdf/?file_name={base64 server path})"
+  },
+  "vt": {
+   "state_statutes": "https://legislature.vermont.gov/bill/loadBillActsAffectingStatutes/{year}",
+   "fiscal_note": "PDF only (listed on https://legislature.vermont.gov/bill/print/{year}/{bill}/fiscal)"
+  },
+  "wa": {
+   "fiscal_note": "PDF only (https://fnspublic.ofm.wa.gov/FNSPublicSearch/Search/bill/{n}/{legislature}, results load by JS); flags in GetLegislation",
+   "amendment_text": "https://lawfilesext.leg.wa.gov/Biennium/{biennium}/Htm/Amendments/{House|Senate}/ (e.g. 2025-26) ; GetAmendmentsForBiennium"
+  },
+  "wi": {
+   "state_tags": "https://docs.legis.wisconsin.gov/{session}/related/subject_index/index"
+  },
+  "wy": {
+   "fiscal_note": "API fiscalNoteHTML (https://lsoservice.wyoleg.gov/api/BillInformation/{year}/{bill}?calendarDate=, e.g. 2026/HB0009)",
+   "state_text": "API currentBillHTML (https://lsoservice.wyoleg.gov/api/BillInformation/{year}/{bill}?calendarDate=, e.g. 2026/HB0009)"
+  }
+ },
+ "state_note": {
+  "nd": {
+   "amendment_text": "Published for: bills with a proposed or adopted amendment. amendments are `documents` named by who adopted or requested them; the {lc}m.pdf shows the whole bill with the change marked"
+  },
+  "nm": {
+   "fiscal_note": "Published for: most (538 of 812 in 2026). agency analyses (/AgencyAnalysis/{bill}_{agency}.pdf) are not collected"
+  },
+  "sd": {
+   "committee_report": "Published for: bills heard in committee. the committee action's DocumentId is the whole meeting's minutes (every bill heard that day); sdlegislature.gov/api/Bills/HTML/{id} answers 204, the HTML is at mylrc.sdlegislature.gov/api/Documents/{id}.html"
+  },
+  "wa": {
+   "committee_report": "Published for: bills out of committee. same 'Report' note as the pre-hearing analyses; tell HBA from HBR by the file name; our scrape holds no Senate bill reports (SBA/SBR), even for Senate bills: scraper bug: scrapers/wa/bills.py `_load_documents` starts with `self.documents = {}`, and since 2020-12-09 (commit a6a04eaba) scrape() loads Senate then House before scraping any bill, so the House load wipes every Senate-folder document; open upstream PR #5368 removes that line",
+   "amendment_text": "Published for: every amendment. the Senate amendments folder is not in our scrape: scraper bug: scrapers/wa/bills.py `_load_documents` starts with `self.documents = {}`, and since 2020-12-09 (commit a6a04eaba) scrape() loads Senate then House before scraping any bill, so the House load wipes every Senate-folder document; open upstream PR #5368 removes that line"
+  }
+ }
+}

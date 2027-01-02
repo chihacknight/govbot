@@ -24,7 +24,17 @@ What is checked:
   first 80 characters: a state's placeholder or error page shows up even when no setting knows it yet. A
   group matching the state's expected_repeats (states.json, e.g. IL's shell bills) is listed under
   'expected' with its pattern and why, not flagged: known noise stays named, never hidden;
-- an abstract whose note no setting names (stats.json abstracts_unmapped) is flagged: it has no line.
+- an abstract whose note no setting names (stats.json abstracts_unmapped) is flagged: it has no line;
+- a source_map.csv text the lines print with a literal '{' or '}' (stats.json printed_braces: an unfilled
+  placeholder such as {bill}) is flagged. test_build.py refuses one in CI; a run only flags it, since the data
+  is right and only the pointer is poor;
+- with settings, a document whose note matches no document rule (states.json document_sources; a rule that skips
+  is a match) is flagged, by note (digits ignored, so IL's 'AM1030246', 'AM1030332' ... are one), with its bills:
+  it has no line, so its source can say none_for_this_bill while the document is there (a new kind of document
+  mid-session). A flag, not a failure: every line written is still right, and stopping extract would hold back
+  every other bill's lines. Versions need no such check: one no rule names is read as the bill's text, so it
+  always has a line. Each flag has a kind in flag_kinds (what it's about, without counts or examples): extract
+  keeps the flags a night by it, and adds up documents_no_rule.
 
 usage: python3 check.py <st> --repo <data repo> --out <dir> [--rehash-sample N]
        (run with the venv that has jsonschema; exits 1 when a check fails)
@@ -199,7 +209,12 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
             problem("original's sha256 is wrong", f"{where} {p}")
         rehashed += 1
 
-    unread, flags = {}, []
+    unread, flags, flag_kinds = {}, [], []
+
+    def flag(kind, text):  # kind: what the flag is about, without its counts or examples (extract keys on it)
+        flags.append(text)
+        flag_kinds.append(kind)
+
     for s, c in sorted(pf.items()):
         unread[s] = {"held": c["held"]}
         for u in UNREAD:
@@ -212,7 +227,8 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
                 problem(f"most held documents {what}", f"{s}: {c[u]} of {c['held']} {u} "
                         f"({share:.1%}; the run fails at {FAIL_SHARE:.0%} and {FAIL_MIN})")
             elif flagged:
-                flags.append(f"{st} {s}: {c[u]} of {c['held']} held documents {what} ({u}, {share:.1%}; flagged above {FLAG_SHARE:.0%})")
+                flag(f"unread:{s}:{u}", f"{st} {s}: {c[u]} of {c['held']} held documents {what} ({u}, {share:.1%}; "
+                     f"flagged above {FLAG_SHARE:.0%})")
     reps = sorted((r for r in repeated.values() if len(r["bills"]) >= REPEAT_BILLS), key=lambda r: -len(r["bills"]))
     expected = collections.OrderedDict((x["pattern"], {"why": x["why"], "groups": 0, "bills": 0, "first": []})
                                        for x in cfg.get("expected_repeats", []))
@@ -227,20 +243,43 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
             unexpected.append(r)
     reps = unexpected
     for r in reps[:5]:
-        flags.append(f"{st}: the same text in {len(r['bills'])} bills ({', '.join(r['sources'])}): {r['start']!r}")
+        flag(f"repeated_text:{r['start'][:60]}",
+             f"{st}: the same text in {len(r['bills'])} bills ({', '.join(r['sources'])}): {r['start']!r}")
     if len(reps) > 5:
-        flags.append(f"{st}: {len(reps) - 5} more texts repeated in {REPEAT_BILLS}+ bills (see repeated_texts)")
+        # named here, not only in checks.json's repeated_texts: extract's run deletes that file
+        named = "; ".join(f"{r['start'][:60]!r} ({len(r['bills'])} bills)" for r in reps[5:25])
+        flag("repeated_texts_more", f"{st}: {len(reps) - 5} more text{'s' if len(reps) > 6 else ''} repeated in "
+             f"{REPEAT_BILLS}+ bills: {named}"
+             + (f"; and {len(reps) - 25} more" if len(reps) > 25 else ""))
     # --carry-over: lines kept from the bill's current file that this run left out, named (not a failure: the
     # bill's data changed). A dropped document line can leave an original on files that no line names now.
     carried_out = {k: (stats or {}).get(k) or [] for k in ("carried_over_superseded", "carried_over_dropped")}
     if carried_out["carried_over_superseded"]:
-        flags.append(f"{st}: {len(carried_out['carried_over_superseded'])} carried earlier-scrape lines left out: the "
-                     f"bill's own data has that source now (e.g. {carried_out['carried_over_superseded'][0]})")
+        flag("carried_over_superseded", f"{st}: {len(carried_out['carried_over_superseded'])} carried earlier-scrape "
+             f"lines left out: the bill's own data has that source now "
+             f"(e.g. {carried_out['carried_over_superseded'][0]})")
     if carried_out["carried_over_dropped"]:
-        flags.append(f"{st}: {len(carried_out['carried_over_dropped'])} carried document lines left out: the document "
-                     f"isn't listed at that link any more (e.g. {carried_out['carried_over_dropped'][0]})")
+        flag("carried_over_dropped", f"{st}: {len(carried_out['carried_over_dropped'])} carried document lines left "
+             f"out: the document isn't listed at that link any more (e.g. {carried_out['carried_over_dropped'][0]})")
     for note, n in sorted(((stats or {}).get("abstracts_unmapped") or {}).items()):
-        flags.append(f"{st}: {n} abstracts with the note {note!r}, which states.json doesn't name: they have no line")
+        flag(f"abstracts_unmapped:{note}",
+             f"{st}: {n} abstracts with the note {note!r}, which states.json doesn't name: they have no line")
+    for x in (stats or {}).get("printed_braces") or []:
+        flag(f"printed_braces:{x['source']}:{x['field']}", f"{st} {x['source']}: the source map's {x['field']} prints "
+             f"a literal brace (the builder fills no placeholders): {x['text'][:120]!r}")
+    no_rule = documents_no_rule(cfg, f"{repo}/{rel_base}", sorted(on_disk))
+    for shape, e in list(no_rule.items())[:NO_RULE_FLAGS]:
+        notes = repr(e["notes"][0]) + (f" and {len(e['notes']) - 1} more like it" if len(e["notes"]) > 1 else "")
+        one = e["count"] == 1
+        flag(f"documents_no_rule:{shape}", f"{st}: {e['count']} document{'' if one else 's'} with the note {notes} in "
+             f"{len(e['bills'])} bill{'s' if len(e['bills']) != 1 else ''} (e.g. {', '.join(e['bills'][:3])}) "
+             f"match{'es' if one else ''} no document rule in states.json: {'it has' if one else 'they have'} no line")
+    rest = list(no_rule.values())[NO_RULE_FLAGS:]
+    if rest:  # named here, not only in checks.json: extract's run deletes that file
+        named = "; ".join(f"{e['notes'][0]!r} ({e['count']}, e.g. {e['bills'][0]})" for e in rest[:NO_RULE_NAMED])
+        flag("documents_no_rule_more", f"{st}: {len(rest)} more document notes match no document rule in states.json, "
+             f"so their documents have no line: {named}"
+             + (f"; and {len(rest) - NO_RULE_NAMED} more" if len(rest) > NO_RULE_NAMED else ""))
     n_problems = sum(len(x) for x in problems.values())
     return {
         "state": st, "session": sess,
@@ -262,8 +301,41 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
                                       "examples": sorted(r["bills"])[:5]} for r in reps[:50]],
                            "expected": [{"pattern": p, **e} for p, e in expected.items()]},
         "tried_failed_reasons": {s: dict(c.most_common()) for s, c in sorted(tf_reasons.items())},
+        "documents_no_rule": {shape: {"count": e["count"], "notes": e["notes"][:5], "bills": len(e["bills"]),
+                                      "first": e["bills"][:20]} for shape, e in no_rule.items()},
         "flags": flags,
+        "flag_kinds": flag_kinds,
     }
+
+
+NO_RULE_FLAGS = 5  # notes flagged one by one; the rest in one flag naming up to NO_RULE_NAMED (all in documents_no_rule)
+NO_RULE_NAMED = 20
+
+
+def documents_no_rule(cfg, bills_dir, bills):
+    """{the note with its digits as '#': {count, notes, bills}} of the documents in these bills' metadata.json whose
+    note matches no document rule, most documents first; {} for a state with no settings (its documents make its
+    status lines 'unsure'). Matched as build.py matches them (first_match: re.search on the note)."""
+    if not cfg:
+        return {}
+    rules = cfg.get("document_sources", [])
+    found = collections.defaultdict(lambda: {"count": 0, "notes": [], "bills": []})
+    for b in bills:
+        p = f"{bills_dir}/{b}/metadata.json"
+        if not os.path.exists(p):
+            continue
+        with open(p, encoding="utf-8") as f:
+            docs = json.load(f).get("documents") or []
+        for d in docs:
+            note = d.get("note", "")
+            if not any(re.search(r["match"], note or "") for r in rules):
+                e = found[re.sub(r"\d+", "#", note)]
+                e["count"] += 1
+                if note not in e["notes"]:
+                    e["notes"].append(note)
+                if b not in e["bills"]:
+                    e["bills"].append(b)
+    return dict(sorted(found.items(), key=lambda x: (-x[1]["count"], x[0])))
 
 
 def summary(r):

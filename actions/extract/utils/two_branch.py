@@ -59,6 +59,7 @@ Every CHECKPOINT_SECONDS (the old background loop's 30 minutes) the flush is fol
 pushes `files` before main and main only if `files` went through. The action's last step runs save.sh once more.
 """
 import collections
+import datetime
 import hashlib
 import json
 import os
@@ -86,6 +87,21 @@ REBUILD_FAILED_KEY = "substance_rebuild_failed"  # ...and the token a rebuild of
 # text_extraction_from_content_update of a bill whose rebuild found versions it doesn't hold: the next normal extract
 # fetches them (text_extraction.should_skip_bill_for_text_extraction)
 VERSIONS_NOT_HELD = "versions-not-held"
+# The builder's check flags (check.py: documents no rule matches, texts mostly unread, braces...): each is a
+# ::warning:: in the log, and kept here for FLAG_NIGHTS nights, beside format's .windycivi/errors files. Nothing
+# reads this file yet: it is there for a reader (the daily digest could, as it reads vote_key_changes.json). A
+# night has one entry per note no document rule matches, its counts added up over the night's batches, and one per
+# other flag kind (check.py's flag_kinds); the file is removed when no entry is left in it.
+FLAGS_FILE = Path(".windycivi/errors/substance_flags.json")
+FLAG_NIGHTS = 7
+
+
+def workflow_escape(text: str) -> str:
+    """A ::warning:: message as GitHub reads it: '%', CR and LF escaped, so a flag quoting outside text (a link)
+    can't end the message and start a workflow command of its own."""
+    return str(text).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files a flush has stamped, until it ends
 CONTROL_TRIES = 3  # a bill's rebuild failed: this many other bills failing too is the builder, not the bill
 # At most this many bills marked substance_rebuild_failed under one token, this run and earlier ones together. More
@@ -192,6 +208,7 @@ class TwoBranch:
         self.last_built = {}  # (state, session) -> the last bill built this run: the first choice of control bill
         self.control_failed = set()  # control bills the builder failed on this run: not tried as controls again
         self.marks = collections.Counter()  # token -> bills marked substance_rebuild_failed under it (earlier runs too)
+        self.flags = []  # (state, session, checks.json) of this run's committed builds, not yet in FLAGS_FILE
 
     def rel(self, metadata_file: Path) -> str:
         bill = Path(metadata_file).parent.resolve().relative_to(self.workspace).as_posix()
@@ -346,7 +363,7 @@ class TwoBranch:
                 root = Path(tmp) / "files"
                 self.view.materialize(control, root)
                 try:
-                    self.build(Path(tmp), st, sess, [name], files_root=root)
+                    self.build(Path(tmp), st, sess, [name], files_root=root, control=True)
                 except BuildFailed as c:
                     self.control_failed.add(control)
                     tried.append(name)
@@ -390,9 +407,10 @@ class TwoBranch:
             if stamp is not None:
                 stamp()
             self.record_token(self.workspace / bill / "metadata.json")
+        checks = []  # kept only once the batch is committed: a batch built again bill by bill isn't counted twice
         with tempfile.TemporaryDirectory() as out:
             for (st, sess), names in groups.items():
-                self.build(Path(out), st, sess, names)
+                checks += self.build(Path(out), st, sess, names)
             commit = self.view.commit(
                 f"Extract: originals and texts for {len(self.touched)} bill(s)\n\n{self.made_by or ''}".rstrip() + "\n",
                 readme=self.readme() if self.view.pending and not self.view.tip else None)
@@ -402,8 +420,11 @@ class TwoBranch:
                     src = Path(out) / f"{st}-{sess}" / st / sess / name / "substance.jsonl"
                     shutil.copyfile(src, self.workspace / f"country:us/state:{st}/sessions/{sess}/bills/{name}" / "substance.jsonl")
             self.counts["substance_written"] += len(self.touched)
+        self.flags += checks
+        self.save_flags()
 
-    def build(self, out: Path, st: str, sess: str, names: List[str], files_root: Optional[Path] = None):
+    def build(self, out: Path, st: str, sess: str, names: List[str], files_root: Optional[Path] = None,
+              control: bool = False):
         bills = out / f"{st}-{sess}.bills"
         bills.write_text("".join(f"{n}\n" for n in names), encoding="utf-8")
         cmd = [BUILDER_PYTHON, "-I", str(SUBSTANCE / "build.py"), st, "--repo", str(self.workspace),
@@ -420,6 +441,71 @@ class TwoBranch:
         if r.returncode:
             raise BuildFailed(f"the substance builder failed for {st} {sess} ({len(names)} bills); nothing of these "
                              f"bills was committed: {r.stderr.strip()[-3000:]}")
+        if control:  # a control build's bill isn't committed: its flags aren't this run's news
+            return []
+        try:
+            checks = json.loads((out / f"{st}-{sess}" / f"{st}.checks.json").read_text(encoding="utf-8"))
+            flags = checks.get("flags") or []
+        except (OSError, ValueError, AttributeError) as e:
+            print(f"::warning::substance {st} {sess}: the builder's checks.json didn't read ({type(e).__name__}), so its "
+                  f"flags aren't kept")
+            return []
+        for f in flags:
+            print(f"::warning::{workflow_escape(f'substance {st} {sess}: {f}')}")
+        return [(st, sess, checks)]
+
+    def save_flags(self, now: Optional[datetime.datetime] = None):
+        """This run's committed builds' flags into FLAGS_FILE in the workspace (saved with main by save.sh), with the
+        last FLAG_NIGHTS nights' entries, one per night, state, session and:
+        - note no document rule matches (check.py's documents_no_rule, digits as '#'): {night (UTC date), state,
+          session, documents_no_rule, count, bills, notes, examples}. count and bills are added up over the night's
+          batches (a bill built again in a second run that night counts again); notes and examples, up to 5 each;
+        - other flag kind (check.py's flag_kinds): {night, state, session, kind, flag, batches}: flag is the first
+          batch's text, batches how many batches flagged it.
+        Called after each batch and at the end of the run, so old nights go when nothing is built too. The file is
+        removed when it would be empty."""
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        path = self.workspace / FLAGS_FILE
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+            if not isinstance(entries, list):
+                raise ValueError("not a list")
+        except (OSError, ValueError) as e:
+            print(f"::warning::{FLAGS_FILE} didn't read ({e}); written again from this run's flags")
+            entries = []
+        night = now.strftime("%Y-%m-%d")
+        oldest = (now - datetime.timedelta(days=FLAG_NIGHTS)).strftime("%Y-%m-%d")
+        key = lambda e: (e.get("night"), e.get("state"), e.get("session"),
+                         ("documents_no_rule", e["documents_no_rule"]) if "documents_no_rule" in e else e.get("kind"))
+        kept = [e for e in entries if isinstance(e, dict) and str(e.get("night") or "") > oldest]
+        before = json.dumps(entries)  # kept's entries are added to in place below
+        at = {key(e): e for e in kept}
+        for st, sess, checks in self.flags:
+            for shape, n in (checks.get("documents_no_rule") or {}).items():
+                e = {"night": night, "state": st, "session": sess, "documents_no_rule": shape}
+                e = at.setdefault(key(e), {**e, "count": 0, "bills": 0, "notes": [], "examples": []})
+                e["count"] += n.get("count", 0)
+                e["bills"] += n.get("bills", 0)
+                e["notes"] = (e["notes"] + [x for x in n.get("notes") or [] if x not in e["notes"]])[:5]
+                e["examples"] = (e["examples"] + [x for x in n.get("first") or [] if x not in e["examples"]])[:5]
+            flags = checks.get("flags") or []
+            kinds = checks.get("flag_kinds") or [re.sub(r"\d+", "#", str(f)) for f in flags]
+            for f, kind in zip(flags, kinds):
+                if str(kind).startswith("documents_no_rule"):  # in the added-up entries above
+                    continue
+                e = {"night": night, "state": st, "session": sess, "kind": kind}
+                at.setdefault(key(e), {**e, "flag": str(f), "batches": 0})["batches"] += 1
+        self.flags = []
+        kept = list(at.values())
+        if json.dumps(kept) == before and path.exists():
+            return
+        if not kept:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(kept, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(path)
 
     def readme(self) -> bytes:
         """The new refs/govbot/files's README: lean's text, titled from main's README, named from origin."""
@@ -451,3 +537,4 @@ class TwoBranch:
     def finish(self):
         """The end of extract's loop: everything handled is built and committed (the action's last step saves)."""
         self.flush()
+        self.save_flags()  # a run that built nothing still lets FLAGS_FILE's old nights go

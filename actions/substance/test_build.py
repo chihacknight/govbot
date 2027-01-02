@@ -4,7 +4,7 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 
     cd actions/substance && python3 test_build.py      (needs jsonschema)
 """
-import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
+import csv, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest, warnings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -402,6 +402,133 @@ class AnyRepo(RepoCase):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stderr.strip(), f"tx: the repo holds 2 sessions (891, {TX_CHECKED}): give --session")
 
+    def test_no_source_map_text_prints_a_brace(self):
+        """Substance's reviews of #713 (TN, OH) and #721 (WA, DE): a best_source with {bill} in it is printed as it
+        is, since the builder fills no placeholders. Every jurisdiction's where_to_get_it and status-line notes,
+        rendered from the real states.json and source_map.csv, hold no '{' or '}' but the ones known_braces.json
+        lists word for word. A listed one no longer printed as listed (its row was fixed) is only a warning, so a
+        PR that fixes a row never turns main red (review of #724, 1)."""
+        b = builder()
+        states = json.load(open(f"{HERE}/states.json"))
+        with open(f"{HERE}/known_braces.json", encoding="utf-8") as f:
+            known = json.load(f)
+        with open(f"{HERE}/source_map.csv", encoding="utf-8") as f:
+            all_rows = list(csv.DictReader(f))
+        self.assertEqual(set(known) - {"_about"}, set(b.BRACE_FIELDS))
+        jurisdictions = {r["state"] for r in all_rows} | {st for st in states if not st.startswith("_")}
+        stale = []
+        for st in sorted(jurisdictions):
+            rows = {r["source"]: r for r in all_rows if r["state"] == st}
+            for s in b.SOURCES:
+                rows.setdefault(s, {"state": st, "source": s})
+            cfg = sessions.settings_from(states, st)
+            self.assertEqual(b.printed_braces(st, rows, cfg), [], f"{st}: write the real address or plain words")
+            printed = {(f, s): t for f, s, t in b.printed_braces(st, rows, cfg, known={})}
+            stale += [f"{field} {st} {s}" for field in b.BRACE_FIELDS for s, text in known[field].get(st, {}).items()
+                      if printed.get((field, s)) != text]
+        if stale:
+            warnings.warn(f"known_braces.json: {len(stale)} entries no longer printed as listed (remove them): "
+                          + ", ".join(stale))
+
+    def test_printed_braces_on_made_up_rows(self):
+        b = builder()
+        tmpl = "https://example.org/bill?b={bill}"
+        rows = {s: {"state": "xx", "source": s} for s in b.SOURCES}
+        no = {"exists": "yes", "read_from": "html", "collected_now": "no", "best_source": tmpl}
+        w = lambda *srcs: [("where_to_get_it", s, tmpl) for s in srcs]
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": no}, {}, known={}), w("fiscal_note"))
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": {**no, "best_source": "a stray }"}}, {}, known={}),
+                         [("where_to_get_it", "fiscal_note", "a stray }")])
+        yes = {**no, "collected_now": "yes"}  # none_for_this_bill: the best_source isn't printed
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": yes}, {}, known={}), [])
+        quirk = {**yes, "state_quirk": "files at /docs/{id}.pdf"}  # the note is printed, as the status line's note
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": quirk}, {}, known={}),
+                         [("state_note", "fiscal_note", "files at /docs/{id}.pdf")])
+        cut = {"cut_from_text": [{"source": "state_summary", "items_source": "state_statutes", "versions": ".",
+                                  "start": "a", "end": "b", "label": "x"}]}
+        got = b.printed_braces("xx", {**rows, "state_summary": {**yes, "source": "state_summary"},
+                                      "state_statutes": {**yes, "source": "state_statutes"}}, cut, known={})
+        self.assertEqual(got, w("state_statutes", "state_summary"))  # rule_found_nothing prints it
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": no}, {},
+                                          known={"where_to_get_it": {"fiscal_note": tmpl}}), [])
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": no}, {},
+                                          known={"where_to_get_it": {"fiscal_note": tmpl + " (e.g. HB1)"}}), w("fiscal_note"))
+
+    def test_a_run_flags_a_brace_and_builds(self):
+        """Review of #724, should-fix 1: at run time a brace is a check flag, not a stop: the data is right, and
+        extract's nightly run of the jurisdiction goes on. CI's test above is the gate."""
+        make_bill(self.repo, "tx", TX_CHECKED, "HB1")
+        commit_all(self.repo)
+        here = f"{self.tmp.name}/map"
+        os.makedirs(here)
+        shutil.copy(f"{HERE}/known_braces.json", here)
+        with open(f"{HERE}/source_map.csv", encoding="utf-8") as f, open(f"{here}/source_map.csv", "w", encoding="utf-8") as g:
+            for row in f:  # tx fiscal notes not collected, to be had at a URL template
+                g.write("tx,fiscal_note,yes,fiscal_office,html,most,no,,https://example.org/fn?bill={bill},no,\n"
+                        if row.startswith("tx,fiscal_note,") else row)
+        code = ("import sys; sys.path.insert(0, %r); sys.argv = [%r, 'tx', '--repo', %r, '--out', %r]; import build; "
+                "build.HERE = %r; build.main()" % (HERE, f"{HERE}/build.py", self.repo, self.out, here))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{self.out}/tx.checks.json") as f:
+            c = json.load(f)
+        self.assertTrue(c["ok"])
+        self.assertIn("tx fiscal_note: the source map's where_to_get_it prints a literal brace (the builder fills no "
+                      "placeholders): 'https://example.org/fn?bill={bill}'", c["flags"])
+        fn = [l for l in self.lines("tx", TX_CHECKED, "HB1") if l["source"] == "fiscal_note"]
+        self.assertEqual([l["where_to_get_it"] for l in fn], ["https://example.org/fn?bill={bill}"])
+
+    def test_a_document_no_rule_matches_is_flagged_with_its_bills(self):
+        """With settings, a document whose note no document rule matches has no line, and its source can say
+        none_for_this_bill: check.py flags it by note, naming the bills. A rule that skips is a match; a state
+        with no settings isn't flagged (its documents make its status lines 'unsure'); versions always get a line."""
+        made_up(self.repo, "tx", TX_CHECKED, "HB1", documents=("Fiscal Note (Introduced)", "Bill Stage Summary", "Bill Stage Summary"))
+        made_up(self.repo, "tx", TX_CHECKED, "HB2", documents=("Bill Stage Summary",),
+                versions=["Introduced", "Some Stage Nobody Named"])
+        made_up(self.repo, "tx", TX_CHECKED, "HB3", documents=("Analysis (Introduced)",))
+        made_up(self.repo, "tx", TX_CHECKED, "AM1030246", documents=("AM1030246",))  # IL's appointments: one shape
+        made_up(self.repo, "tx", TX_CHECKED, "AM1030332", documents=("AM1030332",))
+        made_up(self.repo, "tx", TX_CHECKED, "HB4", documents=("A Lonely Note",) + tuple(f"Kind {x}" for x in "ABCDEF"))
+        made_up(self.repo, "fl", "2025", "HB1", documents=("Anything",))
+        commit_all(self.repo)
+        r = self.build("tx")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # a flag, not a failure
+        c = json.load(open(f"{self.out}/tx.checks.json"))
+        self.assertTrue(c["ok"])
+        self.assertEqual(list(c["documents_no_rule"])[:3], ["Bill Stage Summary", "AM#", "A Lonely Note"])  # most first
+        self.assertEqual(c["documents_no_rule"]["AM#"], {"count": 2, "notes": ["AM1030246", "AM1030332"], "bills": 2,
+                                                         "first": ["AM1030246", "AM1030332"]})
+        self.assertEqual(c["documents_no_rule"]["Bill Stage Summary"],
+                         {"count": 3, "notes": ["Bill Stage Summary"], "bills": 2, "first": ["HB1", "HB2"]})
+        self.assertIn("tx: 1 document with the note 'A Lonely Note' in 1 bill (e.g. HB4) matches no document rule in "
+                      "states.json: it has no line", c["flags"])
+        # past 5 notes, the rest are named in the flag itself (extract's run deletes checks.json)
+        self.assertIn("tx: 4 more document notes match no document rule in states.json, so their documents have no "
+                      "line: 'Kind C' (1, e.g. HB4); 'Kind D' (1, e.g. HB4); 'Kind E' (1, e.g. HB4); 'Kind F' (1, e.g. HB4)",
+                      c["flags"])
+        self.assertIn("tx: 3 documents with the note 'Bill Stage Summary' in 2 bills (e.g. HB1, HB2) match no document "
+                      "rule in states.json: they have no line", c["flags"])
+        self.assertIn("tx: 2 documents with the note 'AM1030246' and 1 more like it in 2 bills (e.g. AM1030246, AM1030332) "
+                      "match no document rule in states.json: they have no line", c["flags"])
+        self.assertIn("FLAG: tx: 3 documents with the note 'Bill Stage Summary'", r.stdout)
+        # each flag's kind, without its counts or examples: what extract keeps a night by
+        self.assertEqual(len(c["flag_kinds"]), len(c["flags"]))
+        self.assertEqual([k for k in c["flag_kinds"] if k.startswith("documents_no_rule")],
+                         ["documents_no_rule:Bill Stage Summary", "documents_no_rule:AM#", "documents_no_rule:A Lonely Note",
+                          "documents_no_rule:Kind A", "documents_no_rule:Kind B", "documents_no_rule_more"])
+        hb2 = self.lines("tx", TX_CHECKED, "HB2")
+        self.assertEqual(len([l for l in hb2 if l["source"] in ("state_text", "pdf_text") and l["version"]]), 2)
+        skip = {"document_sources": [{"match": "^Bill Stage", "skip": True}]}
+        import check
+        self.assertEqual(check.documents_no_rule(skip, f"{self.repo}/country:us/state:tx/sessions/{TX_CHECKED}/bills",
+                                                 ["HB1", "HB2", "HB3"]),
+                         {"Analysis (Introduced)": {"count": 1, "notes": ["Analysis (Introduced)"], "bills": ["HB3"]},
+                          "Fiscal Note (Introduced)": {"count": 1, "notes": ["Fiscal Note (Introduced)"], "bills": ["HB1"]}})
+        self.assertEqual(check.documents_no_rule({}, f"{self.repo}/country:us/state:tx/sessions/{TX_CHECKED}/bills", ["HB1"]), {})
+        r = self.build("fl", out=f"{self.tmp.name}/fl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.load(open(f"{self.tmp.name}/fl/fl.checks.json"))["documents_no_rule"], {})
+
     def test_a_session_other_than_the_one_checked(self):
         make_bill(self.repo, "tx", "891", "HB1")
         commit_all(self.repo)
@@ -569,6 +696,24 @@ class NewRepoSettings(unittest.TestCase):
         c = json.load(open(f"{self.out}/vt.checks.json"))
         self.assertFalse([f for f in c["flags"] if "the same text in" in f], c["flags"])
         self.assertEqual([(e["groups"], e["bills"]) for e in c["repeated_texts"]["expected"]], [(1, 5)])
+
+    def test_repeated_texts_past_five_are_named_in_their_flag(self):
+        """Review of #727 at 11a243a, 5: the flag for the texts past the first five named checks.json's
+        repeated_texts, which extract's run deletes: it names them itself."""
+        words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]
+        for w in words:
+            for n in range(1, 6):
+                made_up(self.repo, "vt", "2025-2026", f"JRS{w}{n}", versions=["As Introduced"],
+                        texts={"As Introduced": f"A made-up resolution about {w}, the same in every bill of its kind. " * 3})
+        commit_all(self.repo)
+        self.assertEqual(self.build("vt").returncode, 0)
+        c = json.load(open(f"{self.out}/vt.checks.json"))
+        more = [f for f in c["flags"] if "more text" in f]
+        self.assertEqual(len(more), 1, c["flags"])
+        self.assertNotIn("see repeated_texts", more[0])
+        self.assertRegex(more[0], r"^vt: 1 more text repeated in 5\+ bills: 'A made-up resolution about \w+, [^']*' "
+                                  r"\(5 bills\)$")
+        self.assertEqual(c["flag_kinds"][c["flags"].index(more[0])], "repeated_texts_more")
 
     def test_ga_long_title_code_titles_and_versions_sorted(self):
         ls, by = self.run_one(
@@ -924,6 +1069,258 @@ class ForExtract(unittest.TestCase):
         self.assertEqual([(l["status"], l["text"]) for l in ls if l["source"] == "state_summary"], [("have", "A new synopsis.")])
         stats = json.load(open(f"{self.tmp.name}/il-out3/il.stats.json"))
         self.assertEqual(stats["carried_over_superseded"], ["il~104th~HB1 state_summary:earlier:0"])
+
+
+WA_REPORT = "http://lawfilesext.leg.wa.gov/Biennium/2025-26/Htm/Bill%20Reports/House/"
+html_link = lambda url: {"url": url, "media_type": "text/html"}
+
+
+class EachLink(RepoCase):
+    """each_link on a document rule (Substance's review of #721, 1): WA's "Report" lists the analysis before the
+    hearing and each committee's report under one note, DE's "Fiscal Note" sometimes two notes. Without it a document
+    is one line, for its first link."""
+    RULES = [{"match": "^Report$", "source": "state_summary", "label_note": "a bill report"},
+             {"match": "^Fiscal Note$", "source": "fiscal_note"}]
+
+    def states(self, each_link):
+        rules = [dict(r, each_link=True) if each_link else r for r in self.RULES]
+        return {"wa": {"checked_on": "2025-2026", "document_sources": rules}}
+
+    def build_with(self, states, *more, out=None):
+        code = ("import runpy, sys; sys.path.insert(0, %r); import sessions; S = %r; "
+                "sessions.settings = lambda st: sessions.settings_from(S, st); "
+                "sys.argv = [%r, 'wa', '--repo', %r, '--out', %r] + %r; runpy.run_path(sys.argv[0], run_name='__main__')"
+                % (HERE, states, f"{HERE}/build.py", self.repo, out or self.out, list(more)))
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+
+    def bill(self, name, documents):
+        make_bill(self.repo, "wa", "2025-2026", name)
+        p = f"{self.repo}/country:us/state:wa/sessions/2025-2026/bills/{name}/metadata.json"
+        md = json.load(open(p))
+        md["documents"] = documents
+        write(p, json.dumps(md))
+
+    def docs(self, ls):
+        return [l for l in ls if l["source"] in ("state_summary", "fiscal_note") and l["id"] != f"{l['source']}:status"]
+
+    def test_one_line_per_link_and_single_links_unchanged(self):
+        reports = [html_link(WA_REPORT + f) for f in ("1195%20HBA%20HOUS%2025.htm", "1195%20HBR%20APP%2025.htm",
+                                                      "1195%20HBR%20HOUS%2025.htm")]
+        de = [pdf(f"https://legis.delaware.gov/json/BillDetail/GetPdfDocument?fileAttachmentId={n}") for n in (656574, 656575)]
+        self.bill("HB1195", [{"note": "Report", "date": "", "links": reports}, {"note": "Fiscal Note", "date": "", "links": de}])
+        self.bill("HB1001", [{"note": "Report", "date": "", "links": [html_link(WA_REPORT + "1001%20HBA%20HOUS%2025.htm")]},
+                             {"note": "Fiscal Note", "date": "", "links": de[:1]}])
+        commit_all(self.repo)
+        before, after = f"{self.tmp.name}/before", f"{self.tmp.name}/after"
+        for out, on in ((before, False), (after, True)):
+            r = self.build_with(self.states(on), out=out)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(json.load(open(f"{out}/wa.checks.json"))["ok"])
+        old, new = self.docs(self.lines("wa", "2025-2026", "HB1195", out=before)), self.docs(self.lines("wa", "2025-2026", "HB1195", out=after))
+        # today: one line per document, for its first link; the other links get no line
+        self.assertEqual([(l["id"], l["label"]) for l in old],
+                         [(f"state_summary:url:{reports[0]['url']}", "Report"), (f"fiscal_note:url:{de[0]['url']}", "Fiscal Note")])
+        # each_link: a line per link, each with its own id and link, labelled by its file name (DE's names are all
+        # "GetPdfDocument": by their query instead)
+        self.assertEqual([(l["id"], l["link"], l["label"], l["status"]) for l in new],
+                         [(f"state_summary:url:{x['url']}", x["url"], f"Report ({n})", "link_only") for x, n in
+                          zip(reports, ("1195 HBA HOUS 25.htm", "1195 HBR APP 25.htm", "1195 HBR HOUS 25.htm"))]
+                         + [(f"fiscal_note:url:{x['url']}", x["url"], f"Fiscal Note (fileAttachmentId={n})", "link_only")
+                            for x, n in zip(de, (656574, 656575))])
+        self.assertTrue(all(l["state_note"] == "a bill report" for l in new[:3]))
+        self.assertEqual(new[0]["where_to_get_it"], old[0]["where_to_get_it"])
+        # a document with one link: byte for byte the same with each_link or without
+        with open(f"{before}/wa/2025-2026/HB1001/substance.jsonl", "rb") as f, \
+             open(f"{after}/wa/2025-2026/HB1001/substance.jsonl", "rb") as g:
+            self.assertEqual(f.read(), g.read())
+
+    def test_labels_stay_with_their_files_and_a_link_listed_twice_is_one(self):
+        """Review of #726, nits 1 and 2: reversing the links moves no label; the same URL twice is one file, whose line
+        says it was listed again, and the other files keep their names."""
+        a, b = (html_link(WA_REPORT + f) for f in ("5%20HBA%20HOUS%2025.htm", "5%20HBR%20APP%2025.htm"))
+        de = [pdf(f"https://legis.delaware.gov/json/BillDetail/GetPdfDocument?fileAttachmentId={n}") for n in (1, 2)]
+        self.bill("HB5", [{"note": "Report", "date": "", "links": [a, a, b]},
+                          {"note": "Fiscal Note", "date": "", "links": de[::-1]}])
+        commit_all(self.repo)
+        r = self.build_with(self.states(True))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        new = self.docs(self.lines("wa", "2025-2026", "HB5"))
+        self.assertEqual([(l["link"], l["label"]) for l in new],
+                         [(a["url"], "Report (5 HBA HOUS 25.htm)"), (b["url"], "Report (5 HBR APP 25.htm)"),
+                          (de[1]["url"], "Fiscal Note (fileAttachmentId=2)"), (de[0]["url"], "Fiscal Note (fileAttachmentId=1)")])
+        self.assertEqual([l["state_note"] for l in new[:2]], ["a bill report; listed again", "a bill report"])
+
+    def test_a_carried_line_from_before_each_link_becomes_its_links_own(self):
+        """Review of #726, should-fix 1: fetched lines made with each_link off, rebuilt with it on and --carry-over
+        (extract's rebuild, no fetch record): link 1's carried line takes its new label and drops the other links
+        from other_formats, since they have lines of their own now. A second such run changes nothing."""
+        links = [html_link(WA_REPORT + f) for f in ("7%20HBA%20HOUS%2025.htm", "7%20HBR%20APP%2025.htm")]
+        self.bill("HB7", [{"note": "Report", "date": "", "links": links}])
+        commit_all(self.repo)
+        fetch = f"{self.tmp.name}/fetched"
+        os.makedirs(f"{fetch}/blobs")
+        body = b"<html><body><p>The analysis before the hearing, in its own words.</p></body></html>"
+        sha = hashlib.sha256(body).hexdigest()
+        write(f"{fetch}/blobs/{sha}", body)
+        write(f"{fetch}/wa.jsonl", json.dumps({"bill_dir": "country:us/state:wa/sessions/2025-2026/bills/HB7",
+                                               "url": links[0]["url"], "at": "2026-12-08T04:00:00Z", "http": None,
+                                               "content_type": "text/html", "outcome": "ok", "sha256": sha,
+                                               "bytes": len(body)}) + "\n")
+        out1 = f"{self.tmp.name}/out1"
+        r = self.build_with(self.states(False), "--documents", f"{fetch}/wa.jsonl", out=out1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        bill = f"{self.repo}/country:us/state:wa/sessions/2025-2026/bills/HB7"
+        for x in json.load(open(f"{out1}/wa.documents.json"))["files"]:  # as after the commit: the document held
+            os.makedirs(os.path.dirname(f"{self.repo}/{x['path']}"), exist_ok=True)
+            shutil.copy(f"{fetch}/blobs/{x['blob']}", f"{self.repo}/{x['path']}")
+        shutil.copy(f"{out1}/wa/2025-2026/HB7/substance.jsonl", f"{bill}/substance.jsonl")
+        old = self.docs(self.lines("wa", "2025-2026", "HB7", out=out1))
+        self.assertEqual([(l["label"], len(l["original"]["other_formats"])) for l in old], [("Report", 1)])
+        git(self.repo, "add", "-A")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "lines")
+        out2, out3 = f"{self.tmp.name}/out2", f"{self.tmp.name}/out3"
+        r = self.build_with(self.states(True), "--carry-over", out=out2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{out2}/wa.checks.json"))["ok"])
+        new = self.docs(self.lines("wa", "2025-2026", "HB7", out=out2))
+        self.assertEqual([(l["id"], l["status"], l["label"], (l["original"] or {}).get("other_formats")) for l in new],
+                         [(old[0]["id"], "have", "Report (7 HBA HOUS 25.htm)", []),
+                          (f"state_summary:url:{links[1]['url']}", "link_only", "Report (7 HBR APP 25.htm)", None)])
+        self.assertEqual({k: v for k, v in new[0].items() if k not in ("label", "original", "made_by")},
+                         {k: v for k, v in old[0].items() if k not in ("label", "original", "made_by")})
+        shutil.copy(f"{out2}/wa/2025-2026/HB7/substance.jsonl", f"{bill}/substance.jsonl")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qam", "split")
+        r = self.build_with(self.states(True), "--carry-over", out=out3)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{out2}/wa/2025-2026/HB7/substance.jsonl", "rb") as f, open(f"{out3}/wa/2025-2026/HB7/substance.jsonl", "rb") as g:
+            self.assertEqual(f.read(), g.read())
+
+    def fetched(self, bill, bodies):
+        """The archive fetch's record: {url: body} fetched ok for the bill. Returns the record's path."""
+        fetch = f"{self.tmp.name}/fetched"
+        os.makedirs(f"{fetch}/blobs", exist_ok=True)
+        recs = []
+        for url, body in bodies.items():
+            sha = hashlib.sha256(body).hexdigest()
+            write(f"{fetch}/blobs/{sha}", body)
+            recs.append(json.dumps({"bill_dir": f"country:us/state:wa/sessions/2025-2026/bills/{bill}", "url": url,
+                                    "at": "2026-12-08T04:00:00Z", "http": None, "content_type": "text/html",
+                                    "outcome": "ok", "sha256": sha, "bytes": len(body)}))
+        write(f"{fetch}/wa.jsonl", "\n".join(recs) + "\n")
+        return f"{fetch}/wa.jsonl"
+
+    def keep(self, bill, out):
+        """As after the commit: the run's documents held in the repo, its lines the bill's current file."""
+        d = f"{self.repo}/country:us/state:wa/sessions/2025-2026/bills/{bill}"
+        with open(f"{out}/wa.documents.json") as f:
+            files = json.load(f)["files"]
+        for x in files:
+            os.makedirs(os.path.dirname(f"{self.repo}/{x['path']}"), exist_ok=True)
+            shutil.copy(f"{self.tmp.name}/fetched/blobs/{x['blob']}", f"{self.repo}/{x['path']}")
+        shutil.copy(f"{out}/wa/2025-2026/{bill}/substance.jsonl", f"{d}/substance.jsonl")
+        git(self.repo, "add", "-A")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "lines")
+
+    def test_a_carried_file_listed_under_another_note_keeps_its_label(self):
+        """Sartaj's review of #726, nit 1: one file listed under "Report" and "Fiscal Note". A --carry-over run with
+        each_link splits only the Report rule's line; the fiscal note's line keeps its own label."""
+        a, b = (html_link(WA_REPORT + f) for f in ("9%20HBA.htm", "9%20HBR.htm"))
+        self.bill("HB9", [{"note": "Report", "date": "", "links": [a, b]}, {"note": "Fiscal Note", "date": "", "links": [b]}])
+        commit_all(self.repo)
+        rec = self.fetched("HB9", {b["url"]: b"<html><body><p>The committee's report, with its fiscal note.</p></body></html>"})
+        out1, out2 = f"{self.tmp.name}/out1", f"{self.tmp.name}/out2"
+        r = self.build_with(self.states(False), "--documents", rec, out=out1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.keep("HB9", out1)
+        r = self.build_with(self.states(True), "--carry-over", out=out2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = {(l["source"], l["status"], l["label"]) for l in self.docs(self.lines("wa", "2025-2026", "HB9", out=out2))}
+        self.assertEqual(got, {("state_summary", "link_only", "Report (9 HBA.htm)"), ("state_summary", "have", "Report (9 HBR.htm)"),
+                               ("fiscal_note", "have", "Fiscal Note")})
+
+    def test_two_links_to_the_same_bytes_stay_one_line_on_carry_over(self):
+        """Sartaj's review of #726, nit 2: the fetch merged two links with the same bytes into one line ("listed
+        again ..., at <link>"); the next --carry-over run gives the second link no false link_only line."""
+        a, b = (html_link(WA_REPORT + f) for f in ("8%20HBA.htm", "8%20HBR.htm"))
+        self.bill("HB8", [{"note": "Report", "date": "", "links": [a, b]}])
+        commit_all(self.repo)
+        body = b"<html><body><p>One report, posted at two addresses.</p></body></html>"
+        rec = self.fetched("HB8", {a["url"]: body, b["url"]: body})
+        out1, out2 = f"{self.tmp.name}/out1", f"{self.tmp.name}/out2"
+        r = self.build_with(self.states(True), "--documents", rec, out=out1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        first = self.docs(self.lines("wa", "2025-2026", "HB8", out=out1))
+        self.assertEqual([(l["status"], l["state_note"]) for l in first],
+                         [("have", f"a bill report; listed again as 'Report (8 HBR.htm)', at {b['url']}")])
+        self.keep("HB8", out1)
+        r = self.build_with(self.states(True), "--carry-over", out=out2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{out1}/wa/2025-2026/HB8/substance.jsonl", "rb") as f, open(f"{out2}/wa/2025-2026/HB8/substance.jsonl", "rb") as g:
+            self.assertEqual(f.read(), g.read())
+
+    def test_a_held_link_points_at_its_own_original(self):
+        """With the archive fetch's record: each fetched link is its own original with its own text and no other
+        formats; a link the fetch didn't get stays link only. Without each_link the first fetched link is the line
+        and the others its other_formats."""
+        links = [html_link(WA_REPORT + f) for f in ("9%20HBA%20HOUS%2025.htm", "9%20HBR%20APP%2025.htm", "9%20HBR%20HOUS%2025.htm")]
+        self.bill("HB9", [{"note": "Report", "date": "", "links": links}])
+        commit_all(self.repo)
+        fetch = f"{self.tmp.name}/fetched"
+        os.makedirs(f"{fetch}/blobs")
+        recs, shas = [], []
+        for lk, words in zip(links[:2], ("The analysis before the hearing, in its own words.", "The Appropriations committee's report.")):
+            body = f"<html><body><p>{words}</p></body></html>".encode()
+            sha = hashlib.sha256(body).hexdigest()
+            shas.append(sha)
+            write(f"{fetch}/blobs/{sha}", body)
+            recs.append(json.dumps({"bill_dir": "country:us/state:wa/sessions/2025-2026/bills/HB9", "url": lk["url"],
+                                    "at": "2026-12-08T04:00:00Z", "http": None, "content_type": "text/html",
+                                    "outcome": "ok", "sha256": sha, "bytes": len(body)}))
+        write(f"{fetch}/wa.jsonl", "\n".join(recs) + "\n")
+        before, after = f"{self.tmp.name}/before", f"{self.tmp.name}/after"
+        for out, on in ((before, False), (after, True)):
+            r = self.build_with(self.states(on), "--documents", f"{fetch}/wa.jsonl", out=out)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue(json.load(open(f"{out}/wa.checks.json"))["ok"])
+        old = self.docs(self.lines("wa", "2025-2026", "HB9", out=before))
+        self.assertEqual([(l["status"], l["original"]["other_formats"]) for l in old],
+                         [("have", [{"media_type": "text/html", "url": x["url"]} for x in links[1:]])])
+        new = self.docs(self.lines("wa", "2025-2026", "HB9", out=after))
+        self.assertEqual([(l["id"], l["status"]) for l in new],
+                         [(f"state_summary:sha256:{shas[0]}", "have"), (f"state_summary:sha256:{shas[1]}", "have"),
+                          (f"state_summary:url:{links[2]['url']}", "link_only")])
+        held = new[:2]
+        self.assertEqual([l["original"]["source_url"] for l in held], [x["url"] for x in links[:2]])
+        self.assertEqual([l["original"]["other_formats"] for l in held], [[], []])
+        self.assertEqual(len({l["original"]["path"] for l in held}), 2)
+        self.assertIn("analysis before the hearing", held[0]["text"])
+        self.assertIn("Appropriations committee", held[1]["text"])
+        files = json.load(open(f"{after}/wa.documents.json"))["files"]
+        self.assertEqual(sorted((x["path"], x["blob"]) for x in files), sorted((l["original"]["path"], l["original"]["sha256"]) for l in held))
+
+    def test_each_link_is_checked(self):
+        rule = {"match": "^Report$", "source": "state_summary"}
+        sessions.settings_from({"wa": {"document_sources": [dict(rule, each_link=True)]}}, "wa")  # fine
+        sessions.settings_from({"wa": {"document_sources": [dict(rule, each_link=False)]}}, "wa")
+        bad = [({"document_sources": [dict(rule, each_link="yes")]}, "each_link is true or false"),
+               ({"document_sources": [dict(rule, each_link=1)]}, "each_link is true or false"),
+               ({"document_sources": [dict(rule, skip=True, each_link=True)]}, "on a rule that skips"),
+               ({"each_link": True, "document_sources": [rule]}, "not at each_link"),
+               ({"version_sources": [{"match": ".", "source": "state_text", "each_link": True}]}, "not at version_sources/0/each_link"),
+               ({"also_inside": [{"document_match": ".", "source": "sponsor_statement", "label": "x", "each_link": True}]},
+                "not at also_inside/0/each_link")]
+        for entry, says in bad:
+            with self.assertRaisesRegex(ValueError, "states.json wa: .*" + re.escape(says), msg=entry):
+                sessions.settings_from({"wa": entry}, "wa")
+        states = json.load(open(f"{HERE}/states.json"))
+        for st in states:  # the real file: every entry reads
+            if not st.startswith("_"):
+                sessions.settings_from(states, st)
+        self.bill("HB1", [])
+        commit_all(self.repo)
+        r = self.build_with({"wa": bad[0][0]})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stderr.strip(), "states.json wa: document_sources rule 1: each_link is true or false, not 'yes'")
 
 
 class BuiltRepoSettings(RepoCase):

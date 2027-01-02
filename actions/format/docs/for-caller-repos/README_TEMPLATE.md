@@ -205,6 +205,7 @@ Failed items are logged separately:
 - `.windycivi/errors/text_extraction_errors/parsing_errors/` – Documents that couldn't be parsed
 - `.windycivi/errors/text_extraction_errors/missing_files/` – Bills missing source files
 - `.windycivi/errors/missing_session/` – Bills without session information
+- `.windycivi/errors/substance_flags.json` – the substance builder's check flags for the last 7 nights (two-branch repos): documents whose note no document rule matches (so they have no line in `substance.jsonl`), texts mostly unread, and the like; one entry per night, session and note or kind, counts added up over the night; removed when none is left. Nothing reads it yet; its shape is in [DATA_STRUCTURES.md](https://github.com/chihacknight/govbot/blob/main/actions/format/docs/DATA_STRUCTURES.md)
 - `.extraction_unavailable.json` – every bill still marked unavailable (no text to be had: a dead link, no text layer, a placeholder page), rebuilt at each save from the marks in metadata.json (`_processing.text_extraction_unavailable`), which are the source; a mark older than the bill's last good extraction (`_processing.text_extraction_latest_update`) isn't listed; removed when none is current
 
 ### Data Quality Monitoring (`orphaned_placeholders_tracking.json`)
