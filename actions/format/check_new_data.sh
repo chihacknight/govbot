@@ -10,10 +10,16 @@
 # The newest commit touching _data/<st>/ is a complete scrape or not by scrape_complete.sh's rule (a
 # Scrape-Complete trailer, else its subject: an auto-save, "🔄 Auto-save in-progress scrape", means the scrape is
 # still running or ended without its final commit).
-# - A repo's FIRST load (no last-processed-sha yet) is held while that commit isn't complete, and the run stays
-#   green: formatting a partial scrape first would move the events watermark forward, and events older than it
-#   that come in later saves would be skipped for good (io_utils.py's event gate; usa-120). fl-2025 on 2027-01-01
-#   got 265 bills this way while its scrape was still running. The complete scrape's run formats it.
+# - A repo's FIRST load (no last-processed-sha yet, marker.sh) is held while that commit isn't complete, and the
+#   run stays green with a notice: formatting a partial scrape first would move the events watermark forward, and
+#   events older than it that come in later saves would be skipped for good (io_utils.py's event gate; usa-120).
+#   fl-2025 on 2027-01-01 got 265 bills this way while its scrape was still running. The complete scrape's run
+#   formats it.
+# - The hold lasts at most HOLD_HOURS (48: the longest scrape timeout is Ida's 42 h), counted from the oldest of
+#   the incomplete _data commits since the last complete one. After that the run goes RED and loads nothing: the
+#   scrape ended without its final commit (it failed or timed out after its auto-saves), or every night since the
+#   last complete one was refused, and someone has to start a scrape by hand. Red shows in the auditor and in
+#   Needs-you; a green hold doesn't.
 # - A later load that isn't complete goes ahead (the repo already has data; a partial night adds to it) but says
 #   so: a warning, a summary line, and SCRAPE_KIND=partial, which commit_and_push.sh writes to
 #   .windycivi/last-processed-scrape.json.
@@ -25,6 +31,10 @@ env_set() { echo "$1" >> "${GITHUB_ENV:-/dev/null}"; }
 summary() { echo "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 # shellcheck source=scrape_complete.sh
 source "$(dirname "${BASH_SOURCE[0]}")/scrape_complete.sh"
+# shellcheck source=marker.sh
+source "$(dirname "${BASH_SOURCE[0]}")/marker.sh"
+HOLD_HOURS=48
+NOW="${NOW_EPOCH:-$(date +%s)}"  # tests and the replay set NOW_EPOCH
 
 if [ "${SCRAPER_NO_DATA:-}" = "true" ]; then
   echo "ℹ️ No scraped data for ${STATE} yet (the clone step said so): nothing to format."
@@ -52,25 +62,62 @@ SCRAPE_COMMITTED_AT=$(git -C "$SCRAPER_DIR" log -1 --format="%cI" "$SCRAPER_DATA
 env_set "OSDF_FIRST_SEEN=${SCRAPE_COMMITTED_AT}"
 echo "🕒 Scrape committed at ${SCRAPE_COMMITTED_AT}"
 
-read -r COMPLETE SCRAPE_WHY <<< "$(scrape_complete "$SCRAPER_DIR" "$SCRAPER_DATA_SHA")"
+read -r COMPLETE SCRAPE_WHY <<< "$(scrape_complete_data "$SCRAPER_DIR" "$SCRAPER_DATA_SHA")"
 if [ "$COMPLETE" = yes ]; then SCRAPE_KIND=complete; else SCRAPE_KIND=partial; fi
 WHAT="${SCRAPE_WHY} ${SCRAPER_DATA_SHA:0:7}"  # how the run names it, e.g. "auto-save abc1234"
 
 MARKER_FILE="${MARKER_FILE:-.windycivi/last-processed-sha}"
-LAST_PROCESSED_SHA=$(cat "$MARKER_FILE" 2>/dev/null || echo "")
+LAST_PROCESSED_SHA=$(marker_sha "$MARKER_FILE")
+
+# waiting_since: since when this repo has been waiting for a complete scrape. WAIT_SHA = the oldest _data/<st>
+# commit in the run of incomplete ones that ends at the newest; WAIT_FROM = its commit time (epoch).
+# - A commit at the clone's shallow edge shows in `git log -- _data` whether it touched _data or not, so it is no
+#   proof of a complete scrape: an incomplete one there still counts, a "complete" one ends the look unproved.
+# - If the look ends at the edge within HOLD_HOURS (--depth 20 is ~10 h of 30-minute auto-saves), fetch the last
+#   HOLD_HOURS + 2 h and look again, once. Without a remote (tests, the replay) it measures what it has, which is
+#   never longer than the real wait.
+waiting_since() {
+  local c pass edge shallow
+  for pass in 1 2; do
+    shallow=$(cat "$(git -C "$SCRAPER_DIR" rev-parse --absolute-git-dir 2>/dev/null)/shallow" 2>/dev/null || true)
+    WAIT_SHA="$SCRAPER_DATA_SHA"; edge=no
+    for c in $(git -C "$SCRAPER_DIR" log --format=%H -- "_data/${STATE}/" 2>/dev/null); do
+      case "$(scrape_complete "$SCRAPER_DIR" "$c")" in
+        yes*) case "$shallow" in *"$c"*) edge=yes ;; esac; break ;;
+      esac
+      WAIT_SHA="$c"
+      case "$shallow" in *"$c"*) edge=yes; break ;; esac
+    done
+    WAIT_FROM=$(git -C "$SCRAPER_DIR" log -1 --format=%ct "$WAIT_SHA")
+    if [ "$edge" = no ] || [ "$pass" = 2 ] || [ $(( NOW - WAIT_FROM )) -ge $(( HOLD_HOURS * 3600 )) ]; then
+      return 0
+    fi
+    echo "🔍 Fetching the last $(( HOLD_HOURS + 2 )) h of scraper history, to see how long the first load has waited"
+    git -C "$SCRAPER_DIR" fetch -q --shallow-since="$(( HOLD_HOURS + 2 )) hours ago" origin 2>/dev/null || return 0
+  done
+}
 
 if [ "$SCRAPE_KIND" = partial ] && [ -z "$LAST_PROCESSED_SHA" ]; then
   if [ "${FORCE_UPDATE:-}" = "true" ]; then
     echo "::warning title=Partial first load::Forced: this repo's first load is not a complete scrape (${WHAT}); events dated before its newest won't be taken from later saves."
   else
-    if [ "$SCRAPE_WHY" = auto-save ]; then
-      echo "ℹ️ First load held: scrape still running (${WHAT})"
-    else
-      echo "ℹ️ First load held: the newest scrape isn't complete (${WHAT})"
-    fi
+    waiting_since
+    AGE_S=$(( NOW - WAIT_FROM ))
+    AGE="$(( AGE_S / 3600 )) h"
     summary "## 📊 Format Summary for ${STATE}"
     summary ""
-    summary "ℹ️ **First load held**: the newest scrape isn't complete (\`${WHAT}\`). A complete scrape is formatted in full."
+    if [ "$AGE_S" -ge $(( HOLD_HOURS * 3600 )) ]; then
+      echo "::error title=First load waiting::First load waiting more than ${HOLD_HOURS} h for a complete scrape; the last complete-scrape marker is missing. Start a scrape by hand. (${WHAT}, waiting ${AGE})"
+      summary "❌ **First load waiting more than ${HOLD_HOURS} h** for a complete scrape (\`${WHAT}\`, waiting ${AGE}). Nothing loaded. Start a scrape by hand."
+      out "data-is-new=false"
+      exit 1
+    fi
+    if [ "$SCRAPE_WHY" = auto-save ]; then
+      echo "::notice title=First load held::First load held: the scrape is still running, or it ended without its final commit (${WHAT}, waiting ${AGE})"
+    else
+      echo "::notice title=First load held::First load held: the newest scrape isn't complete (${WHAT}, waiting ${AGE})"
+    fi
+    summary "ℹ️ **First load held**: the newest scrape isn't complete (\`${WHAT}\`, waiting ${AGE}; red after ${HOLD_HOURS} h). A complete scrape is formatted in full."
     out "data-is-new=false"
     exit 0
   fi

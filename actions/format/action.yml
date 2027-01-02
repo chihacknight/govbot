@@ -45,16 +45,12 @@ runs:
         git clone --depth 20 https://github.com/${{ inputs.scraper-repo }}.git scraper-data
 
         # Check if _data folder exists
-        # A repo never formatted (no last-processed-sha) whose scraper repo has no data yet is a new pair before
-        # its first scrape wrote anything (usa-120 before GovInfo lists the 120th): green, nothing to format.
-        # In a repo that has been formatted, missing data is still an error.
+        # no_scraper_data.sh: green (nothing to format) in a repo never formatted, a new pair before its first
+        # scrape wrote anything; in a repo that has been formatted, missing data is still an error.
         no_data() {
-          if [ ! -s "${{ github.workspace }}/.windycivi/last-processed-sha" ]; then
-            echo "ℹ️ $1 yet, and this repo has never been formatted: nothing to format."
-            echo "SCRAPER_NO_DATA=true" >> "$GITHUB_ENV"
+          if bash "${{ github.action_path }}/no_scraper_data.sh" "${{ github.workspace }}/.windycivi/last-processed-sha" "$1"; then
             exit 0
           fi
-          echo "❌ $1"
         }
         if [ -d "scraper-data/_data/${{ inputs.state }}" ]; then
           echo "✅ Found scraped data in _data/${{ inputs.state }}"

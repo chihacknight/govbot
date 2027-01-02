@@ -49,7 +49,7 @@ A1=$(commit_data bill_a.json "$AUTOSAVE")
 echo "a new repo's first load would be an auto-save (fl-2025, 01-01): held"
 run ""
 expect "green, data-is-new=false" "$RC $GO" "0 data-is-new=false"
-expect "the held line" "$(has "$OUT" "ℹ️ First load held: scrape still running (auto-save ${A1:0:7})")" yes
+expect "the held line, a notice" "$(has "$OUT" "::notice title=First load held::First load held: the scrape is still running, or it ended without its final commit (auto-save ${A1:0:7}, waiting 0 h)")" yes
 expect "in the summary too" "$(has "$GS" "First load held")" yes
 expect "no SCRAPER_DATA_SHA exported (nothing marked processed)" "$(has "$GE" "SCRAPER_DATA_SHA=")" no
 
@@ -123,10 +123,88 @@ echo "a first load whose newest commit is merged after a shrink: held, says why"
 M=$(commit_data bill_c.json "🧩 Merged scrape data for fl after shrink")
 run ""
 expect "held" "$RC $GO" "0 data-is-new=false"
-expect "the reason line" "$(has "$OUT" "ℹ️ First load held: the newest scrape isn't complete (merged-after-shrink ${M:0:7})")" yes
+expect "the reason line" "$(has "$OUT" "::notice title=First load held::First load held: the newest scrape isn't complete (merged-after-shrink ${M:0:7}, waiting 0 h)")" yes
 echo "the same with an accepted trailer: goes ahead"
 T=$(commit_data bill_d.json "$FINAL"$'\n\nScrape-Complete: yes')
 run ""
 expect "data-is-new=true, complete by trailer" "$RC $GO $(has "$GE" "SCRAPE_KIND=complete") $(has "$GE" "SCRAPE_WHY=trailer")" "0 data-is-new=true yes yes"
+
+# Dated repos: dc <repo> <epoch> <message> [file]: commit at that time, touching _data/fl/<file> if given,
+# else .windycivi/warning_history.json only (a refused night's final commit)
+dc() {
+  local r="$1" t="$2" m="$3" f="${4:-}"
+  if [ -n "$f" ]; then mkdir -p "$r/_data/fl"; echo "{\"n\": \"$f$t\"}" > "$r/_data/fl/$f"
+  else mkdir -p "$r/.windycivi"; echo "$t" > "$r/.windycivi/warning_history.json"; fi
+  git -C "$r" add -A; GIT_COMMITTER_DATE="@$t +0000" GIT_AUTHOR_DATE="@$t +0000" git -C "$r" commit -q -m "$m"
+  git -C "$r" rev-parse HEAD
+}
+newrepo() { rm -rf "$1"; git init -q -b main "$1"; echo x > "$1/README.md"; git -C "$1" add -A; git -C "$1" commit -q -m "Initial files from jurisdictions.yml"; }
+H=3600; T0=1800000000
+
+echo "Scenario A: a first scrape writes auto-saves, then fails (no final commit): held up to 48 h, then red"
+S="$TMP/scenA"; newrepo "$S"
+dc "$S" $T0 "$AUTOSAVE" a.json >/dev/null; LA=$(dc "$S" $((T0 + H)) "$AUTOSAVE" b.json)
+run "" NOW_EPOCH=$((T0 + 47 * H))
+expect "47 h: held, green" "$RC $GO" "0 data-is-new=false"
+expect "47 h: the notice counts from the first auto-save" "$(has "$OUT" "::notice title=First load held::First load held: the scrape is still running, or it ended without its final commit (auto-save ${LA:0:7}, waiting 47 h)")" yes
+expect "47 h: summary says when it goes red" "$(has "$GS" "red after 48 h")" yes
+run "" NOW_EPOCH=$((T0 + 49 * H))
+expect "49 h: red, nothing loaded" "$RC $GO" "1 data-is-new=false"
+expect "49 h: the error" "$(has "$OUT" "::error title=First load waiting::First load waiting more than 48 h for a complete scrape; the last complete-scrape marker is missing. Start a scrape by hand. (auto-save ${LA:0:7}, waiting 49 h)")" yes
+expect "49 h: nothing marked processed" "$(has "$GE" "SCRAPER_DATA_SHA=")" no
+expect "49 h: summary" "$(has "$GS" "First load waiting more than 48 h")" yes
+run "" NOW_EPOCH=$((T0 + 49 * H)) FORCE_UPDATE=true
+expect "49 h, forced by hand: loads the partial scrape, with the warning" "$RC $GO $(has "$OUT" "title=Partial first load")" "0 data-is-new=true yes"
+dc "$S" $((T0 + 50 * H)) "$FINAL" c.json >/dev/null
+run "" NOW_EPOCH=$((T0 + 50 * H))
+expect "a complete scrape later: loads, complete" "$RC $GO $(has "$GE" "SCRAPE_KIND=complete")" "0 data-is-new=true yes"
+
+echo "Scenario B: night 1 complete but its format went red (no marker); every night since refused (nv-84 01-01)"
+S="$TMP/scenB"; newrepo "$S"
+dc "$S" $T0 "$FINAL" a.json >/dev/null
+N2=$((T0 + 24 * H)); dc "$S" $N2 "$AUTOSAVE" b.json >/dev/null; dc "$S" $((N2 + 2 * H)) "$FINAL" >/dev/null
+N3=$((T0 + 48 * H)); dc "$S" $N3 "$AUTOSAVE" c.json >/dev/null; LB=$(dc "$S" $((N3 + H)) "$AUTOSAVE" d.json)
+dc "$S" $((N3 + 2 * H)) "$FINAL" >/dev/null
+run "" NOW_EPOCH=$((N3 + 3 * H))
+expect "the newest _data commit is night 3's auto-save; waiting since night 2's: 27 h, held" \
+  "$RC $GO $(has "$OUT" "auto-save ${LB:0:7}, waiting 27 h")" "0 data-is-new=false yes"
+run "" NOW_EPOCH=$((N2 + 48 * H))
+expect "48 h after night 2's first auto-save: red" "$RC $GO" "1 data-is-new=false"
+
+echo "the clone's shallow edge: a short clone sees only recent auto-saves, fetches 50 h and finds the real wait"
+NOWR=$(date +%s); S="$TMP/scenC"; newrepo "$S"
+dc "$S" $((NOWR - 60 * H)) "$FINAL" a.json >/dev/null
+dc "$S" $((NOWR - 49 * H)) "$AUTOSAVE" b.json >/dev/null
+for i in 30 20 10 3 2; do dc "$S" $((NOWR - i * H)) "$AUTOSAVE" "n$i.json" >/dev/null; done
+git clone -q --depth 2 "file://$S" "$TMP/scenC-clone" 2>/dev/null; S="$TMP/scenC-clone"
+expect "the clone is shallow" "$(git -C "$S" rev-parse --is-shallow-repository)" true
+run ""
+expect "red: waiting 49 h, seen only after the fetch" "$RC $GO $(has "$OUT" "Fetching the last 50 h") $(has "$OUT" "waiting 49 h")" "1 data-is-new=false yes yes"
+
+echo "N1: a final commit that changes nothing in _data still says Scrape-Complete: yes"
+S="$TMP/scenD"; newrepo "$S"
+dc "$S" $T0 "$AUTOSAVE" a.json >/dev/null; dc "$S" $((T0 + H)) "$FINAL"$'\n\nScrape-Complete: yes' >/dev/null
+run "" NOW_EPOCH=$((T0 + 2 * H))
+expect "first load goes ahead, complete by the later trailer" "$RC $GO $(has "$GE" "SCRAPE_KIND=complete") $(has "$GE" "SCRAPE_WHY=trailer-after")" "0 data-is-new=true yes yes"
+S="$TMP/scenE"; newrepo "$S"
+dc "$S" $T0 "$FINAL" a.json >/dev/null; dc "$S" $((T0 + 24 * H)) "$FINAL"$'\n\nScrape-Complete: no' >/dev/null
+run "" NOW_EPOCH=$((T0 + 25 * H))
+expect "a later refused night (no) doesn't undo complete data" "$RC $GO $(has "$GE" "SCRAPE_KIND=complete")" "0 data-is-new=true yes"
+
+echo "the clone step's no-data check (no_scraper_data.sh) and the one 'never formatted' rule (marker.sh)"
+nsd() {  # <marker contents, or "-" for no file> -> $NSD = "<rc> <SCRAPER_NO_DATA written?>", $NOUT = stdout+stderr
+  local d rc; d="$(mktemp -d "$TMP/nsd.XXXX")"; mkdir -p "$d/.windycivi"
+  [ "$1" = - ] || printf '%s' "$1" > "$d/.windycivi/last-processed-sha"
+  NOUT="$(GITHUB_ENV="$d/env" bash "$HERE/no_scraper_data.sh" "$d/.windycivi/last-processed-sha" "No scraped data found in _data/fl" 2>&1)"; rc=$?
+  NSD="$rc $(has "$(cat "$d/env" 2>/dev/null)" "SCRAPER_NO_DATA=true")"
+}
+nsd -; expect "no marker: green, SCRAPER_NO_DATA, one clean line" "$NSD | $NOUT" "0 yes | ℹ️ No scraped data found in _data/fl yet, and this repo has never been formatted: nothing to format."
+nsd ""; expect "an empty marker: the same" "$NSD" "0 yes"
+nsd $'\n'; expect "a marker of just a newline: the same (the two checks used to differ)" "$NSD" "0 yes"
+nsd "abc123"$'\n'; expect "a marker with a sha: red, as before, and says what's missing" "$NSD | $NOUT" "1 no | ❌ No scraped data found in _data/fl"
+S="$TMP/scenA"
+d="$(mktemp -d "$TMP/nl.XXXX")"; printf '\n' > "$d/m"
+(cd "$d" && env STATE=fl SCRAPER_DIR="$S" MARKER_FILE="$d/m" GITHUB_OUTPUT="$d/out" NOW_EPOCH=$((T0 + 49 * H)) bash "$SCRIPT") >/dev/null 2>&1
+expect "check_new_data.sh reads a newline-only marker as never formatted too" "$(cat "$d/out")" "data-is-new=true"
 
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi
