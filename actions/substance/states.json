@@ -255,6 +255,10 @@
  },
  "ny": {
   "checked_on": "2025-2026",
+  "rebuild": {
+   "*": "",
+   "2027-2028": "2027-01-02-ny-settings"
+  },
   "fields": {
    "title": {
     "source": "state_title",
@@ -283,7 +287,15 @@
     "source": "sponsor_statement",
     "label_note": "the sponsor's memorandum in support of the bill (Assembly: the memo page; Senate: the bill's page, which opens on the active print and its memo)"
    }
-  ]
+  ],
+  "text_caveats": {
+   "html": [
+    "page_text_mixed_in"
+   ]
+  },
+  "text_notes": {
+   "html": "The text starts with the New York State Assembly site's heading and menu ('Bill Search and Legislative Information | New York State Assembly Skip to main content ...') and the bill page's summary block (bill number, same-as, sponsor, the laws it amends, a one-line summary), before the bill's own words, and ends with the site's 'Go to top Sitemap Request Information Directions and Maps' footer."
+  }
  },
  "nj": {
   "checked_on": "222",
@@ -947,6 +959,79 @@
   "text_notes": {
    "xml": "Utah marks the words a bill deletes with ea=\"erase\" on an <amend> element, and new words with ea=\"amend\". govbot's check for deleted words doesn't look for these marks, so every XML version is marked as having deleted and new words run together ('deleted_words_unmarked'), even one that deletes none. Read the original to tell them apart."
   }
+ },
+ "wi": {
+  "checked_on": "2025",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "Fiscal Estimate From",
+    "source": "fiscal_note"
+   },
+   {
+    "match": "Health Insurance Mandate Report|Housing Report",
+    "source": "fiscal_note",
+    "label_note": "an impact report filed with the bill's fiscal estimates"
+   },
+   {
+    "match": " ROCP for ",
+    "source": "committee_report",
+    "label_note": "the committee's Record of Committee Proceedings"
+   },
+   {
+    "match": "Report of the Joint",
+    "source": "committee_report",
+    "label_note": "a joint committee's report on the bill"
+   },
+   {
+    "match": "^LC Amendment Memo$",
+    "source": "amendment_summary",
+    "label_note": "the Legislative Council's memo on the bill's amendments"
+   }
+  ],
+  "text_caveats": {
+   "html": [
+    "page_text_mixed_in"
+   ]
+  },
+  "text_notes": {
+   "html": "The text starts with the Wisconsin Legislature site's heading and menu ('Wisconsin Legislature: AB100: Bill Text Skip navigation Home Documents ...' down to the page's path, e.g. 'Menu»2025»Related Documents»Proposal Text»AB100: Bill Text Up Up') before the bill's own words, and ends with the site's 'Citations Administrative Code Index Reference lines Clear highlighting' footer."
+  }
+ },
+ "nc": {
+  "checked_on": "2025",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Adopted Amendment",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": []
  },
  "az": {
   "rebuild": {
