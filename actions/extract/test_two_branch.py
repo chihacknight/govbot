@@ -1171,6 +1171,65 @@ class FileNames(unittest.TestCase):
             self.assertLessEqual(len(n.replace(".pdf", "_extracted.txt").encode()), 255)
 
 
+class BuilderFlags(unittest.TestCase):
+    """The builder's check flags (review of #727, 1): each a ::warning:: in extract's log, and kept in the data
+    repo's .windycivi/errors/substance_flags.json for the daily digest, since the builder's --out is deleted."""
+
+    def stub(self):
+        from utils import two_branch as tb
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        ws = Path(tmp.name)
+
+        class Stub(tb.TwoBranch):
+            def __init__(self):  # only what build and save_flags use
+                self.workspace, self.scratch, self.made_by, self.flags = ws, ws / "scratch", None, []
+        return tb, Stub(), ws
+
+    def test_build_warns_each_flag_and_keeps_it(self):
+        import contextlib, io
+        tb, t, ws = self.stub()
+        flags = ["fl: 3 documents with the note 'X' in 2 bills (e.g. HB1, HB2) match no document rule in states.json: they have no line"]
+
+        def run(cmd, **kw):
+            out = Path(cmd[cmd.index("--out") + 1])
+            write(out / "fl.checks.json", json.dumps({"ok": True, "flags": flags}))
+            return subprocess.CompletedProcess(cmd, 0, "fl checks ok", "")
+        real, tb.subprocess.run = tb.subprocess.run, run
+        self.addCleanup(setattr, tb.subprocess, "run", real)
+        printed = io.StringIO()
+        (ws / "out").mkdir()
+        with contextlib.redirect_stdout(printed):
+            t.build(ws / "out", "fl", "2027", ["HB1"])
+            t.build(ws / "out", "fl", "2027", ["HB2"], files_root=ws, control=True)  # a control: not news
+        self.assertIn(f"::warning::substance fl 2027: {flags[0]}", printed.getvalue())
+        self.assertEqual(t.flags, [("fl", "2027", flags[0])])
+
+    def test_save_flags_keeps_a_week_one_per_flag_per_night(self):
+        from datetime import timezone, timedelta
+        tb, t, ws = self.stub()
+        path = ws / tb.FLAGS_FILE
+        now = datetime(2027, 1, 20, 6, 0, tzinfo=timezone.utc)
+        t.flags = [("il", "104th", "il: 800 documents with the note 'AM1030246' ..."),
+                   ("il", "104th", "il: 12 documents with the note 'AM1030999' ...")]  # digits aside, one flag
+        t.save_flags(now)
+        self.assertEqual(json.loads(path.read_text()), [{"night": "2027-01-20", "state": "il", "session": "104th",
+                                                         "flag": "il: 800 documents with the note 'AM1030246' ..."}])
+        self.assertEqual(t.flags, [])
+        t.flags = [("il", "104th", "il: 5 documents with the note 'AM1' ...")]
+        t.save_flags(now + timedelta(days=1))  # the next night: its own entry
+        self.assertEqual([e["night"] for e in json.loads(path.read_text())], ["2027-01-20", "2027-01-21"])
+        t.save_flags(now + timedelta(days=7))  # a week on: the first night's entry is gone
+        self.assertEqual([e["night"] for e in json.loads(path.read_text())], ["2027-01-21"])
+        t.save_flags(now + timedelta(days=9))  # nothing left: the file goes
+        self.assertFalse(path.exists())
+        t.save_flags(now)  # no flags, no file: nothing written
+        self.assertFalse(path.exists())
+        write(path, "{not json")
+        t.flags = [("il", "104th", "x")]
+        t.save_flags(now)
+        self.assertEqual(json.loads(path.read_text()), [{"night": "2027-01-20", "state": "il", "session": "104th", "flag": "x"}])
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -1311,7 +1370,8 @@ class RebuildOneByOne(unittest.TestCase):
                 self.last_built[(ST, SESS)] = self.touched[0]
                 self.touched = []
 
-            def build(self, out, st, sess, names_, files_root=None):  # control builds only
+            def build(self, out, st, sess, names_, files_root=None, control=False):  # control builds only
+                assert control
                 controls.append(names_[0])
                 if broken(names_[0]):
                     raise tb.BuildFailed(f"{names_[0]} failed")

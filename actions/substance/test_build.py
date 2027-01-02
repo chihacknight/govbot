@@ -488,15 +488,24 @@ class AnyRepo(RepoCase):
         made_up(self.repo, "tx", TX_CHECKED, "HB3", documents=("Analysis (Introduced)",))
         made_up(self.repo, "tx", TX_CHECKED, "AM1030246", documents=("AM1030246",))  # IL's appointments: one shape
         made_up(self.repo, "tx", TX_CHECKED, "AM1030332", documents=("AM1030332",))
+        made_up(self.repo, "tx", TX_CHECKED, "HB4", documents=("A Lonely Note",) + tuple(f"Kind {x}" for x in "ABCDEF"))
         made_up(self.repo, "fl", "2025", "HB1", documents=("Anything",))
         commit_all(self.repo)
         r = self.build("tx")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # a flag, not a failure
         c = json.load(open(f"{self.out}/tx.checks.json"))
         self.assertTrue(c["ok"])
-        self.assertEqual(c["documents_no_rule"], {"AM#": {"count": 2, "notes": ["AM1030246", "AM1030332"], "bills": 2,
-                                                          "first": ["AM1030246", "AM1030332"]},
-                                                  "Bill Stage Summary": {"count": 3, "notes": ["Bill Stage Summary"], "bills": 2, "first": ["HB1", "HB2"]}})
+        self.assertEqual(list(c["documents_no_rule"])[:3], ["Bill Stage Summary", "AM#", "A Lonely Note"])  # most first
+        self.assertEqual(c["documents_no_rule"]["AM#"], {"count": 2, "notes": ["AM1030246", "AM1030332"], "bills": 2,
+                                                         "first": ["AM1030246", "AM1030332"]})
+        self.assertEqual(c["documents_no_rule"]["Bill Stage Summary"],
+                         {"count": 3, "notes": ["Bill Stage Summary"], "bills": 2, "first": ["HB1", "HB2"]})
+        self.assertIn("tx: 1 document with the note 'A Lonely Note' in 1 bill (e.g. HB4) matches no document rule in "
+                      "states.json: it has no line", c["flags"])
+        # past 5 notes, the rest are named in the flag itself (extract's run deletes checks.json)
+        self.assertIn("tx: 4 more document notes match no document rule in states.json, so their documents have no "
+                      "line: 'Kind C' (1, e.g. HB4); 'Kind D' (1, e.g. HB4); 'Kind E' (1, e.g. HB4); 'Kind F' (1, e.g. HB4)",
+                      c["flags"])
         self.assertIn("tx: 3 documents with the note 'Bill Stage Summary' in 2 bills (e.g. HB1, HB2) match no document "
                       "rule in states.json: they have no line", c["flags"])
         self.assertIn("tx: 2 documents with the note 'AM1030246' and 1 more like it in 2 bills (e.g. AM1030246, AM1030332) "

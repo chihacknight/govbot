@@ -255,12 +255,15 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
     no_rule = documents_no_rule(cfg, f"{repo}/{rel_base}", sorted(on_disk))
     for shape, e in list(no_rule.items())[:NO_RULE_FLAGS]:
         notes = repr(e["notes"][0]) + (f" and {len(e['notes']) - 1} more like it" if len(e["notes"]) > 1 else "")
-        flags.append(f"{st}: {e['count']} document{'s' if e['count'] != 1 else ''} with the note {notes} in "
+        one = e["count"] == 1
+        flags.append(f"{st}: {e['count']} document{'' if one else 's'} with the note {notes} in "
                      f"{len(e['bills'])} bill{'s' if len(e['bills']) != 1 else ''} (e.g. {', '.join(e['bills'][:3])}) "
-                     f"match no document rule in states.json: they have no line")
-    if len(no_rule) > NO_RULE_FLAGS:
-        flags.append(f"{st}: {len(no_rule) - NO_RULE_FLAGS} more document notes match no document rule "
-                     f"(see documents_no_rule)")
+                     f"match{'es' if one else ''} no document rule in states.json: {'it has' if one else 'they have'} no line")
+    rest = list(no_rule.values())[NO_RULE_FLAGS:]
+    if rest:  # named here, not only in checks.json: extract's run deletes that file
+        named = "; ".join(f"{e['notes'][0]!r} ({e['count']}, e.g. {e['bills'][0]})" for e in rest[:NO_RULE_NAMED])
+        flags.append(f"{st}: {len(rest)} more document notes match no document rule in states.json, so their documents "
+                     f"have no line: {named}" + (f"; and {len(rest) - NO_RULE_NAMED} more" if len(rest) > NO_RULE_NAMED else ""))
     n_problems = sum(len(x) for x in problems.values())
     return {
         "state": st, "session": sess,
@@ -288,7 +291,8 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
     }
 
 
-NO_RULE_FLAGS = 5  # notes flagged one by one; the rest in one flag, all of them in documents_no_rule
+NO_RULE_FLAGS = 5  # notes flagged one by one; the rest in one flag naming up to NO_RULE_NAMED (all in documents_no_rule)
+NO_RULE_NAMED = 20
 
 
 def documents_no_rule(cfg, bills_dir, bills):

@@ -59,6 +59,7 @@ Every CHECKPOINT_SECONDS (the old background loop's 30 minutes) the flush is fol
 pushes `files` before main and main only if `files` went through. The action's last step runs save.sh once more.
 """
 import collections
+import datetime
 import hashlib
 import json
 import os
@@ -86,6 +87,12 @@ REBUILD_FAILED_KEY = "substance_rebuild_failed"  # ...and the token a rebuild of
 # text_extraction_from_content_update of a bill whose rebuild found versions it doesn't hold: the next normal extract
 # fetches them (text_extraction.should_skip_bill_for_text_extraction)
 VERSIONS_NOT_HELD = "versions-not-held"
+# The builder's check flags (check.py: documents no rule matches, texts mostly unread, braces...): each is a
+# ::warning:: in the log, and kept here for FLAG_NIGHTS nights so the daily digest reads them from the data repo
+# (daily-scraper-error-digest.py), as format keeps .windycivi/errors/vote_key_changes.json. One entry per flag per
+# night (digits ignored: every batch's counts differ); the file is removed when no flag is left in it.
+FLAGS_FILE = Path(".windycivi/errors/substance_flags.json")
+FLAG_NIGHTS = 7
 UNBUILT = "extract-unbuilt.txt"  # in the view's folder: the metadata.json files a flush has stamped, until it ends
 CONTROL_TRIES = 3  # a bill's rebuild failed: this many other bills failing too is the builder, not the bill
 # At most this many bills marked substance_rebuild_failed under one token, this run and earlier ones together. More
@@ -192,6 +199,7 @@ class TwoBranch:
         self.last_built = {}  # (state, session) -> the last bill built this run: the first choice of control bill
         self.control_failed = set()  # control bills the builder failed on this run: not tried as controls again
         self.marks = collections.Counter()  # token -> bills marked substance_rebuild_failed under it (earlier runs too)
+        self.flags = []  # (state, session, flag) from the builder's checks this run, not yet in FLAGS_FILE
 
     def rel(self, metadata_file: Path) -> str:
         bill = Path(metadata_file).parent.resolve().relative_to(self.workspace).as_posix()
@@ -346,7 +354,7 @@ class TwoBranch:
                 root = Path(tmp) / "files"
                 self.view.materialize(control, root)
                 try:
-                    self.build(Path(tmp), st, sess, [name], files_root=root)
+                    self.build(Path(tmp), st, sess, [name], files_root=root, control=True)
                 except BuildFailed as c:
                     self.control_failed.add(control)
                     tried.append(name)
@@ -402,8 +410,10 @@ class TwoBranch:
                     src = Path(out) / f"{st}-{sess}" / st / sess / name / "substance.jsonl"
                     shutil.copyfile(src, self.workspace / f"country:us/state:{st}/sessions/{sess}/bills/{name}" / "substance.jsonl")
             self.counts["substance_written"] += len(self.touched)
+        self.save_flags()
 
-    def build(self, out: Path, st: str, sess: str, names: List[str], files_root: Optional[Path] = None):
+    def build(self, out: Path, st: str, sess: str, names: List[str], files_root: Optional[Path] = None,
+              control: bool = False):
         bills = out / f"{st}-{sess}.bills"
         bills.write_text("".join(f"{n}\n" for n in names), encoding="utf-8")
         cmd = [BUILDER_PYTHON, "-I", str(SUBSTANCE / "build.py"), st, "--repo", str(self.workspace),
@@ -420,6 +430,51 @@ class TwoBranch:
         if r.returncode:
             raise BuildFailed(f"the substance builder failed for {st} {sess} ({len(names)} bills); nothing of these "
                              f"bills was committed: {r.stderr.strip()[-3000:]}")
+        if control:  # a control build's bill isn't committed: its flags aren't this run's news
+            return
+        try:
+            flags = json.loads((out / f"{st}-{sess}" / f"{st}.checks.json").read_text(encoding="utf-8")).get("flags") or []
+        except (OSError, ValueError, AttributeError) as e:
+            print(f"::warning::substance {st} {sess}: the builder's checks.json didn't read ({type(e).__name__}), so its "
+                  f"flags aren't kept")
+            return
+        for f in flags:
+            print(f"::warning::substance {st} {sess}: {f}")
+            self.flags.append((st, sess, str(f)))
+
+    def save_flags(self, now: Optional[datetime.datetime] = None):
+        """This run's new flags into FLAGS_FILE in the workspace (saved with main by save.sh), with the last
+        FLAG_NIGHTS nights' entries: [{night (UTC date), state, session, flag}]. A flag already there for the same
+        night (its digits aside) isn't added again. The file is removed when it would be empty."""
+        now = now or datetime.datetime.now(datetime.timezone.utc)
+        path = self.workspace / FLAGS_FILE
+        try:
+            entries = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+            if not isinstance(entries, list):
+                raise ValueError("not a list")
+        except (OSError, ValueError) as e:
+            print(f"::warning::{FLAGS_FILE} didn't read ({e}); written again from this run's flags")
+            entries = []
+        night = now.strftime("%Y-%m-%d")
+        oldest = (now - datetime.timedelta(days=FLAG_NIGHTS)).strftime("%Y-%m-%d")
+        key = lambda e: (e.get("night"), e.get("state"), e.get("session"), re.sub(r"\d+", "#", str(e.get("flag"))))
+        kept = [e for e in entries if isinstance(e, dict) and str(e.get("night") or "") > oldest]
+        seen = {key(e) for e in kept}
+        for st, sess, flag in self.flags:
+            e = {"night": night, "state": st, "session": sess, "flag": flag}
+            if key(e) not in seen:
+                seen.add(key(e))
+                kept.append(e)
+        self.flags = []
+        if kept == entries and path.exists():
+            return
+        if not kept:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(kept, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(path)
 
     def readme(self) -> bytes:
         """The new refs/govbot/files's README: lean's text, titled from main's README, named from origin."""
