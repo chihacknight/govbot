@@ -98,7 +98,7 @@ jobs:
           # so a locale temporarily on a custom test image (e.g. while a fix awaits upstream
           # merge) survives a template re-apply instead of reverting silently. A hand-edit
           # here used to do the same job but doesn't survive the next template push.
-          docker-image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:8d2feb8277cb9f9f201c0702bcb9fa833a473f3796044e97363d5af7bb923ce2
+          docker-image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:536bbb73ad6c267494d5b40c469582517e2e2715f0e511c842c0ea24a2da6e08
           # locale.scrape_session / locale.scrapers (config; both default empty = the old
           # behaviour: OpenStates' active sessions, bills only). A manual run can name
           # another session. CT IA KS MA MD NM OR PR TX need "bills votes" for roll calls.
