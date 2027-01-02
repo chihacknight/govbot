@@ -63,11 +63,64 @@ class NoBills(unittest.TestCase):
         self.assertEqual(r.stdout, "")
         self.assertEqual(self.out.read_text(), "", "outputs are the extraction's own then")
 
+    def marker(self, text):
+        (self.ws / ".windycivi" / "last-processed-sha").write_text(text)
+
+    def test_no_bills_though_format_has_run_is_red(self):
+        # A wrong session id files every bill under .windycivi/errors/wrong_session/: format ran, the repo has no
+        # bills. That was red before no_bills.sh, and stays red, with the reason (Sartaj's review of 16e68af, nit 2).
+        self.marker("0123456789abcdef0123456789abcdef01234567\n")
+        r = self.run_it()
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("::error title=No bills::Format has run (0123456) but this repo has no bills: "
+                      "check .windycivi/errors/", r.stdout)
+        self.assertNotIn("first format hasn't run", r.stdout)
+        self.assertIn("no-bills=true", self.out.read_text(), "the save step skips")
+        self.assertIn("No bills, though format has run", self.summary.read_text())
+
+    def test_an_empty_or_blank_marker_is_never_formatted(self):
+        for text in ("", "\n", "  \n\n"):
+            with self.subTest(marker=repr(text)):
+                self.marker(text)
+                self.assertEqual(self.run_it().returncode, 0)
+
+    def test_never_formatted_is_the_same_rule_as_format_marker_sh(self):
+        marker_sh = HERE.parent / "format" / "marker.sh"
+        m = self.ws / ".windycivi" / "last-processed-sha"
+        for text in (None, "", "\n", " \t\n", "abc123\n", "abc123"):
+            with self.subTest(marker=repr(text)):
+                if text is None:
+                    m.unlink(missing_ok=True)
+                else:
+                    m.write_text(text)
+                fmt = subprocess.run(["bash", "-c", f'source "{marker_sh}"; never_formatted "{m}"'],
+                                     capture_output=True, text=True).returncode == 0
+                ours = self.run_it().returncode == 0
+                self.assertEqual(ours, fmt)
+
     def test_the_extract_step_calls_it_and_the_save_step_skips_on_it(self):
         text = ACTION.read_text()
-        self.assertIn('if bash "${{ github.action_path }}/scripts/no_bills.sh"; then\n          exit 0', text)
+        self.assertIn('no_bills=0; bash "${{ github.action_path }}/scripts/no_bills.sh" || no_bills=$?\n'
+                      '        if [ "$no_bills" = 0 ]; then exit 0; fi\n'
+                      '        if [ "$no_bills" = 2 ]; then exit 1; fi', text)
         self.assertIn("steps.extract.outputs.no-bills != 'true'", text)
         self.assertNotIn("Data directory not found", text)
+
+    def test_the_step_snippet_under_actions_bash(self):
+        # The three lines as GitHub runs them (bash -e -o pipefail): green, red, or on to extraction.
+        snippet = ('no_bills=0; bash "$NB" || no_bills=$?\n'
+                   'if [ "$no_bills" = 0 ]; then exit 0; fi\nif [ "$no_bills" = 2 ]; then exit 1; fi\necho EXTRACT\n')
+        def step():
+            return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", snippet], cwd=self.ws,
+                                  capture_output=True, text=True, env={**ENV, "NB": str(NO_BILLS)})
+        r = step()
+        self.assertEqual((r.returncode, "EXTRACT" in r.stdout), (0, False), "never formatted: green")
+        self.marker("abc123\n")
+        r = step()
+        self.assertEqual((r.returncode, "EXTRACT" in r.stdout), (1, False), "formatted, no bills: red")
+        (self.ws / BILLS / "HB1").mkdir(parents=True)
+        r = step()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "EXTRACT"), "bills: extraction runs")
 
 
 class SaveOnAnEmptyRepo(unittest.TestCase):

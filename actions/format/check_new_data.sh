@@ -55,6 +55,32 @@ if [ -z "$SCRAPER_DATA_SHA" ]; then
   exit 0
 fi
 
+# at_edge <commit>: is it at the clone's shallow edge (in .git/shallow)? git shows an edge commit as adding its
+# whole tree, so `git log -- _data/<st>` lists it whether or not it touched _data.
+at_edge() {
+  case "$(cat "$(git -C "$SCRAPER_DIR" rev-parse --absolute-git-dir 2>/dev/null)/shallow" 2>/dev/null)" in
+    *"$1"*) return 0 ;;
+  esac
+  return 1
+}
+
+# The newest commit touching _data/<st>/ is the edge commit: none of the cloned commits may have touched it (20
+# refused nights that change only .windycivi/, vi-36's quiet nights). Fetch 200 more commits and look again. If it
+# is still the edge (or the fetch fails) we can't tell which scrape this data is from: treated as partial below.
+EDGE=no
+if at_edge "$SCRAPER_DATA_SHA"; then
+  echo "🔍 ${SCRAPER_DATA_SHA:0:8} is at the clone's shallow edge: fetching 200 more commits to find the last one that touched _data/${STATE}/"
+  if git -C "$SCRAPER_DIR" fetch -q --deepen=200 origin 2>/dev/null; then
+    SCRAPER_DATA_SHA=$(git -C "$SCRAPER_DIR" log -1 --format="%H" -- "_data/${STATE}/" 2>/dev/null || echo "$SCRAPER_DATA_SHA")
+  else
+    echo "⚠️ Couldn't fetch more scraper history"
+  fi
+  if at_edge "$SCRAPER_DATA_SHA"; then
+    EDGE=yes
+    echo "⚠️ Still at the shallow edge: can't tell which scrape ${SCRAPER_DATA_SHA:0:8} is from, so it's treated as partial"
+  fi
+fi
+
 echo "🔍 Scraper data SHA: ${SCRAPER_DATA_SHA:0:8}"
 
 # When that scrape was committed: stamped as first_seen on every action
@@ -64,6 +90,7 @@ env_set "OSDF_FIRST_SEEN=${SCRAPE_COMMITTED_AT}"
 echo "🕒 Scrape committed at ${SCRAPE_COMMITTED_AT}"
 
 read -r COMPLETE SCRAPE_WHY <<< "$(scrape_complete_data "$SCRAPER_DIR" "$SCRAPER_DATA_SHA")"
+if [ "$EDGE" = yes ]; then COMPLETE=no; SCRAPE_WHY=shallow-edge; fi
 if [ "$COMPLETE" = yes ]; then SCRAPE_KIND=complete; else SCRAPE_KIND=partial; fi
 WHAT="${SCRAPE_WHY} ${SCRAPER_DATA_SHA:0:7}"  # how the run names it, e.g. "auto-save abc1234"
 
@@ -81,16 +108,15 @@ LAST_PROCESSED_SHA=$(marker_sha "$MARKER_FILE")
 #   changes nothing (no trailers yet). Once trailers exist, a complete scrape whose final commit changed nothing in
 #   _data doesn't end the run of incomplete commits here, so the wait can be overstated, and go red early.
 waiting_since() {
-  local c pass edge shallow
+  local c pass edge
   for pass in 1 2; do
-    shallow=$(cat "$(git -C "$SCRAPER_DIR" rev-parse --absolute-git-dir 2>/dev/null)/shallow" 2>/dev/null || true)
     WAIT_SHA="$SCRAPER_DATA_SHA"; edge=no
     for c in $(git -C "$SCRAPER_DIR" log --format=%H -- "_data/${STATE}/" 2>/dev/null); do
       case "$(scrape_complete "$SCRAPER_DIR" "$c")" in
-        yes*) case "$shallow" in *"$c"*) edge=yes ;; esac; break ;;
+        yes*) if at_edge "$c"; then edge=yes; fi; break ;;
       esac
       WAIT_SHA="$c"
-      case "$shallow" in *"$c"*) edge=yes; break ;; esac
+      if at_edge "$c"; then edge=yes; break; fi
     done
     WAIT_FROM=$(git -C "$SCRAPER_DIR" log -1 --format=%ct "$WAIT_SHA")
     if [ "$edge" = no ] || [ "$pass" = 2 ] || [ $(( NOW - WAIT_FROM )) -ge $(( HOLD_HOURS * 3600 )) ]; then

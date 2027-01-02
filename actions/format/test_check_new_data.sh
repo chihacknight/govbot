@@ -186,6 +186,23 @@ rm -rf "$S"; git clone -q --depth 2 "file://$TMP/scenC" "$S" 2>/dev/null; git -C
 run ""
 expect "held (sees 3 h), with the warning" "$RC $GO $(has "$OUT" "waiting 3 h") $(has "$OUT" "⚠️ Couldn't fetch older scraper history")" "0 data-is-new=false yes yes"
 
+echo "the newest _data commit is the clone's edge (Sartaj, nit 3: an auto-save, then 20 refused nights)"
+S="$TMP/scenF"; newrepo "$S"
+dc "$S" $((NOWR - 30 * H)) "$FINAL" a.json >/dev/null
+FA=$(dc "$S" $((NOWR - 25 * H)) "$AUTOSAVE" b.json)
+for i in $(seq 24 -1 5); do dc "$S" $((NOWR - i * H)) "$FINAL" >/dev/null; done
+git clone -q --depth 20 "file://$S" "$TMP/scenF-clone" 2>/dev/null; S="$TMP/scenF-clone"
+expect "the clone's _data log shows only its edge commit" "$(git -C "$S" log --format=%s -- _data/fl | wc -l | tr -d ' ') $(git -C "$S" log -1 --format=%s -- _data/fl)" "1 $FINAL"
+run ""
+expect "fetches more, finds the auto-save, holds" "$RC $GO $(has "$OUT" "at the clone's shallow edge: fetching 200 more") $(has "$OUT" "auto-save ${FA:0:7}, waiting 25 h")" "0 data-is-new=false yes yes"
+run "$FA"
+expect "formatted before at that auto-save: unchanged (it used to read as new every night)" "$RC $GO" "0 data-is-new=false"
+rm -rf "$S"; git clone -q --depth 20 "file://$TMP/scenF" "$S" 2>/dev/null; git -C "$S" remote set-url origin "file://$TMP/nowhere"
+run ""
+expect "the fetch fails: partial (shallow-edge), held, says so" "$RC $GO $(has "$OUT" "treated as partial") $(has "$OUT" "shallow-edge")" "0 data-is-new=false yes yes"
+run "0000000000000000000000000000000000000000"
+expect "  and a later load goes ahead marked partial" "$RC $GO $(has "$GE" "SCRAPE_WHY=shallow-edge")" "0 data-is-new=true yes"
+
 echo "N1: a final commit that changes nothing in _data still says Scrape-Complete: yes"
 S="$TMP/scenD"; newrepo "$S"
 dc "$S" $T0 "$AUTOSAVE" a.json >/dev/null; dc "$S" $((T0 + H)) "$FINAL"$'\n\nScrape-Complete: yes' >/dev/null
