@@ -357,7 +357,8 @@ jobs:
       # skips them. The release step removes assets this run did not produce, so that night's
       # release has no bundle: the README link 404s until the next good build,
       # and installed servers treat the missing version file as "could not
-      # check" (no notice, nothing cached).
+      # check" (no notice, nothing cached). The release step then leaves the
+      # nightly tag where it was, so the next daily run builds again.
       - name: Prepare release files
         shell: bash
         run: |
@@ -439,5 +440,14 @@ jobs:
             fi
           done
           # Every asset is this commit's now: only now say so (assets stay attached to the release).
-          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
-            -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          # But only for a complete nightly: without the Claude Desktop bundle or the Windows CLI the
+          # tag stays behind, so the next daily `due` run sees this commit as unpublished and builds again.
+          missing=""
+          [ -f release_files/govbot.mcpb ] || missing="$missing govbot.mcpb"
+          [ -f release_files/govbot-windows-x86_64.zip ] || missing="$missing govbot-windows-x86_64.zip"
+          if [ -n "$missing" ]; then
+            echo "::warning::Nightly released without:$missing. The nightly tag stays at the last complete build, so the next daily run builds again."
+          else
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          fi
