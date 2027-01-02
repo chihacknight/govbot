@@ -750,7 +750,7 @@
  },
  "mt": {
   "checked_on": "2027",
-  "rebuild": "2027-01-01-mt-settings",
+  "rebuild": "2027-01-02-mt-citations",
   "fields": {
    "title": {
     "source": "state_title",
@@ -768,7 +768,7 @@
     "types": [
      "proposed"
     ],
-    "note": "the Montana Code Annotated sections the Legislature's bill system lists as amended or repealed by the bill; sections it newly enacts have no number yet and aren't listed, and an enacted bill's session-law chapter is left out"
+    "note": "the Code sections the Legislature's bill system lists as amended or repealed by the bill; sections it newly enacts have no number yet and are left out, as is an enacted bill's session-law chapter"
    }
   },
   "version_sources": [

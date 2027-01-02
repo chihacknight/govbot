@@ -1119,5 +1119,10 @@ class BuiltRepoSettings(RepoCase):
         st = [l for l in self.sorted_lines("mt", "2027") if l["source"] == "state_statutes"]
         self.assertEqual([l["status"] for l in st], ["not_collected"])
 
+    def test_mt_an_enacted_bill_with_only_its_chapter_law_isnt_none(self):
+        self.one_bill("mt", "2027", citations=[{"publication": "Montanta Chapter Laws", "citation": "Chapter 12", "citation_type": "chapter", "url": None}])
+        commit_all(self.repo)
+        self.assertEqual([l["status"] for l in self.sorted_lines("mt", "2027") if l["source"] == "state_statutes"], ["not_collected"])
+
 if __name__ == "__main__":
     unittest.main()
