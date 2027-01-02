@@ -45,6 +45,7 @@ FAILURE_WORDS = {
     "S1_OUT_OF_SESSION": "the scrape returned nothing",
     "S2_OUT_OF_SESSION": "the scrape found no matching files",
     "S3_SESSION_CONFIG": "the scraper doesn't know this session",
+    "S7_SESSION_LISTED_UNKNOWN": "the site lists a session the scraper doesn't know yet (a new session?)",
     "S4_SITE_STRUCTURE": "the scraper hit a KeyError (site layout changed?)",
     "S5_SITE_STRUCTURE": "the scraper hit a ValueError/IndexError (site layout changed?)",
     "I1_NO_IMAGE": "the scraper's Docker image couldn't be pulled",

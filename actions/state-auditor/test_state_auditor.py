@@ -3074,6 +3074,10 @@ class Ready2027(unittest.TestCase):
         _, rep = audit(self.healthy(3), settings_doc=None)  # no file: the code defaults alone aren't the set
         self.assertIsNotNone(rep["settings_not_frozen"])
 
+    def test_s7_session_listed_unknown_has_words(self):  # the failure type #711 adds
+        import judge as judge_mod
+        self.assertEqual(judge_mod.words("S7_SESSION_LISTED_UNKNOWN"), "the site lists a session the scraper doesn't know yet (a new session?)")
+
     def test_settings_ok_only_without_problems_and_frozen(self):
         import settings as settings_mod
         _, rep = audit(self.healthy(3))
