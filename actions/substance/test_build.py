@@ -1063,21 +1063,33 @@ class BuiltRepoSettings(RepoCase):
             documents=[("417848 - Amendment to S 60 Filed", "amendment_text"), ("388655 - Strike All Amendment to H 767 Filed", "amendment_text"),
                        ("132210 - Amendment (Delete All) to S 126 Filed", "amendment_text"),
                        ("264008 - S Amend. to H Amend. (376033) to S 628 Filed", "amendment_text"),
-                       ("Bill Analysis -- Rules (Pre-Meeting) (2/23/2026 10:20 AM)", "state_summary")],
+                       ("Bill Analysis -- Rules (Pre-Meeting) (2/23/2026 10:20 AM)", "state_summary"),
+                       ("Bill Analysis -- Intergovernmental Affairs Subcommittee (Post-Meeting) (1/28/2026 11:53 AM)", "state_summary")],
             citations=[{"citation": "415.1034", "citation_type": "proposed", "publication": "Florida Statues"},
-                       {"citation": "2025-100", "citation_type": "chapter", "publication": "Florida Chapter Law"}])
+                       {"citation": "2001-336", "citation_type": "chapter", "publication": "Florida Chapter Law"}])
         inside = [l for l in ls if l["source"] == "fiscal_note"]
-        self.assertEqual([(l["status"], l["label"]) for l in inside], [("link_only", "Fiscal Impact Statement (a section of the staff analysis)")])
+        self.assertEqual([(l["status"], l["label"]) for l in inside], [("link_only", "Fiscal Impact Statement (a section of the staff analysis)")] * 2)
+        # the committee's action is only in the analysis written after the meeting
+        action = [l for l in ls if l["source"] == "committee_report"]
+        self.assertEqual([(l["status"], l["label"]) for l in action], [("link_only", "committee action (in the staff analysis written after the meeting)")])
+        self.assertIn("(Post-Meeting)", action[0]["state_note"])
+        # an older Law of Florida the bill amends is kept with the statutes
         cites = next(l for l in ls if l["source"] == "state_statutes")
-        self.assertIn("415.1034", json.dumps(cites)); self.assertNotIn("2025-100", json.dumps(cites))
+        self.assertEqual(cites["label"], "statutes and laws it amends")
+        self.assertIn("415.1034", json.dumps(cites)); self.assertIn("2001-336", json.dumps(cites))
         status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
-        self.assertEqual((status["committee_report"], status["amendment_summary"]), ("not_collected", "not_collected"))
+        self.assertEqual(status["amendment_summary"], "not_collected")
 
     def test_fl_documents_left_unsorted(self):
         # a Special Master's report and a House Message Summary fit no source yet: no line for either
         self.assert_sorted("fl", "2027", versions=[("S 2 Filed", "pdf_text")],
             documents=[("Special Master -- Special Master on Claim Bills (1/29/2026 2:03 PM)", None),
                        ("House Message Summary -- Ethics and Elections (3/10/2026 7:50 PM)", None)])
+
+    def test_fl_bill_not_heard_has_no_committee_action(self):
+        ls = self.assert_sorted("fl", "2027", versions=[("S 2 Filed", "pdf_text")])
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        self.assertEqual(status["committee_report"], "none_for_this_bill")
 
     def test_de_amendment_versions_fiscal_note_and_titles(self):
         # labels as Delaware listed them in the 153rd
@@ -1088,6 +1100,8 @@ class BuiltRepoSettings(RepoCase):
             abstracts=[{"note": "synopsis", "abstract": "This Act ..."}])
         self.assertEqual(sorted(l["label"] for l in ls if l["source"] == "state_title"), ["long title", "short title"])
         self.assertEqual([l["label"] for l in ls if l["source"] == "state_summary"], ["synopsis"])
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        self.assertEqual(status["amendment_summary"], "not_collected")
 
     def test_wa_reports_amendments_and_rcw_cites(self):
         # labels as Washington listed them in 2025-2026
