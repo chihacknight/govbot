@@ -951,8 +951,67 @@
  "az": {
   "rebuild": {
    "*": "",
-   "58th-1st-regular": "2027-01-01-az-map-text"
-  }
+   "58th-1st-regular": "2027-01-02-az-settings"
+  },
+  "checked_on": "58th-1st-regular",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title",
+    "note": "Arizona's short title ('tax returns; late filing; penalties'); the long title is only in the bill's text, and for a strike-everything bill the title that says what it now does (the NOW title) isn't stored."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "summary"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^(HOUSE|SENATE) -( |$)",
+    "source": "amendment_text"
+   },
+   {
+    "match": "^Conference Committee$",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^HOUSE SUMMARY: ",
+    "source": "state_summary",
+    "label_note": "the House staff's summary of the bill at the stage named (a committee, Caucus & COW, engrossed, signed or vetoed), as a web page"
+   },
+   {
+    "match": "^SENATE FACT SHEET: ",
+    "source": "state_summary",
+    "label_note": "the Senate staff's fact sheet for the committee named, or for a later stage (as passed committee, COW or the House; as enacted or vetoed), as a web page"
+   },
+   {
+    "match": "^FISCAL NOTE: ",
+    "source": "fiscal_note",
+    "label_note": "the fiscal note for the version named"
+   },
+   {
+    "match": "^(House|Senate) (ADD )?COW |^Floor [Aa]mend to |flr amend \\(ref |^SUB Floor Amend",
+    "source": "amendment_text",
+    "label_note": "an amendment on a Committee of the Whole calendar (a committee's amendment or a floor amendment), as a PDF; the bill's versions list amendments too ('HOUSE - ...', 'SENATE - ...')"
+   },
+   {
+    "match": "Minority Report$",
+    "source": "committee_report",
+    "label_note": "a committee's minority report, as a PDF"
+   },
+   {
+    "match": "^Governor's Le(tt|et)er$",
+    "source": "pdf_text",
+    "skip": true,
+    "label_note": "the Governor's letter on the bill (signing or veto); not a source govbot tracks"
+   }
+  ]
  },
  "ca": {
   "rebuild": {
@@ -1007,5 +1066,57 @@
    "*": "",
    "2027-2028": "2027-01-01-wa-map-text"
   }
+ },
+ "sd": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-02-sd-settings"
+  },
+  "checked_on": "2027",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title",
+    "note": "South Dakota's title ('revise the payment date for ...'): the full title without its opening 'An Act to'"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^[A-Z]{0,3}\\d+[A-Z]$",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": []
+ },
+ "ar": {
+  "rebuild": {
+   "*": "",
+   "2027": "2027-01-02-ar-settings"
+  },
+  "checked_on": "2027",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "subtitle",
+    "note": "Arkansas's subtitle ('TO AMEND THE LAW REGARDING ...'), not the long title ('AN ACT TO ...'), which is only in the bill's text. An appropriation's subtitle starts 'AN ACT FOR' (188 of 1,928 titles in 2025)."
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Amendment [HS]\\d+$",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^(DFA|Other|FI)\\d+$",
+    "source": "fiscal_note",
+    "label_note": "a fiscal impact statement or cost study, listed by a short code (DFA1, FI1, Other1), as a PDF"
+   }
+  ]
  }
 }
