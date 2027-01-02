@@ -177,18 +177,22 @@ this auditor can detect", never "verified".
   the bill has none, isn't logged as the bill's; IA's 746 votes from the 2026 journals were the case). Format appends
   one JSON line per vote log line to the data repo's `.windycivi/errors/placeholder_votes_set_aside.jsonl`, with the
   `bill`, the `route` (`took_placeholder`, `folded`, `filed`), the `reason` (`before_session_and_first_action`,
-  `before_session_no_actions`) and the log `line`. One daily-log line for every repo that has the file: "**Votes set
+  `before_session_no_actions`, `before_session_no_action_dates`: the bill's actions have no usable date) and the log
+  `line`. One daily-log line for every repo that has the file: "**Votes set
   aside by format** (…): IA 2027-2028: 746 new (746 took_placeholder/before_session_no_actions), 746 in all", per
   route/reason. "New" is the lines added since the last audit read it: the file is only appended to, so they're the
   lines past the count read then, whatever night stamp they carry (an old scrape formatted again stamps an old
   night). A file unchanged since (the same blob sha) isn't downloaded: "none new", the saved counts. A repo without the
   file has set nothing aside: no line, not an error. A file with fewer lines than the last read, or gone, is said
   once in that line (format never removes lines), never Needs you.
-  Needs you only for a line that doesn't read as format writes it: not JSON (a cut-off write), not an object, no
-  `bill` or `line`, or a route or reason not listed above. One item per repo, `set_aside_votes:`, naming the data
-  repo, the file and up to 5 line numbers (the rest counted), linked to the first; it's open while the file has such
-  a line and clears when none is left. A read that failed is named in "Couldn't read" and keeps the item and the
-  saved counts as they were. Lines end at "\n" only (a vote may hold U+2028). Not checked: whether a vote set aside
+  Needs you only for a NEW line that doesn't read as format writes it: not JSON (a cut-off write), not an object, no
+  `bill` or `line`, or a route or reason not listed above. "New" as above (past the last count; in a file that shrank,
+  one not known before, by a hash of the line). One item per repo, `set_aside_votes:`, naming the data repo, the file
+  and up to 5 of those line numbers (the rest counted), linked to the first. Nobody edits a data file (format never
+  rewrites it, and skips such a line itself with a warning), so the line stays: from the next audit it's "N lines
+  that don't read (known since <day>)" in the daily-log entry, the item clears, and state.json keeps each one's line
+  number, hash and first day. A new one opens it again. A read that failed is named in "Couldn't read" and keeps the
+  item and the saved counts as they were. Lines end at "\n" only (a vote may hold U+2028). Not checked: whether a vote set aside
   really wasn't its bill's (that's format's rule, and its known limits in #714).
 - **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
   releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's

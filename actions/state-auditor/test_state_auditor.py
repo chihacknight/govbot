@@ -3383,6 +3383,12 @@ class SetAsideVotes(unittest.TestCase):
                                "runs": [["took_placeholder", "before_session_and_first_action", 2],
                                         ["filed", "before_session_and_first_action", 2],
                                         ["took_placeholder", "before_session_no_actions", 2]]})
+        # The third reason (#714: the bill's actions have no usable date; first_action null, as for no actions)
+        dateless = dict(SET_ASIDE_SAMPLE[4], reason="before_session_no_action_dates")
+        got = fetch.set_aside_counts(set_aside_text([dateless]))
+        self.assertEqual((got["problem_count"], got["runs"]), (0, [["took_placeholder", "before_session_no_action_dates", 1]]))
+        self.assertEqual(fetch.SET_ASIDE_REASONS, ("before_session_and_first_action", "before_session_no_actions",
+                                                   "before_session_no_action_dates"))
         # A fold's line carries "from"; a vote holding U+2028 is still one line
         fold = dict(SET_ASIDE_SAMPLE[0], route="folded", **{"from": "country:us/state:ia/sessions/2027-2028/bills/hf1003"})
         odd = dict(SET_ASIDE_SAMPLE[2], line=SET_ASIDE_SAMPLE[2]["line"].replace("pass", "pass\u2028"))
@@ -3398,15 +3404,16 @@ class SetAsideVotes(unittest.TestCase):
                 "[1, 2]", json.dumps({k: v for k, v in SET_ASIDE_SAMPLE[0].items() if k != "line"}), good[1]]
         got = fetch.set_aside_counts(set_aside_text(rows))
         self.assertEqual((got["lines"], got["problem_count"]), (7, 5))
-        self.assertEqual([n for n, _ in got["problems"]], [3, 4, 5, 6, 7])
+        self.assertEqual([(n, pos) for n, _, pos, _ in got["problems"]], [(3, 1), (4, 2), (5, 3), (6, 4), (7, 5)])
         self.assertTrue(got["problems"][0][1].startswith("not JSON ("))
-        self.assertEqual([w for _, w in got["problems"][1:]], ["unknown route `'moved'`", "unknown reason `'@someone'`",
-                                                              "not a JSON object", "no line"])
+        self.assertEqual([w for _, w, _, _ in got["problems"][1:]], ["unknown route `'moved'`", "unknown reason `'@someone'`",
+                                                                    "not a JSON object", "no line"])
+        self.assertEqual(len({h for *_, h in got["problems"]}), 5)  # a hash per line, to know it again
         self.assertEqual(got["runs"], [["took_placeholder", "before_session_and_first_action", 1], [None, None, 5],
                                        ["took_placeholder", "before_session_and_first_action", 1]])
-        # More than 5: the first 5 named, all counted
-        got = fetch.set_aside_counts(set_aside_text(["x"] * 8))
-        self.assertEqual((len(got["problems"]), got["problem_count"]), (5, 8))
+        # More than 100: the first 100 listed, all counted
+        got = fetch.set_aside_counts(set_aside_text(["x"] * 105))
+        self.assertEqual((len(got["problems"]), got["problem_count"]), (100, 105))
 
     def test_read_once_and_skipped_while_unchanged(self):
         text = set_aside_text(SET_ASIDE_SAMPLE)
@@ -3484,24 +3491,55 @@ class SetAsideVotes(unittest.TestCase):
         self.assertEqual((rep["set_aside"], rep["unreadable"], rep["new_items"], "set_aside" in s), ([], [], [], False))
         self.assertIn("all inputs read", log)
 
-    def test_a_line_that_doesnt_read_needs_you_with_the_repo_file_and_line(self):
+    def test_only_a_new_bad_line_needs_you_and_a_known_one_is_logged(self):
         rows = [json.dumps(r) for r in SET_ASIDE_SAMPLE[:2]] + [json.dumps(dict(SET_ASIDE_SAMPLE[0], route="moved"))]
+        # Night 1: a bad line, new: Needs you, with the data repo, the file and the line
         s1, rep = self.night(set_aside_text(rows))
         self.assertEqual([it["what"] for it in rep["new_items"]],
-                         ["IA 2027-2028: 1 line of data/ia-2027-2028's .windycivi/errors/placeholder_votes_set_aside.jsonl "
+                         ["IA 2027-2028: 1 new line of data/ia-2027-2028's .windycivi/errors/placeholder_votes_set_aside.jsonl "
                           "doesn't read as format writes it: line 3: unknown route `'moved'`"])
         it = rep["new_items"][0]
         self.assertEqual((it["kind"], it["evidence"]), ("set_aside_votes", "https://github.com/data/ia-2027-2028/blob/HEAD/"
                                                         ".windycivi/errors/placeholder_votes_set_aside.jsonl#L3"))
-        self.assertIn(f"IA 2027-2028: 2 new (2 {TP}), 2 in all, 1 more that don't read (Needs you).",
-                      render.daily_log(rep))
-        # Unchanged the next night: still open, not new
+        self.assertIn(f"IA 2027-2028: 2 new (2 {TP}), 2 in all, 1 new that don't read (Needs you).", render.daily_log(rep))
+        self.assertEqual([x[:2] + x[3:] for x in s1["set_aside"]["data/ia-2027-2028"]["known"]],
+                         [[3, "unknown route `'moved'`", "2026-12-10"]])
+        # Night 2, the file unchanged: no new bad line, so it clears; the log names the line as known
         sha = s1["set_aside"]["data/ia-2027-2028"]["sha"]
         s2, rep = self.night({"sha": sha, "bytes": 1, "unchanged": True}, state=s1, day=11)
-        self.assertEqual((rep["new_items"], list(s2["items"])), ([], ["set_aside_votes:org/ia-2027-2028-scraper"]))
-        # The line put right: cleared
-        s3, rep = self.night(set_aside_text(SET_ASIDE_SAMPLE[:3]), state=s2, day=12)
-        self.assertEqual((s3["items"], [c["what"][:12] for c in rep["cleared_today"]]), ({}, ["IA 2027-2028"]))
+        self.assertEqual((s2["items"], [c["what"][:12] for c in rep["cleared_today"]]), ({}, ["IA 2027-2028"]))
+        self.assertIn(f"IA 2027-2028: none new, 2 in all (2 {TP}), 1 line that don't read (known since 2026-12-10).",
+                      render.daily_log(rep))
+        # ... and the same with good lines appended after it (the file changed): still known, not new
+        rows2 = rows + [json.dumps(SET_ASIDE_SAMPLE[2])]
+        s2b, rep = self.night(set_aside_text(rows2), state=s2, day=12)
+        self.assertEqual((rep["new_items"], rep.get("back_items"), s2b["items"]), ([], [], {}))
+        self.assertIn(f"IA 2027-2028: 1 new (1 {FILED}), 3 in all (1 {FILED}, 2 {TP}), 1 line that don't read "
+                      "(known since 2026-12-10).", render.daily_log(rep))
+        # Night 3: a new bad line: Needs you again, naming only the new one
+        rows3 = rows2 + ["{\"bill\": \"cut off"]
+        s3, rep = self.night(set_aside_text(rows3), state=s2b, day=13)
+        opened = rep["new_items"] + rep["back_items"]
+        self.assertEqual(len(opened), 1)
+        self.assertIn("1 new line of data/ia-2027-2028's", opened[0]["what"])
+        self.assertIn("line 5: not JSON", opened[0]["what"])
+        self.assertNotIn("line 3", opened[0]["what"])
+        self.assertIn("1 new that don't read (Needs you), 1 line that don't read (known since 2026-12-10).",
+                      render.daily_log(rep))
+        self.assertEqual([x[3] for x in s3["set_aside"]["data/ia-2027-2028"]["known"]], ["2026-12-10", "2026-12-13"])
+
+    def test_a_file_rewritten_shorter_names_only_bad_lines_not_known(self):
+        bad = json.dumps(dict(SET_ASIDE_SAMPLE[0], reason="later"))
+        rows = [json.dumps(r) for r in SET_ASIDE_SAMPLE[:4]] + [bad]
+        s1, _ = self.night(set_aside_text(rows))
+        # Rewritten with fewer lines: the known bad line moved up (not new); a bad line not seen before is
+        self.assertEqual(list(s1["items"]), ["set_aside_votes:org/ia-2027-2028-scraper"])  # night 1's, for line 5
+        s2, rep = self.night(set_aside_text([json.dumps(SET_ASIDE_SAMPLE[0]), bad, "nope"]), state=s1, day=11)
+        self.assertEqual([it["what"].split(": ", 1)[1] for it in s2["items"].values()],
+                         ["1 new line of data/ia-2027-2028's .windycivi/errors/placeholder_votes_set_aside.jsonl doesn't "
+                          "read as format writes it: line 3: not JSON (`'Expecting value: line 1 column 1 (char 0)'`)"])
+        self.assertIn("1 line that don't read (known since 2026-12-10)", render.daily_log(rep))
+        self.assertIn("fewer lines than the last read (3, was 5)", render.daily_log(rep))
 
     def test_a_read_that_failed_keeps_the_item_and_the_counts(self):
         rows = [json.dumps(r) for r in SET_ASIDE_SAMPLE[:2]] + ["{"]

@@ -22,8 +22,11 @@ def _set_aside_text(s):
     n_new, n_all = sum(s["new"].values()), sum(s["total"].values())
     text = f"{s['name']}: " + (f"{n_new:,} new ({per(s['new'])}), " if n_new else "none new, ")
     text += f"{n_all:,} in all" + (f" ({per(s['total'])})" if s["total"] and s["total"] != s["new"] else "")
-    if s["problem_count"]:
-        text += f", {s['problem_count']:,} more that don't read (Needs you)"
+    if s.get("new_problems"):
+        text += f", {s['new_problems']:,} new that don't read (Needs you)"
+    if s.get("known_problems"):
+        since = f" (known since {s['known_since']})" if s.get("known_since") else " (known)"
+        text += f", {s['known_problems']:,} line{'' if s['known_problems'] == 1 else 's'} that don't read{since}"
     return text + (f"; {s['note']}" if s.get("note") else "")
 
 

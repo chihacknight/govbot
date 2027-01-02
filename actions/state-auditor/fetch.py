@@ -19,8 +19,8 @@ replayed. Shape:
                                      "settled": n} | null
                                     (see open_returns; null: no vote_key_returns.jsonl, or a file couldn't be read),
                 "set_aside": {"sha", "bytes", "lines": n, "runs": [[route, reason, n], ...] (file order; a line
-                              that doesn't read is [null, null, n]), "problems": [[line number, what], ...] (at most
-                              5), "problem_count": n} | {"sha", "bytes", "unchanged": true} (the file the last audit
+                              that doesn't read is [null, null, n]), "problems": [[line number, what, position,
+                              hash], ...] (at most 100), "problem_count": n} | {"sha", "bytes", "unchanged": true} (the file the last audit
                               read, not read again) | null (see read_set_aside; null: no set-aside file, or a read
                               that failed, named in errors),
                 "errors": ["what couldn't be read: why", ...]}]}
@@ -406,21 +406,26 @@ def open_returns(returns_text, manifests):
 # Votes format set aside as not their bill's (#714, actions/format/utils/set_aside.py): dated before their session's
 # start and before the bill's first action, or the bill has none (IA's 746 votes from the 2026 journals, filed under
 # 2027-2028). One JSON line per vote log line, appended to and never rewritten: "bill", "route" (ROUTES there), "from"
-# (folded only), "reason", "vote_date", "session_start", "first_action", "night" (the run's first_seen) and "line"
-# (the log line, byte for byte). A repo without the file has set nothing aside: normal, nothing to say.
+# (folded only), "reason", "vote_date", "session_start", "first_action", "night" (the scrape commit's time, with its
+# offset; the auditor doesn't use it) and "line" (the log line, byte for byte). At <data repo root>/.windycivi/errors/
+# (confirmed with format fixes, 2027-01-02). A repo without the file has set nothing aside: normal, nothing to say.
 SET_ASIDE_FILE = ".windycivi/errors/placeholder_votes_set_aside.jsonl"
 SET_ASIDE_READ = "set-aside votes"  # how a read of it that failed starts its error line (judge keeps the item)
 SET_ASIDE_ROUTES = ("took_placeholder", "folded", "filed")
-SET_ASIDE_REASONS = ("before_session_and_first_action", "before_session_no_actions")
+# first_action is null for both no-action reasons; no_action_dates: the bill has actions, none with a usable date
+SET_ASIDE_REASONS = ("before_session_and_first_action", "before_session_no_actions", "before_session_no_action_dates")
 MAX_SET_ASIDE_BYTES = 100 * 2**20  # the contents API's own limit; IA's 746 lines are 8.2 MB (a line holds the vote)
+MAX_SET_ASIDE_PROBLEMS = 100  # lines that don't read, named one by one (all are counted)
 
 
 def set_aside_counts(text):
     """{"lines", "runs", "problems", "problem_count"} of the set-aside file's text. A line counts when it's a JSON
     object with "bill" and "line" as strings and a route and reason format writes (SET_ASIDE_ROUTES, _REASONS); any
-    other line is a problem, named by its line number in the file (blank lines count for the number, not as lines).
-    Lines end at "\n" only, as in _jsonl (a vote may hold U+2028). "runs" counts consecutive lines of one
-    (route, reason) in file order, so the judge can tell the lines added since its last read (the file only grows)."""
+    other line is a problem: [its line number in the file (blank lines count for the number, not as lines), what,
+    its position among the lines (from 0), a hash of the line], the first MAX_SET_ASIDE_PROBLEMS of them (all are
+    counted). Lines end at "\n" only, as in _jsonl (a vote may hold U+2028). "runs" counts consecutive lines of one
+    (route, reason) in file order, so the judge can tell the lines added since its last read (the file only grows);
+    the hash tells a known bad line from a new one in a file that shrank."""
     runs, problems, count, lines = [], [], 0, 0
     for n, raw in enumerate(text.split("\n"), 1):
         if not raw.strip():
@@ -445,8 +450,8 @@ def set_aside_counts(text):
         key = [None, None] if what else [e["route"], e["reason"]]
         if what:
             count += 1
-            if len(problems) < MAX_EXAMPLES:
-                problems.append([n, what])
+            if len(problems) < MAX_SET_ASIDE_PROBLEMS:
+                problems.append([n, what, lines - 1, hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]])
         if runs and runs[-1][:2] == key:
             runs[-1][2] += 1
         else:
