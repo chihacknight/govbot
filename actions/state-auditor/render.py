@@ -117,6 +117,8 @@ def daily_log(rep):
         bills.append(f"format failed: {_list(rep['format_failed'])}")
     if rep["format_not_run"]:
         bills.append(f"format didn't run: {_list(rep['format_not_run'])}")
+    if rep.get("no_bills_yet"):
+        bills.append(f"no bills yet (format ran; the session has none filed so far): {_list(rep['no_bills_yet'])}")
     if rep["bills_no_record"]:
         bills.append(f"no new-bill record yet (format hasn't written one): {_list(rep['bills_no_record'])}")
     if rep["bills_unreadable"]:

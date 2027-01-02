@@ -431,7 +431,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
               "settings_not_frozen": None if settings_sha == settings_mod.FROZEN_SHA256 else settings_sha,
               "fallback_reads": 0, "runs": [], "manual_only": [], "schedule_off": [],
               "new_bills": [], "format_ran": [], "format_failed": [], "format_running": [],
-              "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "run_problems": [], "fleet": [],
+              "format_not_run": [], "bills_unreadable": [], "bills_no_record": [], "no_bills_yet": [],
+              "run_problems": [], "fleet": [],
               "separate_failures": [], "possibly_shared": [],
               "proxy": [], "heads_up": [], "new_items": [], "back_items": [], "cleared_today": [], "open_items": [], "weekly": None,
               # Inputs that failed: their sections say "not checked", never a quiet result.
@@ -934,8 +935,11 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
         nbs = r.get("new_bills_seen")
         if nbs is None:
             unread = any(e.startswith("latest_timestamp_seen") for e in r.get("errors") or [])
-            if not unread and format_night(r.get("format_runs"), window_start, now)[0] == "red":
-                report["format_failed"].append(r["name"])  # never formatted, and its format is red (#722's hold too)
+            night = format_night(r.get("format_runs"), window_start, now)
+            if not unread and night[0] == "red":
+                # never formatted, and its format is red (#722's hold too); #722's "No bills" on a repo that never had
+                # one: the session has no bills filed yet, nothing to fix
+                report["no_bills_yet" if red_title(r, night[4]) == NO_BILLS else "format_failed"].append(r["name"])
                 continue
             if idle:
                 continue
@@ -1226,6 +1230,19 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
 
 
 FIRST_LOAD_WAITING = "First load waiting"  # #722's ::error title: a new repo's first load held over 48 h, now red
+NO_BILLS = "No bills"  # #722's ::error title: format has run (its marker holds a sha), but the repo has no bills
+
+
+def red_title(r, newest):
+    """The title of the newest red format run's first failure annotation (fetch's format_error), or None."""
+    err = r.get("format_error") or {}
+    return err.get("title") if newest and err.get("run") == newest.get("id") else None
+
+
+def never_had_bills(r):
+    """No latest_timestamp_seen.txt (format has never recorded a bill), and that file's read didn't fail."""
+    return r.get("new_bills_seen") is None and not any(
+        e.startswith("latest_timestamp_seen") for e in r.get("errors") or [])
 
 
 def format_night(fr, window_start, now):
@@ -1282,10 +1299,12 @@ def _format_failures(repos, items, unreadable, candidate, window_start, now, fle
         fr = r.get("format_runs")
         tonight, streak, open_ended, first, newest = format_night(fr, window_start, now)
         keep = key in unreadable or fr is None or tonight in (None, "running")
-        err = r.get("format_error") if newest and (r.get("format_error") or {}).get("run") == newest.get("id") else None
+        err = r.get("format_error") if red_title(r, newest) is not None else None
+        if not keep and tonight == "red" and red_title(r, newest) == NO_BILLS and never_had_bills(r):
+            tonight = "no_bills_yet"  # a session with no bills filed yet: the daily log's line only, never an item
         judged.append((r, "keep" if keep else tonight, streak, open_ended, first, newest, err))
     # #722's "First load waiting" is about the scrape, not format: never in the fleet count, always its own item with
-    # the hand-start advice (Sartaj's review of #731, 1)
+    # the hand-start advice (Sartaj's review of #731, 1). "No bills" on a repo that never had any isn't counted either.
     red = [j for j in judged if j[1] == "red" and (j[6] or {}).get("title") != FIRST_LOAD_WAITING]
     fleet = len(red) >= fleet_min
     open_fleet = sorted(k for k in items if k.startswith(FORMAT_FLEET))
@@ -1294,7 +1313,11 @@ def _format_failures(repos, items, unreadable, candidate, window_start, now, fle
         names = sorted(j[0]["name"] for j in red)
         shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
         red_on = Counter()  # UTC day -> repos whose finished format runs that day all failed
+        not_counted = {id(j[0]) for j in judged if j[1] == "no_bills_yet"
+                       or j[1] == "red" and (j[6] or {}).get("title") == FIRST_LOAD_WAITING}
         for r in repos:
+            if id(r) in not_counted:
+                continue
             days = defaultdict(list)
             for f in r.get("format_runs") or []:
                 if f["status"] == "completed":
@@ -1320,12 +1343,11 @@ def _format_failures(repos, items, unreadable, candidate, window_start, now, fle
     for r, tonight, streak, open_ended, first, newest, err in judged:
         key, name, data = r["scraper"], r["name"], r["data"]
         k = f"format:{key}"
-        if tonight in ("keep", "green") or id(r) in in_fleet:
+        if tonight in ("keep", "green", "no_bills_yet") or id(r) in in_fleet:
             if (tonight == "keep" or id(r) in in_fleet) and k in items:  # open before the fleet night: kept
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
             continue
-        never = r.get("new_bills_seen") is None and not any(
-            e.startswith("latest_timestamp_seen") for e in r.get("errors") or [])
+        never = never_had_bills(r)
         if not never and streak < 2:
             continue  # one red night on a formatted repo: the daily log's line only
         waiting = bool(err) and err.get("title") == FIRST_LOAD_WAITING

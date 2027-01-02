@@ -83,6 +83,10 @@ this auditor can detect", never "verified".
   - a **formatted** repo on its second red night in a row ("format of <data repo> failed 2 nights in a row"); one red
     night is the daily-log line only. A day counts as green when a run that day succeeded;
   - on-demand pairs too (FL's), when a format run exists since the last audit.
+  - not for #722's `::error title=No bills::` (format has run, but the repo has no bills) on a repo that has never
+    had bills (no `latest_timestamp_seen.txt`): a session whose scrape holds only jurisdiction files so far is red
+    every night until the legislature files bills, which nobody can fix. It's the bills line's "no bills yet" only,
+    never an item and never counted for the fleet item. On a repo that had bills, "No bills" keeps the 2-night rule.
   One item per repo, `format:`, with the newest red run as its evidence and the first red run as its start; it
   clears with the next green night. A night without a format run, one still running, or runs that couldn't be read
   keep it as it was.

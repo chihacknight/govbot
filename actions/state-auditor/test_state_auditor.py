@@ -3460,6 +3460,49 @@ class FormatRed(unittest.TestCase):
             self.assertEqual(len(rep["new_items"]), 1 if day == 8 else 0, day)
         self.assertEqual(keys, [[("fleet:format:2026-12-08", "2026-12-08T00:00:00Z")]] * 7)
 
+    def test_no_bills_on_a_repo_that_never_had_any_is_a_log_line_only(self):
+        # #722's "No bills": format has run, but the session's scrape holds only jurisdiction files so far
+        no_bills = {"title": "No bills", "message": "Format has run (0123456) but this repo has no bills: check "
+                    ".windycivi/errors/ (a wrong session id files every bill under wrong_session/)."}
+
+        def new(k, day):
+            return repo(f"N{k} 2027", daily(300 * (k + 1), 4, lambda _: fresh(), end=f"2026-12-{day:02d}T05:00:00"),
+                        session="2027", state=f"n{k}", new_bills_seen=None,
+                        format_runs=[frun(1000 * d + k, f"2026-12-{d:02d}T06:00:00Z") for d in range(day - 2, day + 1)],
+                        format_error={"run": 1000 * day + k, **no_bills})
+        s, rep = audit([new(0, 10)] + self.healthy(1), now=at("2026-12-10T20:00:00"))
+        self.assertEqual(rep["new_items"], [])
+        log = render.daily_log(rep)
+        self.assertIn("no bills yet (format ran; the session has none filed so far): N0 2027", log)
+        self.assertNotIn("format failed: N0 2027", log)
+        # Night after night: still never an item
+        s2, rep = audit([new(0, 11)] + self.healthy(1, end="2026-12-11T05:00:00"), now=at("2026-12-11T20:00:00"), state=s)
+        self.assertEqual((rep["new_items"], s2["items"]), ([], {}))
+        # Never counted toward the fleet: 3 such repos plus 2 ordinary reds give the 2 reds' own items, no fleet
+        end = "2026-12-10T05:00:00"
+        reds = [repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end=end),
+                     format_runs=[frun(10 * k + 1, "2026-12-09T06:00:00Z"), frun(10 * k + 2, f"2026-12-10T06:0{k}:00Z")])
+                for k in range(2)]
+        _, rep = audit([new(k, 10) for k in range(3)] + reds, now=at("2026-12-10T20:00:00"))
+        self.assertEqual(sorted(it["kind"] for it in rep["new_items"]), ["format_failed", "format_failed"])
+        # Only the exact title: another red on such a repo is its first-format item
+        _, rep = audit([dict(new(0, 10), format_error={"run": 10000, "title": "No bills!", "message": "x"})]
+                       + self.healthy(1), now=at("2026-12-10T20:00:00"))
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["first_format_failed"])
+
+    def test_no_bills_on_a_repo_that_had_bills_keeps_the_two_night_rule(self):
+        no_bills = {"title": "No bills", "message": "Format has run (0123456) but this repo has no bills"}
+        runs = [frun(1, "2026-12-09T06:00:00Z", "success")]
+        oh = lambda fr, day: repo("OH", daily(1, 4, lambda _: fresh(), end=f"2026-12-{day:02d}T05:00:00"),  # noqa: E731
+                                  format_runs=fr, format_error={"run": fr[-1]["id"], **no_bills})
+        s1, rep = self.night(oh(runs + [frun(2, "2026-12-10T06:00:00Z")], 10), 10)
+        self.assertEqual(rep["new_items"], [])
+        self.assertIn("format failed: OH", render.daily_log(rep))
+        s2, rep = self.night(oh(runs + [frun(2, "2026-12-10T06:00:00Z"), frun(3, "2026-12-11T06:00:00Z")], 11), 11, s1)
+        self.assertEqual([it["what"] for it in rep["new_items"]],
+                         ["OH: format of data/oh failed 2 nights in a row (`'Format has run (0123456) but this repo has "
+                          "no bills'`)"])
+
     def test_an_annotation_is_capped_and_inert(self):
         long = "`@someone` [x](https://example) " + "y" * 200
         nd = repo("ND 70", daily(1, 4, lambda _: fresh()), session="70", state="nd", new_bills_seen=None,
