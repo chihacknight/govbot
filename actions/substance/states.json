@@ -963,14 +963,85 @@
  "de": {
   "rebuild": {
    "*": "",
-   "154": "2027-01-01-de-map-text"
-  }
+   "154": "2027-01-02-de-settings"
+  },
+  "checked_on": "154",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "long title",
+    "note": "Delaware's long title ('AN ACT TO AMEND TITLE 26 OF THE DELAWARE CODE RELATING TO ...'); the short title is in other_titles."
+   },
+   "other_titles": {
+    "source": "state_title",
+    "label": "short title"
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "synopsis"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^[HS]A \\d+ to ",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal Note$",
+    "source": "fiscal_note",
+    "label_note": "the fiscal note, as a PDF"
+   }
+  ]
  },
  "fl": {
   "rebuild": {
    "*": "",
-   "2027": "2027-01-01-fl-map-text"
-  }
+   "2027": "2027-01-02-fl-settings"
+  },
+  "checked_on": "2027",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "catchline",
+    "note": "Florida's short catchline ('Information Technology'); the long title ('An act relating to ...') is only in the bill's text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "summary"
+   },
+   "citations": {
+    "source": "state_statutes",
+    "label": "statutes it cites",
+    "types": ["proposed"],
+    "note": "the Florida Statutes sections the Legislature lists for the bill; the session-law chapter of an enacted bill (citation_type 'chapter') is left out"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^\\d+ - .*Amend",
+    "source": "amendment_text",
+    "label_note": "an amendment, named by its number and the version it amends"
+   },
+   {
+    "match": "^Bill Analysis -- ",
+    "source": "state_summary",
+    "label_note": "a committee staff's Bill Analysis and Fiscal Impact Statement for the meeting named, as a PDF"
+   }
+  ],
+  "also_inside": [
+   {
+    "document_match": "^Bill Analysis -- ",
+    "source": "fiscal_note",
+    "label": "Fiscal Impact Statement (a section of the staff analysis)"
+   }
+  ]
  },
  "ia": {
   "rebuild": {
@@ -1005,7 +1076,38 @@
  "wa": {
   "rebuild": {
    "*": "",
-   "2027-2028": "2027-01-01-wa-map-text"
-  }
+   "2027-2028": "2027-01-02-wa-settings"
+  },
+  "checked_on": "2027-2028",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "description",
+    "note": "Washington's long description ('Concerning ...'); the short description and the legal title ('AN ACT Relating to ...') aren't stored."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "citations": {
+    "source": "state_statutes",
+    "label": "RCW sections it affects",
+    "types": ["proposed", "final"],
+    "note": "the RCW sections the Legislature lists for the bill: 'proposed' before it passes, 'final' once it has (in 2025-2026 every passed bill had only final cites, every other bill only proposed ones); the session-law chapter (citation_type 'chapter') is left out"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Report( for .+)?$",
+    "source": "state_summary",
+    "label_note": "a House bill report on the version named: a staff analysis before the hearing (HBA in the file name) or the committee's report after it (HBR); the note doesn't say which"
+   },
+   {
+    "match": "^Amendment ",
+    "source": "amendment_text",
+    "label_note": "a House amendment, as HTML (from the House amendments folder)"
+   }
+  ]
  }
 }

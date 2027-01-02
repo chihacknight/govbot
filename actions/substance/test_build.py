@@ -87,11 +87,11 @@ class AnyRepo(RepoCase):
         self.assertFalse(os.path.exists(f"{self.out}/tx.checks.json"))
 
     def test_a_state_with_no_settings(self):
-        self.assertEqual(sessions.settings("fl"), {})  # no settings (an entry with only a rebuild token is none)
+        # built with no settings (FL has had some since 2027-01; build_with stands in for a jurisdiction with none)
         make_bill(self.repo, "fl", "2027", "HB1")
         make_bill(self.repo, "fl", "2027", "HB2", with_text=False)
         commit_all(self.repo)
-        r = self.build("fl")
+        r = self.build_with("fl", {})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         stats = json.load(open(f"{self.out}/fl.stats.json"))
         self.assertEqual((stats["session"], stats["settings"], stats["bills"]), ("2027", "state_settings_unchecked", 2))
@@ -126,10 +126,10 @@ class AnyRepo(RepoCase):
 
     def test_an_empty_field_is_none_for_this_bill_only_where_the_map_says_we_collect_it(self):
         # quirks #4, #8, #148, #465: a field read (here the defaults: no settings) but not collected stayed
-        # "none for this bill", which said the state has none. ID has settings since 2027-01 (they read `subject`
-        # too, so its case still shows the rule); the others have none.
+        # "none for this bill", which said the state has none. ID and WA have settings since 2027-01 (they read
+        # `subject` too, so their cases still show the rule); the others have none.
         for st in ("pa", "ia", "id", "wa"):
-            if st != "id":
+            if st not in ("id", "wa"):
                 self.assertEqual(sessions.settings(st), {})
             make_bill(self.repo, st, "2025-2026", "HB1")
         d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/HB2"
@@ -170,7 +170,7 @@ class AnyRepo(RepoCase):
 
     def test_no_settings_never_says_a_filled_field_is_missing(self):
         # review finding 1: fl and az had "not_collected" titles and "none_for_this_bill" summaries next to a
-        # metadata.json that has them
+        # metadata.json that has them. Built with no settings (FL has had some since 2027-01)
         make_bill(self.repo, "fl", "2027", "SB32")
         d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/SB32"
         md = json.load(open(f"{d}/metadata.json"))
@@ -180,7 +180,7 @@ class AnyRepo(RepoCase):
                       {"url": "https://example.org/a.pdf", "media_type": "application/pdf"}]}])
         write(f"{d}/metadata.json", json.dumps(md))
         commit_all(self.repo)
-        r = self.build("fl")
+        r = self.build_with("fl", {})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         ls = self.lines("fl", "2027", "SB32")
         by = {}
@@ -1056,6 +1056,51 @@ class BuiltRepoSettings(RepoCase):
         self.assertTrue(inside[0]["label"].endswith("its link needs a sign-in with a free Nevada Legislature account"), inside[0]["label"])
         notes = [l["state_note"] or "" for l in ls if l["label"] in ("AB3 Work Session Document", "AB 5 Work Session Document with Amendments")]
         self.assertTrue(len(notes) == 2 and all("free Nevada Legislature account" in n for n in notes), notes)
+
+    def test_fl_amendments_and_analyses_with_the_fiscal_impact_inside(self):
+        # labels as Florida listed them in 2026
+        ls = self.assert_sorted("fl", "2027", versions=[("S 60 Filed", "pdf_text"), ("H 4077 c1", "pdf_text"), ("S 1404 er", "pdf_text")],
+            documents=[("417848 - Amendment to S 60 Filed", "amendment_text"), ("388655 - Strike All Amendment to H 767 Filed", "amendment_text"),
+                       ("132210 - Amendment (Delete All) to S 126 Filed", "amendment_text"),
+                       ("264008 - S Amend. to H Amend. (376033) to S 628 Filed", "amendment_text"),
+                       ("Bill Analysis -- Rules (Pre-Meeting) (2/23/2026 10:20 AM)", "state_summary")],
+            citations=[{"citation": "415.1034", "citation_type": "proposed", "publication": "Florida Statues"},
+                       {"citation": "2025-100", "citation_type": "chapter", "publication": "Florida Chapter Law"}])
+        inside = [l for l in ls if l["source"] == "fiscal_note"]
+        self.assertEqual([(l["status"], l["label"]) for l in inside], [("link_only", "Fiscal Impact Statement (a section of the staff analysis)")])
+        cites = next(l for l in ls if l["source"] == "state_statutes")
+        self.assertIn("415.1034", json.dumps(cites)); self.assertNotIn("2025-100", json.dumps(cites))
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        self.assertEqual((status["committee_report"], status["amendment_summary"]), ("not_collected", "not_collected"))
+
+    def test_fl_documents_left_unsorted(self):
+        # a Special Master's report and a House Message Summary fit no source yet: no line for either
+        self.assert_sorted("fl", "2027", versions=[("S 2 Filed", "pdf_text")],
+            documents=[("Special Master -- Special Master on Claim Bills (1/29/2026 2:03 PM)", None),
+                       ("House Message Summary -- Ethics and Elections (3/10/2026 7:50 PM)", None)])
+
+    def test_de_amendment_versions_fiscal_note_and_titles(self):
+        # labels as Delaware listed them in the 153rd
+        ls = self.assert_sorted("de", "154", versions=[("Bill Text", "pdf_text"), ("HA 1 to HB 71", "amendment_text"),
+                                                       ("SA 1 to SS 1 for SB 116", "amendment_text"), ("HA 1 to HS 1 for HB 368", "amendment_text")],
+            documents=[("Fiscal Note", "fiscal_note")],
+            other_titles=[{"note": "short title", "title": "Public Service Commission/Require/Customer Funds"}],
+            abstracts=[{"note": "synopsis", "abstract": "This Act ..."}])
+        self.assertEqual(sorted(l["label"] for l in ls if l["source"] == "state_title"), ["long title", "short title"])
+        self.assertEqual([l["label"] for l in ls if l["source"] == "state_summary"], ["synopsis"])
+
+    def test_wa_reports_amendments_and_rcw_cites(self):
+        # labels as Washington listed them in 2025-2026
+        ls = self.assert_sorted("wa", "2027-2028", versions=[("Bill", "pdf_text"), ("Engrossed Second Substitute Bill", "pdf_text")],
+            documents=[("Report", "state_summary"), ("Report for Engrossed Second Substitute", "state_summary"),
+                       ("Amendment APP H2189.1", "amendment_text"), ("Amendment WALJ ADAM 258", "amendment_text")],
+            citations=[{"citation": "9.68a.040", "citation_type": "proposed", "publication": "Revised Code of Washington"},
+                       {"citation": "10.93", "citation_type": "final", "publication": "Revised Code of Washington"},
+                       {"citation": "Chapter 37", "citation_type": "chapter", "publication": "WA 2025 Laws"}])
+        cites = json.dumps(next(l for l in ls if l["source"] == "state_statutes"))
+        self.assertIn("9.68a.040", cites); self.assertIn("10.93", cites); self.assertNotIn("Chapter 37", cites)
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        self.assertEqual((status["committee_report"], status["amendment_summary"]), ("not_collected", "not_collected"))
 
     def test_ok_amendments_but_not_substitutes(self):
         self.assert_sorted("ok", "2027", versions=[
