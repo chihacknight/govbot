@@ -1105,5 +1105,30 @@ class BuiltRepoSettings(RepoCase):
         self.assertEqual((cites["status"], cites["where_to_get_it"].split(";")[0]), ("not_collected", "bill JSON sectionAffectedList[].secNo"))
 
 
+    def test_nh_2027_cuts_the_analysis_and_fiscal_note_and_leaves_the_abstracts_unread(self):
+        # the 2027 scraper also puts both in abstracts; the cuts give the same blocks from every version, so abstracts stay unread
+        d = self.one_bill("nh", "2027", documents=["Senate Judiciary Hearing Report"], subject=["Crimes, Crim.Proc. & Corr."],
+                          abstracts=[{"note": "Analysis (Office of Legislative Services)", "abstract": "This bill makes threats to sports officials a crime."},
+                                     {"note": "Fiscal Note (Office of Legislative Budget Assistant)", "abstract": "SB 18-FN- Fiscal Note ..."}])
+        self.saved_version(d, "https://gc.nh.gov/bill_status/legacy/bs2016/billText.aspx?sy=2027&v=SI&id=284&txtFormat=html", "Introduced",
+                           "text/html", "billText_Introduced.aspx?sy=2027&v=SI&id=284&txtFormat=html", "<html><body><p>ANALYSIS</p></body></html>",
+                           "SB18 — Introduced - NH General Court Skip to bill text SB18 — Introduced " + "words. " * 20 +
+                           "ANALYSIS This bill makes threats to sports officials a crime. Explanation: Matter added ... "
+                           "27-0527 12/15/2026 SB 18-FN- Fiscal Note BILL AS INTRODUCED AN ACT relative to threats. FISCAL IMPACT: none.")
+        commit_all(self.repo)
+        ls = self.sorted_lines("nh", "2027")
+        by = lambda src: [l for l in ls if l["source"] == src]
+        self.assertEqual([(l["how"], l["text"]) for l in by("state_summary")], [("cut_from_text", "This bill makes threats to sports officials a crime.")])
+        fn = by("fiscal_note")
+        self.assertEqual([(l["how"], l["text"][:20]) for l in fn], [("cut_from_text", "BILL AS INTRODUCED A")])
+        self.assertEqual([(l["status"], l["items"]) for l in by("state_tags")], [("have", ["Crimes, Crim.Proc. & Corr."])])
+        self.assertEqual([(l["status"], l["source"]) for l in ls if l["label"] == "Senate Judiciary Hearing Report"], [("link_only", "committee_report")])
+        self.assertIn("page_text_mixed_in", {c["code"] for c in by("state_text")[0]["caveats"]})
+
+    def test_nh_amendments_are_not_bill_text_and_a_bill_with_no_fiscal_note_isnt_none(self):
+        ls = self.assert_sorted("nh", "2027", versions=[("Introduced", "pdf_text"), ("House Passed", "pdf_text"),
+                                ("Amendment: #2027-0594h", "amendment_text")])
+        self.assertNotIn("none_for_this_bill", [l["status"] for l in ls if l["source"] == "fiscal_note"])
+
 if __name__ == "__main__":
     unittest.main()

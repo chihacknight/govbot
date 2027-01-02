@@ -117,12 +117,16 @@
   "checked_on": "2026",
   "rebuild": {
    "*": "",
-   "2027": "2027-01-01-nh-map-text"
+   "2027": "2027-01-02-nh-substance"
   },
   "fields": {
    "title": {
     "source": "state_title",
     "label": "title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subject (the Legislature's subject code)"
    }
   },
   "version_sources": [
@@ -131,20 +135,34 @@
     "source": "amendment_text"
    }
   ],
-  "document_sources": [],
+  "document_sources": [
+   {
+    "match": "Report$",
+    "source": "committee_report",
+    "label_note": "a hearing or committee report page"
+   }
+  ],
+  "text_caveats": {
+   "html": [
+    "page_text_mixed_in"
+   ]
+  },
+  "text_notes": {
+   "html": "The text starts with the General Court's page heading (for example, on SB18: 'SB18 — Introduced - NH General Court Skip to bill text ...') before the bill's own words. Some older pages (an earlier design, seen on 2025-2026 bills) have no heading."
+  },
   "cut_from_text": [
    {
     "source": "state_summary",
     "label": "Analysis (printed in the bill)",
     "versions": ".",
     "start": "ANALYSIS",
-    "end": "-\\s-\\s-|-{5,}|Explanation:"
+    "end": "-\\s-\\s-|-----+|Explanation:"
    },
    {
     "source": "fiscal_note",
     "label": "Fiscal note (printed at the end of the bill, by the Legislative Budget Assistant)",
     "versions": ".",
-    "start": "FISCAL ?NOTE",
+    "start": "(?i)FISCAL ?NOTE",
     "end": "\\Z"
    }
   ]
