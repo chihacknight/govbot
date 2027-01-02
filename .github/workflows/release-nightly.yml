@@ -2,8 +2,38 @@ name: Govbot Nightly
 
 on:
   workflow_dispatch:
+  # A merge to main builds and publishes a new nightly only when it changes what the nightly is built from:
+  # the pull-request list below, plus the generated locale table (it is compiled into govbot, so a session
+  # merge must ship it) and VERSION. Other merges (pipeline, docs, data settings) leave the last nightly in
+  # place, and so skip Windows nightly and the end-to-end test, which run after a nightly is published.
+  # To publish one by hand, run this workflow from the Actions tab. A daily run makes up for a nightly that failed
+  # (a macOS runner that never started, 01-01): it builds only when a file on the list changed since the commit the
+  # `nightly` tag points at (the `due` job), so a quiet day costs one short job.
+  schedule:
+    - cron: "20 5 * * *" # daily, 05:20 UTC: before the end-to-end test (06:00) and Windows nightly (06:40)
   push:
     branches: [ "main" ]
+    paths:
+      - ".github/workflows/release-nightly.yml"
+      - "VERSION"
+      - "actions/govbot/**"
+      - "!actions/govbot/**/*.md"
+      - "!actions/govbot/tests/**"
+      - "!actions/govbot/mocks/**"
+      - "!actions/govbot/tapes/**"
+      - "!actions/govbot/examples/**"
+      - "!actions/govbot/scripts/**"
+      - "!actions/govbot/action.yml"
+      - "!actions/govbot/justfile"
+      - "actions/mcp/**"
+      - "!actions/mcp/**/*.md"
+      - "!actions/mcp/scenarios/**"
+      - "!actions/mcp/__snapshots__/**"
+      - "!actions/mcp/scripts/**"
+      - "actions/mcp/scripts/build-bundle.sh"
+      - "scripts/windows-checkout.sh"
+      - "scripts/windows_sparse_dirs.py"
+      - "scripts/windows-vc-runtime.sh"
   # The files the CLI and the bundle are built from (as desktop-release.yml's list, plus the scripts the build runs),
   # not docs, tests or tapes.
   pull_request:
@@ -42,8 +72,60 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Every event but the daily schedule builds. The schedule builds when main has a change on the push list (the
+  # same files, as git pathspecs) that the published nightly doesn't: a commit in tag..HEAD touches the list. No
+  # tag, or a tag git can't place, builds too. Windows nightly and the end-to-end test don't follow a scheduled
+  # run (they have their own later crons).
+  due:
+    name: Is a nightly due
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'schedule'
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != schedule ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/nightly" --jq .object.sha 2>/dev/null || true)"
+          # The push list as git pathspecs. build-bundle.sh sits in a folder the list leaves out, so it is asked
+          # about on its own.
+          main_list=(.github/workflows/release-nightly.yml VERSION actions/govbot actions/mcp
+            scripts/windows-checkout.sh scripts/windows_sparse_dirs.py scripts/windows-vc-runtime.sh
+            ':(exclude,glob)actions/govbot/**/*.md' ':(exclude)actions/govbot/tests' ':(exclude)actions/govbot/mocks'
+            ':(exclude)actions/govbot/tapes' ':(exclude)actions/govbot/examples' ':(exclude)actions/govbot/scripts'
+            ':(exclude)actions/govbot/action.yml' ':(exclude)actions/govbot/justfile'
+            ':(exclude,glob)actions/mcp/**/*.md' ':(exclude)actions/mcp/scenarios' ':(exclude)actions/mcp/__snapshots__'
+            ':(exclude)actions/mcp/scripts')
+          build=false
+          if [ -z "$tag" ] || ! git cat-file -e "$tag^{commit}" 2>/dev/null; then
+            echo "No nightly tag git can place (${tag:0:7}): building."
+            build=true
+          else
+            # Every commit main has that the tag's commit doesn't, not only the newest (a merge commit can bring
+            # older ones)
+            for new in "$(git log -1 --format=%H "$tag..HEAD" -- "${main_list[@]}")" \
+                       "$(git log -1 --format=%H "$tag..HEAD" -- actions/mcp/scripts/build-bundle.sh)"; do
+              [ -n "$new" ] || continue
+              echo "Not in the published nightly (${tag:0:7}): $(git log -1 --format='%h %s' "$new")"
+              build=true
+            done
+          fi
+          [ "$build" = true ] || echo "The published nightly (${tag:0:7}) has every change on the list: nothing to build."
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.os }} (${{ matrix.arch }})
+    needs: due
+    if: needs.due.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     # Windows is the newest target: a Windows-only break must not hold back the other
     # builds or the bundle. Its file is then missing from that night's release (warned below).
@@ -275,7 +357,8 @@ jobs:
       # skips them. The release step removes assets this run did not produce, so that night's
       # release has no bundle: the README link 404s until the next good build,
       # and installed servers treat the missing version file as "could not
-      # check" (no notice, nothing cached).
+      # check" (no notice, nothing cached). The release step then leaves the
+      # nightly tag where it was, so the next daily run builds again.
       - name: Prepare release files
         shell: bash
         run: |
@@ -315,13 +398,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if gh release view nightly >/dev/null 2>&1; then
-            # Move the tag to this commit (assets stay attached to the release).
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
-              -f sha="$GITHUB_SHA" -F force=true >/dev/null
-          else
+          # The tag is moved LAST (below), after every asset is in place: the daily `due` check reads the tag as
+          # "what is published", so a release step that fails part-way must leave it behind for the next run to build.
+          if ! gh release view nightly >/dev/null 2>&1; then
+            # First release only: creating it sets the tag to this commit before the uploads.
             gh release create nightly --prerelease --target "$GITHUB_SHA" \
-              --title nightly --notes "Nightly build of main."
+              --title nightly --notes "Nightly build of main (the last merge that changed the CLI or the bundle)."
           fi
           # Leftovers from a run that died mid-swap.
           gh release view nightly --json assets --jq '.assets[].name' | while read -r name; do
@@ -357,3 +439,16 @@ jobs:
               gh release delete-asset nightly "$name" --yes
             fi
           done
+          # Every asset is this commit's now: only now say so (assets stay attached to the release).
+          # But only for a complete nightly: without the Claude Desktop bundle or the Windows CLI the
+          # tag stays behind, so the next daily `due` run sees this commit as unpublished and builds again.
+          missing=""
+          [ -f release_files/govbot.mcpb ] || missing="$missing govbot.mcpb"
+          [ -f release_files/govbot-mcp-version.json ] || missing="$missing govbot-mcp-version.json"
+          [ -f release_files/govbot-windows-x86_64.zip ] || missing="$missing govbot-windows-x86_64.zip"
+          if [ -n "$missing" ]; then
+            echo "::warning::Nightly released without:$missing. The nightly tag stays at the last complete build, so the next daily run builds again."
+          else
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
+              -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          fi

@@ -2,11 +2,15 @@
 # (`irm .../main/.../install-nightly.ps1 | iex`, in Windows PowerShell 5.1 as most people run
 # it) against the real release (no local build, no stand-in), then a clone and a query with the installed
 # govbot, then `govbot update` from the same release. It tests what users download, not a
-# pull request, so it runs after each nightly is published (and by hand), never on PRs.
+# pull request, so it runs after each nightly is published (and by hand), never on PRs. A merge
+# publishes a nightly only when the CLI or bundle changes (release-nightly.yml's push paths), so it also
+# runs once a day: the install script, the Windows image and GitHub change without a nightly.
 name: Windows nightly
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "40 6 * * *" # daily, 06:40 UTC
   workflow_run:
     workflows: ["Govbot Nightly"]
     types: [completed]
@@ -27,10 +31,12 @@ jobs:
   published-nightly:
     name: "Windows: the published nightly installs, runs and updates"
     # Only after a nightly that published: a successful run, and not a pull request's run (a
-    # fork's PR from its own main matches `branches: [main]` too).
+    # fork's PR from its own main matches `branches: [main]` too), nor Govbot Nightly's daily run, which
+    # succeeds without publishing on a quiet day; this workflow's own 06:40 run comes after it anyway.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request')
+      github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request'
+       && github.event.workflow_run.event != 'schedule')
     runs-on: windows-latest
     steps:
       - name: Install the published nightly with the documented command, in Windows PowerShell 5.1
