@@ -979,10 +979,46 @@
   }
  },
  "in": {
+  "checked_on": "2027",
   "rebuild": {
    "*": "",
-   "2027": "2027-01-01-in-map-text"
-  }
+   "2027": "2027-01-02-in-settings"
+  },
+  "expected_repeats": [
+   {
+    "pattern": "Synopsis: Vehicle (bill|joint resolution)\\b",
+    "why": "vehicle bills and joint resolutions: filed with no content, to be amended later; runs of them read the same apart from their numbers"
+   }
+  ],
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short description",
+    "note": "Indiana's short description ('Housing matters.'); the long title ('A BILL FOR AN ACT to amend the Indiana Code concerning ...') is only in the bill's text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "digest",
+    "note": "the Digest of the bill's latest version only; earlier versions' Digests are on page 1 of each version's PDF"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Fiscal Note: ",
+    "source": "fiscal_note",
+    "label_note": "the fiscal note on the version named (e.g. HB1084.01.INTR = introduced), as a PDF; its link is Indiana's keyed API (api.iga.in.gov), which answers 403 without a key, and the public copy is on iga.in.gov"
+   },
+   {
+    "match": "^(Floor|Committee) Amendment: ",
+    "source": "amendment_text",
+    "label_note": "a floor or committee amendment to the version named, as a PDF; its link is Indiana's keyed API (api.iga.in.gov), which answers 403 without a key"
+   }
+  ]
  },
  "mo": {
   "rebuild": {
@@ -997,10 +1033,41 @@
   }
  },
  "va": {
+  "checked_on": "2027",
   "rebuild": {
    "*": "",
-   "2027": "2027-01-01-va-map-text"
-  }
+   "2027": "2027-01-02-va-settings"
+  },
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "catchline",
+    "note": "Virginia's short catchline ('Minimum wage; increases'); the long title ('A BILL to amend and reenact § ...') is only in the bill's text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "summary",
+    "label_from_note": true,
+    "note": "Virginia's summary at the stage its label names (as introduced, as passed the House, as passed the Senate ...)"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Amendment: ",
+    "source": "amendment_text",
+    "label_note": "an amendment, named by its id (e.g. HB1398AHC1); its link is the amendment's page on LIS, a JavaScript app, so the text isn't in the page's HTML"
+   },
+   {
+    "match": "^Fiscal Impact Statement: ",
+    "source": "fiscal_note",
+    "label_note": "a fiscal impact statement, as a PDF"
+   }
+  ]
  },
  "wa": {
   "rebuild": {
