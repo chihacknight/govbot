@@ -27,6 +27,7 @@ this auditor can detect", never "verified".
 | New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
 | Likely vote-key renames | The data repo's `.windycivi/vote_key_renames.jsonl` (format's, #684) and the relabel manifests in `.windycivi/relabels/` | See the rules below. 1 call for a repo without the file; with it, 1 more for the listing and 1 per manifest (at most 200; 20 MB a file, 50 MB a repo) |
 | Old vote keys back after the relabel | The data repo's `.windycivi/vote_key_returns.jsonl` (format's, #699) and the same relabel manifests | See the rules below. 1 call for a repo without the file; with it, the manifests the renames read already read, never read again (without a renames file, 1 for the listing and 1 per manifest). Same limits, the returns file counted in the repo's 50 MB |
+| Votes set aside by format | The data repo's `.windycivi/errors/placeholder_votes_set_aside.jsonl` (format's, #714), if it has one | See the rules below. 1 call a night (the contents API: the file's sha and size); read whole only when its sha differs from the one the last audit read (up to 1 MB in that answer, else 1 more call; 100 MB at most) |
 | Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting; frozen for 2027 (below) |
 | What it knew yesterday | `state.json`, committed by the calling workflow | Each run judged once; open items and when they started |
 | Patched and local scrapers | `jurisdictions.yml`'s `patch:` and `local_reason:` (through `load_pairs`) | The weekly "Patched scrapers" section and its items, below |
@@ -172,6 +173,23 @@ this auditor can detect", never "verified".
   lists and reads them here, and names misnamed ones the same way. Lines end at "\n" only, and a missing last
   newline reads the same. Only this file is read: the errors file's `relabelled_key_returned` findings are the same
   returns, kept 7 nights, and the jsonl holds every one, settled or not.
+- **Votes set aside by format** (#714: a vote dated before its session's start and before its bill's first action, or
+  the bill has none, isn't logged as the bill's; IA's 746 votes from the 2026 journals were the case). Format appends
+  one JSON line per vote log line to the data repo's `.windycivi/errors/placeholder_votes_set_aside.jsonl`, with the
+  `bill`, the `route` (`took_placeholder`, `folded`, `filed`), the `reason` (`before_session_and_first_action`,
+  `before_session_no_actions`) and the log `line`. One daily-log line for every repo that has the file: "**Votes set
+  aside by format** (…): IA 2027-2028: 746 new (746 took_placeholder/before_session_no_actions), 746 in all", per
+  route/reason. "New" is the lines added since the last audit read it: the file is only appended to, so they're the
+  lines past the count read then, whatever night stamp they carry (an old scrape formatted again stamps an old
+  night). A file unchanged since (the same blob sha) isn't downloaded: "none new", the saved counts. A repo without the
+  file has set nothing aside: no line, not an error. A file with fewer lines than the last read, or gone, is said
+  once in that line (format never removes lines), never Needs you.
+  Needs you only for a line that doesn't read as format writes it: not JSON (a cut-off write), not an object, no
+  `bill` or `line`, or a route or reason not listed above. One item per repo, `set_aside_votes:`, naming the data
+  repo, the file and up to 5 line numbers (the rest counted), linked to the first; it's open while the file has such
+  a line and clears when none is left. A read that failed is named in "Couldn't read" and keeps the item and the
+  saved counts as they were. Lines end at "\n" only (a vote may hold U+2028). Not checked: whether a vote set aside
+  really wasn't its bill's (that's format's rule, and its known limits in #714).
 - **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
   releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's
   stage, days in it, whether it's checked, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from

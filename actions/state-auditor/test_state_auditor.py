@@ -3290,5 +3290,241 @@ def approx_equal(value, tol):
     return Approx()
 
 
+# Two lines from each of the three IA 2026 runs on #714's 36f687b (took_placeholder, filed,
+# before_session_no_actions), as format wrote them; only "line" is cut to the log line's id and first_seen.
+SET_ASIDE_SAMPLE = [
+    {"bill": "country:us/state:ia/sessions/2027-2028/bills/HF1003", "route": "took_placeholder",
+     "reason": "before_session_and_first_action", "vote_date": "2026-05-01", "session_start": "2027-01-11",
+     "first_action": "2027-01-12", "night": "2027-01-11T10:00:00+00:00",
+     "line": "{\"id\": \"20260501T050000Z.vote_event.pass.upper\", \"first_seen\": \"2026-12-30T07:19:01Z\"}"},
+    {"bill": "country:us/state:ia/sessions/2027-2028/bills/HF1003", "route": "took_placeholder",
+     "reason": "before_session_and_first_action", "vote_date": "2026-05-02", "session_start": "2027-01-11",
+     "first_action": "2027-01-12", "night": "2027-01-11T10:00:00+00:00",
+     "line": "{\"id\": \"20260502T050000Z.vote_event.pass.lower\", \"first_seen\": \"2026-12-30T07:19:01Z\"}"},
+    {"bill": "country:us/state:ia/sessions/2027-2028/bills/HF2615", "route": "filed",
+     "reason": "before_session_and_first_action", "vote_date": "2026-05-02", "session_start": "2027-01-11",
+     "first_action": "2027-01-12", "night": "2027-01-11T10:00:00+00:00",
+     "line": "{\"id\": \"20260502T050000Z.vote_event.pass.upper\", \"first_seen\": \"2027-01-11T10:00:00+00:00\"}"},
+    {"bill": "country:us/state:ia/sessions/2027-2028/bills/HF2615", "route": "filed",
+     "reason": "before_session_and_first_action", "vote_date": "2026-02-26", "session_start": "2027-01-11",
+     "first_action": "2027-01-12", "night": "2027-01-11T10:00:00+00:00",
+     "line": "{\"id\": \"20260226T050000Z.vote_event.pass.lower\", \"first_seen\": \"2027-01-11T10:00:00+00:00\"}"},
+    {"bill": "country:us/state:ia/sessions/2027-2028/bills/HF1003", "route": "took_placeholder",
+     "reason": "before_session_no_actions", "vote_date": "2026-05-01", "session_start": "2027-01-11",
+     "first_action": None, "night": "2027-01-11T10:00:00+00:00",
+     "line": "{\"id\": \"20260501T050000Z.vote_event.pass.upper\", \"first_seen\": \"2026-12-30T07:19:01Z\"}"},
+    {"bill": "country:us/state:ia/sessions/2027-2028/bills/HF1003", "route": "took_placeholder",
+     "reason": "before_session_no_actions", "vote_date": "2026-05-02", "session_start": "2027-01-11",
+     "first_action": None, "night": "2027-01-11T10:00:00+00:00",
+     "line": "{\"id\": \"20260502T050000Z.vote_event.pass.lower\", \"first_seen\": \"2026-12-30T07:19:01Z\"}"},
+]
+TP, FILED, NO_ACT = ("took_placeholder/before_session_and_first_action", "filed/before_session_and_first_action",
+                     "took_placeholder/before_session_no_actions")
+
+
+def set_aside_text(rows):
+    """The file as format writes it: one JSON line each (ensure_ascii=False), each ending in a newline."""
+    return "".join((r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)) + "\n" for r in rows)
+
+
+class SetAsideVotes(unittest.TestCase):
+    """Votes format (#714) set aside as not their bill's, in each data repo's
+    .windycivi/errors/placeholder_votes_set_aside.jsonl: counts in the daily log, Needs you only for a line that
+    doesn't read as format writes it."""
+
+    def healthy(self, n, end="2026-12-10T05:00:00"):
+        return [repo(f"H{k}", daily(1000 * (k + 1), 4, lambda _: fresh(), end=end)) for k in range(n)]
+
+    def ia(self, set_aside=None, errors=(), end="2026-12-10T05:00:00"):
+        import fetch
+        sa = fetch.set_aside_counts(set_aside) if isinstance(set_aside, str) else set_aside
+        if isinstance(set_aside, str):
+            sa = {"sha": fetch._blob_sha(set_aside.encode()), "bytes": len(set_aside.encode()), **sa}
+        return repo("IA 2027-2028", daily(1, 4, lambda _: fresh(), end=end), session="2027-2028", state="ia",
+                    set_aside=sa, errors=list(errors))
+
+    def night(self, set_aside, state=None, day=10, errors=()):
+        end = f"2026-12-{day:02d}T05:00:00"
+        return audit([self.ia(set_aside, errors, end)] + self.healthy(3, end=end), now=at(f"2026-12-{day:02d}T20:00:00"),
+                     state=state)
+
+    def read(self, text=None, seen=None, big=False, meta=None, raw_fails=False):
+        """fetch.read_set_aside with a stand-in API; the calls it made."""
+        import base64
+        import fetch
+        from github_api import ApiError
+        calls = []
+
+        class Api:
+            def get(self, path):
+                calls.append(path)
+                if meta is not None:
+                    return meta
+                if text is None:
+                    raise ApiError(404, "Not Found")
+                body = text.encode()
+                m = {"type": "file", "sha": fetch._blob_sha(body), "size": len(body)}
+                return {**m, "encoding": "none", "content": ""} if big else \
+                    {**m, "encoding": "base64", "content": base64.b64encode(body).decode()}
+
+            def raw(self, repo, path, ref=None, max_bytes=None):
+                calls.append(f"raw {repo}:{path} max {max_bytes}")
+                if raw_fails:
+                    raise ApiError(502, "Bad Gateway")
+                return text
+        return fetch.read_set_aside(Api(), "data/ia-2027-2028", seen), calls
+
+    # ------------------------------------------------------------------ reading the file
+
+    def test_the_real_lines_count_per_route_and_reason(self):
+        import fetch
+        got = fetch.set_aside_counts(set_aside_text(SET_ASIDE_SAMPLE))
+        self.assertEqual(got, {"lines": 6, "problems": [], "problem_count": 0,
+                               "runs": [["took_placeholder", "before_session_and_first_action", 2],
+                                        ["filed", "before_session_and_first_action", 2],
+                                        ["took_placeholder", "before_session_no_actions", 2]]})
+        # A fold's line carries "from"; a vote holding U+2028 is still one line
+        fold = dict(SET_ASIDE_SAMPLE[0], route="folded", **{"from": "country:us/state:ia/sessions/2027-2028/bills/hf1003"})
+        odd = dict(SET_ASIDE_SAMPLE[2], line=SET_ASIDE_SAMPLE[2]["line"].replace("pass", "pass\u2028"))
+        got = fetch.set_aside_counts(set_aside_text([fold, odd]))
+        self.assertEqual((got["lines"], got["problem_count"], [r[:2] for r in got["runs"]]),
+                         (2, 0, [["folded", "before_session_and_first_action"], ["filed", "before_session_and_first_action"]]))
+
+    def test_a_line_that_doesnt_read_is_named_by_its_line_number(self):
+        import fetch
+        good = [json.dumps(r) for r in SET_ASIDE_SAMPLE[:2]]
+        rows = [good[0], "", json.dumps(SET_ASIDE_SAMPLE[1])[:90],  # a blank line, then a write cut off
+                json.dumps(dict(SET_ASIDE_SAMPLE[0], route="moved")), json.dumps(dict(SET_ASIDE_SAMPLE[0], reason="@someone")),
+                "[1, 2]", json.dumps({k: v for k, v in SET_ASIDE_SAMPLE[0].items() if k != "line"}), good[1]]
+        got = fetch.set_aside_counts(set_aside_text(rows))
+        self.assertEqual((got["lines"], got["problem_count"]), (7, 5))
+        self.assertEqual([n for n, _ in got["problems"]], [3, 4, 5, 6, 7])
+        self.assertTrue(got["problems"][0][1].startswith("not JSON ("))
+        self.assertEqual([w for _, w in got["problems"][1:]], ["unknown route `'moved'`", "unknown reason `'@someone'`",
+                                                              "not a JSON object", "no line"])
+        self.assertEqual(got["runs"], [["took_placeholder", "before_session_and_first_action", 1], [None, None, 5],
+                                       ["took_placeholder", "before_session_and_first_action", 1]])
+        # More than 5: the first 5 named, all counted
+        got = fetch.set_aside_counts(set_aside_text(["x"] * 8))
+        self.assertEqual((len(got["problems"]), got["problem_count"]), (5, 8))
+
+    def test_read_once_and_skipped_while_unchanged(self):
+        text = set_aside_text(SET_ASIDE_SAMPLE)
+        got, calls = self.read(text)  # up to 1 MB: the contents answer holds it, 1 call
+        self.assertEqual((got["lines"], got["bytes"], len(calls)), (6, len(text.encode()), 1))
+        got2, calls = self.read(text, seen=got["sha"])  # the sha the last audit read: nothing downloaded
+        self.assertEqual((got2, len(calls)), ({"sha": got["sha"], "bytes": len(text.encode()), "unchanged": True}, 1))
+        got3, calls = self.read(text, big=True)  # over 1 MB the contents answer holds no content: 1 more call
+        self.assertEqual((got3, calls[1]), (got, "raw data/ia-2027-2028:.windycivi/errors/"
+                                                 "placeholder_votes_set_aside.jsonl max 104857600"))
+        # No file: nothing set aside (None, no error); an empty file reads as 0 lines (git's empty blob)
+        self.assertEqual(self.read(None)[0], None)
+        got, _ = self.read("")
+        self.assertEqual((got["sha"], got["lines"], got["runs"]), ("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", 0, []))
+
+    def test_a_read_that_fails_is_an_error(self):
+        import fetch
+        for kw, want in (({"meta": [{"name": "x"}]}, "isn't a file"),
+                         ({"meta": {"type": "file", "sha": "a" * 40, "size": 200 * 2**20}}, "over 104,857,600"),
+                         ({"text": "x\n", "big": True, "raw_fails": True}, "HTTP 502")):
+            with self.assertRaises((ValueError, fetch.ApiError)) as e:
+                self.read(**kw)
+            self.assertIn(want, str(e.exception))
+        # In fetch_repo: one "set-aside votes:" error, the fact None, the rest read as before
+
+        class Api:
+            def get(self, path):
+                if path.endswith("placeholder_votes_set_aside.jsonl"):
+                    return "<html>"  # a garbled reply
+                raise fetch.ApiError(404, "Not Found")
+
+            def get_pages(self, path, key, max_pages=5):
+                return []
+
+            def raw(self, repo, path, ref=None, max_bytes=None):
+                raise fetch.ApiError(404, "Not Found")
+        r = fetch.fetch_repo(Api(), repo("IA 2027-2028", [], session="2027-2028", state="ia"), NOW,
+                             "2026-12-09T00:00:00Z", {1})
+        self.assertIsNone(r["set_aside"])
+        self.assertEqual([e for e in r["errors"] if e.startswith("set-aside")],
+                         [f"set-aside votes: {fetch.SET_ASIDE_FILE} isn't a file"])
+
+    def test_the_sha_read_last_is_passed_to_the_fetch(self):
+        import judge as judge_mod
+        s1, _ = self.night(set_aside_text(SET_ASIDE_SAMPLE))
+        self.assertEqual(judge_mod.set_aside_seen(s1), {"data/ia-2027-2028": s1["set_aside"]["data/ia-2027-2028"]["sha"]})
+        self.assertEqual(judge_mod.set_aside_seen({}), {})
+
+    # ------------------------------------------------------------------ the daily log and Needs you
+
+    def test_counts_tonights_new_lines_and_all(self):
+        text = set_aside_text(SET_ASIDE_SAMPLE[:4])
+        s1, rep = self.night(text)
+        log = render.daily_log(rep)
+        self.assertIn("**Votes set aside by format** (not their bill's: dated before the session's start and the bill's "
+                      f"first action, or it has none): IA 2027-2028: 4 new (2 {FILED}, 2 {TP}), 4 in all.", log)
+        self.assertEqual((rep["new_items"], rep["unreadable"]), ([], []))
+        self.assertEqual(s1["set_aside"]["data/ia-2027-2028"]["total"], {FILED: 2, TP: 2})
+        # The next night, the file unchanged (fetch read 1 call, nothing downloaded): none new, the same in all
+        sha = s1["set_aside"]["data/ia-2027-2028"]["sha"]
+        s2, rep = self.night({"sha": sha, "bytes": 1, "unchanged": True}, state=s1, day=11)
+        self.assertIn(f"IA 2027-2028: none new, 4 in all (2 {FILED}, 2 {TP}).", render.daily_log(rep))
+        self.assertEqual(s2["set_aside"], s1["set_aside"])
+        # Then two more lines appended: those two are new
+        s3, rep = self.night(set_aside_text(SET_ASIDE_SAMPLE), state=s2, day=12)
+        self.assertIn(f"IA 2027-2028: 2 new (2 {NO_ACT}), 6 in all (2 {FILED}, 2 {TP}, 2 {NO_ACT}).",
+                      render.daily_log(rep))
+        self.assertEqual(s3["set_aside"]["data/ia-2027-2028"]["lines"], 6)
+        self.assertIsNone(render.needs_you(rep))
+
+    def test_a_repo_without_the_file_is_normal(self):
+        s, rep = self.night(None)
+        log = render.daily_log(rep)
+        self.assertNotIn("set aside", log)
+        self.assertEqual((rep["set_aside"], rep["unreadable"], rep["new_items"], "set_aside" in s), ([], [], [], False))
+        self.assertIn("all inputs read", log)
+
+    def test_a_line_that_doesnt_read_needs_you_with_the_repo_file_and_line(self):
+        rows = [json.dumps(r) for r in SET_ASIDE_SAMPLE[:2]] + [json.dumps(dict(SET_ASIDE_SAMPLE[0], route="moved"))]
+        s1, rep = self.night(set_aside_text(rows))
+        self.assertEqual([it["what"] for it in rep["new_items"]],
+                         ["IA 2027-2028: 1 line of data/ia-2027-2028's .windycivi/errors/placeholder_votes_set_aside.jsonl "
+                          "doesn't read as format writes it: line 3: unknown route `'moved'`"])
+        it = rep["new_items"][0]
+        self.assertEqual((it["kind"], it["evidence"]), ("set_aside_votes", "https://github.com/data/ia-2027-2028/blob/HEAD/"
+                                                        ".windycivi/errors/placeholder_votes_set_aside.jsonl#L3"))
+        self.assertIn(f"IA 2027-2028: 2 new (2 {TP}), 2 in all, 1 more that don't read (Needs you).",
+                      render.daily_log(rep))
+        # Unchanged the next night: still open, not new
+        sha = s1["set_aside"]["data/ia-2027-2028"]["sha"]
+        s2, rep = self.night({"sha": sha, "bytes": 1, "unchanged": True}, state=s1, day=11)
+        self.assertEqual((rep["new_items"], list(s2["items"])), ([], ["set_aside_votes:org/ia-2027-2028-scraper"]))
+        # The line put right: cleared
+        s3, rep = self.night(set_aside_text(SET_ASIDE_SAMPLE[:3]), state=s2, day=12)
+        self.assertEqual((s3["items"], [c["what"][:12] for c in rep["cleared_today"]]), ({}, ["IA 2027-2028"]))
+
+    def test_a_read_that_failed_keeps_the_item_and_the_counts(self):
+        rows = [json.dumps(r) for r in SET_ASIDE_SAMPLE[:2]] + ["{"]
+        s1, _ = self.night(set_aside_text(rows))
+        s2, rep = self.night(None, state=s1, day=11, errors=["set-aside votes: HTTP 502: Bad Gateway"])
+        self.assertEqual((list(s2["items"]), s2["set_aside"], rep["cleared_today"]),
+                         (list(s1["items"]), s1["set_aside"], []))
+        log = render.daily_log(rep)
+        self.assertIn("**Couldn't read:** IA 2027-2028: set-aside votes: HTTP 502: Bad Gateway", log)
+        self.assertNotIn("Votes set aside by format", log)
+
+    def test_a_file_that_shrank_or_went_is_said(self):
+        s1, _ = self.night(set_aside_text(SET_ASIDE_SAMPLE))
+        s2, rep = self.night(set_aside_text(SET_ASIDE_SAMPLE[:2]), state=s1, day=11)
+        self.assertIn(f"IA 2027-2028: none new, 2 in all (2 {TP}); it has fewer lines than the last read (2, was 6), "
+                      "though format only appends to it: none counted as new.", render.daily_log(rep))
+        s3, rep = self.night(None, state=s2, day=12)
+        self.assertIn("IA 2027-2028: none new, 0 in all; .windycivi/errors/placeholder_votes_set_aside.jsonl is gone "
+                      "(it had 2 lines, and format only appends to it).", render.daily_log(rep))
+        self.assertNotIn("set_aside", s3)
+        _, rep = self.night(None, state=s3, day=13)  # said once
+        self.assertEqual(rep["set_aside"], [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
