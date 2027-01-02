@@ -198,8 +198,8 @@ def cleanup_placeholders(
     1. Load existing orphan tracking data
     2. Find all placeholder.json files in bill folders
     3. Check if the bill has metadata.json (real bill data)
-    4. If yes: set aside the votes from earlier nights that aren't the bill's
-       (utils/set_aside.py), delete the placeholder and remove from tracking
+    4. If yes: set aside the folder's votes that aren't the bill's (utils/set_aside.py,
+       earlier_lines_to_set_aside), delete the placeholder and remove from tracking
     5. If not, but exactly one real bill matches its name ignoring case and spaces
        (BillFolders.resolve, the rule votes are filed by): fold the folder into
        that bill (fold_into_bill) and remove it from tracking
@@ -222,7 +222,8 @@ def cleanup_placeholders(
         - new_orphans: Orphans found for the first time
         - resolved_orphans: Orphans that now have bills
         - folded: placeholder folders folded into a bill named differently
-        - votes_set_aside: vote lines from earlier nights set aside (utils/set_aside.py)
+        - votes_set_aside: vote lines taken out of a placeholder folder's log, not the
+          bill's (utils/set_aside.py)
     """
     print("\n🧹 Cleaning up placeholder files...")
 
@@ -266,8 +267,12 @@ def cleanup_placeholders(
                 if aside:
                     raws = A.raw_lines(log)
                     assert len(raws) == len(lines)
-                    A.write(repo_root, bill_folder, "took_placeholder",
-                            [(raws[at], aside[at]) for at in sorted(aside)], first_seen)
+                    # Not recorded twice: a vote already set aside for the bill.
+                    done = A.set_aside_already(repo_root, bill_folder)
+                    A.write(repo_root, bill_folder, "took_placeholder", [
+                        (raws[at], aside[at]) for at in sorted(aside)
+                        if A.identity(lines[at].get("vote_event") or {}) not in done
+                    ], first_seen)
                     kept = [r for at, r in enumerate(raws) if at not in aside]
                     if kept:
                         log.write_bytes(b"".join(kept))

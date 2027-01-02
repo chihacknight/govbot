@@ -161,8 +161,9 @@ def process_and_save(
             event_count += 1
         elif result == "vote_event":
             vote_event_count += 1
-    vote_event.file_votes(pending_votes, STATE_ABBR, findings=guards.vote_keys, relabelled=guards.relabelled,
-                          starts=starts, repo_root=DATA_PROCESSED_FOLDER, first_seen=first_seen)
+    filed = vote_event.file_votes(pending_votes, STATE_ABBR, findings=guards.vote_keys, relabelled=guards.relabelled,
+                                  starts=starts, repo_root=DATA_PROCESSED_FOLDER, first_seen=first_seen)
+    vote_event_count -= filed["set_aside"]  # not the bills': not saved (utils/set_aside.py)
     guards.finish()
     write_latest_timestamp_file(output_folder, latest_timestamps)
     print("\n✅ File processing complete.")

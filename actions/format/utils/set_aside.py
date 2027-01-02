@@ -13,13 +13,14 @@ byte, as a string). Three routes lead there:
   (handlers/vote_event.py, file_votes). A vote already set aside for the bill (same
   dedupe_key and substance) isn't written again; a corrected version is, once.
 - "took_placeholder": a real bill arrived in a placeholder folder; its lines from
-  earlier nights are checked, and so is tonight's correction of a vote set aside
-  (on that night tonight's scrape is filed against the placeholder's log, so a
-  changed version is logged as a correction). Tonight's other lines were checked
-  as they were filed.
-- "folded": a placeholder folder folded into the bill spelled differently. A vote
-  tonight's filing already recorded for the bill (same dedupe_key and substance)
-  isn't recorded again.
+  earlier nights are checked, and so is tonight's correction of a vote whose last
+  earlier line is set aside (on that night tonight's scrape is filed against the
+  placeholder's log, so a changed version is logged as a correction). Tonight's
+  other lines were checked as they were filed.
+- "folded": a placeholder folder folded into the bill spelled differently.
+
+On every route, a vote already recorded for the bill (same dedupe_key and
+substance) isn't recorded again: the file holds each version once.
 
 Surveyed 2027-01-02 on every data repo: the rule sets aside 0 of the 98,742 votes on
 real bills and 0 of usa-119's 157 folded votes, and all 746 of IA's. Votes that
@@ -133,23 +134,25 @@ def earlier_lines_to_set_aside(
 ) -> Dict[int, dict]:
     """Which of a placeholder folder's lines aren't the bill's: index -> why. Lines
     from earlier nights (first_seen isn't this run's) that why_not sets aside, and
-    tonight's lines under one of their ids that it sets aside too: tonight's scrape
-    was filed against the placeholder's log, so a changed version of such a vote
-    was logged as its correction. Tonight's other lines are the bill's own scrape,
-    checked as they were filed. Nothing without a run stamp."""
+    tonight's lines under an id whose last earlier line is set aside, when why_not
+    sets them aside too: tonight's scrape was filed against the placeholder's log, so
+    a changed version of such a vote was logged as its correction. When the id's
+    last earlier line stays (its vote was the bill's), tonight's correction stays
+    with it, and the log rules go on from there. Tonight's other lines are the
+    bill's own scrape, checked as they were filed. Nothing without a run stamp."""
     if not start or first_seen is None:
         return {}
     first = first_action(metadata_file)
-    aside, ids = {}, set()
+    aside, last_earlier = {}, {}
     for at, line in enumerate(lines):
         if line.get("first_seen") != first_seen:
             why = why_not(line.get("vote_event") or {}, start, first)
             if why:
                 aside[at] = why
-                if line.get("id") is not None:
-                    ids.add(line.get("id"))
+            if line.get("id") is not None:
+                last_earlier[line.get("id")] = at
     for at, line in enumerate(lines):
-        if line.get("first_seen") == first_seen and line.get("id") in ids:
+        if line.get("first_seen") == first_seen and last_earlier.get(line.get("id"), -1) in aside:
             why = why_not(line.get("vote_event") or {}, start, first)
             if why:
                 aside[at] = why
@@ -210,7 +213,7 @@ def write(repo_root: Path, bill: Path, route: str, raws: Iterable[Tuple[bytes, d
 
 
 def say(bill: Path, count: int, route: str) -> None:
-    where = {"filed": "from tonight's scrape", "took_placeholder": "from earlier nights",
+    where = {"filed": "from tonight's scrape", "took_placeholder": "in the placeholder folder it took",
              "folded": "from its placeholder folder"}[route]
     print(
         f"   ⚠️  {bill.name}: {count} vote line(s) {where} set aside, not the bill's "
@@ -224,7 +227,8 @@ def filter_filed(repo_root: Path, bill: Path, lines: List[dict], starts: Dict[st
     """Tonight's lines for the real bill `bill`, less the votes that aren't its:
     those why_not sets aside that aren't in its log yet (`find_vote(log lines, vote)`
     is None; a vote the log already has stays the log rules' business). They go to
-    SET_ASIDE_FILE, once per (dedupe_key, substance)."""
+    SET_ASIDE_FILE, once per (dedupe_key, substance). len(lines) - len(returned) of
+    tonight's votes aren't logged."""
     if first_seen is None:  # no run stamp, no check (as earlier_lines_to_set_aside): every "night" is a stamp
         return lines
     start = session_start(starts, bill.parent.parent.name) if lines else None

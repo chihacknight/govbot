@@ -27,7 +27,7 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │           ├── bills/{bill_id}/
 │           │   ├── metadata.json            # Bill metadata
 │           │   ├── action_logs.jsonl        # Every action, one per line, append-only
-│           │   ├── vote_event_logs.jsonl    # Every roll call, one per line, append-only (one exception: relabels/)
+│           │   ├── vote_event_logs.jsonl    # Every roll call, one per line, append-only (exceptions: relabels/, a placeholder taken over)
 │           │   └── files/                   # Bill text
 │           └── events/                      # Committee hearings
 │               └── {timestamp}_{event}_{hash}.json
@@ -297,7 +297,7 @@ Every night's scrape is the whole dataset. These two files, one pair per bill, m
 what is **new**: each action or roll call is appended the first night the pipeline
 sees it, and again only as a correction (a reworded action, a wording the source went
 back to, a changed vote: below). They are **append-only**: lines are never edited, reordered or
-removed (one exception, below). So:
+removed (two exceptions, below). So:
 
 - `git diff` of a night's commit lists exactly the bills with new activity, and the
   added lines are exactly the new entries.
@@ -312,6 +312,12 @@ removed (one exception, below). So:
 `.windycivi/relabels/`. It changes `vote_event.dedupe_key` and `id` on the renamed votes' lines and nothing
 else: line order and `first_seen` are unchanged. A reader that diffs a commit for new lines should skip a
 relabel commit (its changed lines are not new activity). Details under the vote logs below.
+
+**The second exception: a placeholder taken over.** When a real bill arrives in a placeholder folder (votes that
+came before their bill), the lines of the folder's vote log that aren't the bill's (dated before the session's
+start and before the bill's first action) are removed from it, and a log left empty is removed. They are kept,
+byte for byte, in `.windycivi/errors/placeholder_votes_set_aside.jsonl`. Every other line stays as it was. See
+"Votes set aside" under the orphaned placeholders below.
 
 Written by `actions/format/utils/log_jsonl.py`; line schemas in
 `actions/format/schemas/action_log.schema.json` and `vote_event_log.schema.json`.
@@ -743,41 +749,6 @@ Monitors bills that have vote/event data but no bill metadata (data quality issu
 
 Located in the `.windycivi/errors/` folder alongside other data quality issues and processing errors.
 
-### Votes set aside
-
-```
-.windycivi/errors/placeholder_votes_set_aside.jsonl
-```
-
-A vote dated before its session's start (the scrape's jurisdiction file) and before its bill's first action, or
-on a bill with no actions, isn't the bill's: it's a vote of another bill with the same number. IA's votes scraper
-read the 2026 journals and filed 746 such votes under 2027-2028. Such a vote is kept out of the bill's
-`vote_event_logs.jsonl` and recorded here instead, one line each, append-only (`utils/set_aside.py`):
-
-| Field | |
-|---|---|
-| `bill` | the bill folder, from the repo's root |
-| `route` | `filed` (a vote new to a real bill, tonight), `took_placeholder` (a real bill arrived in a placeholder folder: its lines from earlier nights, and tonight's correction of one of them), `folded` (a placeholder folder folded into the bill spelled differently) |
-| `from` | the placeholder folder (`folded` only) |
-| `reason` | `before_session_and_first_action`, `before_session_no_actions` (the bill has no actions) or `before_session_no_action_dates` (none of its actions has a date) |
-| `vote_date`, `session_start`, `first_action` | YYYY-MM-DD (the vote's own date, as written); `first_action` is null for both no-action reasons |
-| `night` | the run's `first_seen` exactly as format was given it: the scrape commit's time (`git log --format=%cI`, so `+00:00`, not `Z`). Never null: without a stamp nothing is set aside |
-| `line` | the vote log line, byte for byte, as a string |
-
-- A vote already set aside for the bill (same `dedupe_key` and substance) isn't recorded again, by any route; a
-  corrected version is, once. A vote the bill's log already has is left to the log rules.
-- A cut-off line (an interrupted write) is skipped with a `::warning::` and left as it is; format never rewrites
-  the file.
-- The check uses what the bill has when the vote is filed. A vote set aside that comes back after its bill gains an
-  earlier action, so that it now passes, is filed as new that night. Its line here stays.
-- A session with no start date, or a scrape with no jurisdiction file, sets nothing aside; the run log says so
-  once. A vote with no date, or one that isn't a date, stays the bill's.
-- `backfill_logs.py` doesn't apply the rule. `relabel_vote_keys.py --seed-from` replays a night without it, so a
-  night that set votes aside doesn't reproduce and won't seed.
-- Known limit: a wrong vote dated inside the session passes.
-- Surveyed 2027-01-02 on every data repo: 0 of the 98,742 votes on real bills and 0 of usa-119's 157 folded votes
-  fail the rule.
-
 ### Schema
 
 ```json
@@ -815,6 +786,41 @@ read the 2026 journals and filed 746 such votes under 2027-2028. Such a vote is 
 - Typos in bill identifiers
 - Bills referenced but not scraped
 - Data quality issues from source
+
+### Votes set aside
+
+```
+.windycivi/errors/placeholder_votes_set_aside.jsonl
+```
+
+A vote dated before its session's start (the scrape's jurisdiction file) and before its bill's first action, or
+on a bill with no actions, isn't the bill's: it's a vote of another bill with the same number. IA's votes scraper
+read the 2026 journals and filed 746 such votes under 2027-2028. Such a vote is kept out of the bill's
+`vote_event_logs.jsonl` and recorded here instead, one line each, append-only (`utils/set_aside.py`):
+
+| Field | |
+|---|---|
+| `bill` | the bill folder, from the repo's root |
+| `route` | `filed` (a vote new to a real bill, tonight), `took_placeholder` (a real bill arrived in a placeholder folder: its lines from earlier nights, and tonight's correction of one of them), `folded` (a placeholder folder folded into the bill spelled differently) |
+| `from` | the placeholder folder (`folded` only) |
+| `reason` | `before_session_and_first_action`, `before_session_no_actions` (the bill has no actions) or `before_session_no_action_dates` (none of its actions has a date) |
+| `vote_date`, `session_start`, `first_action` | YYYY-MM-DD (the vote's own date, as written); `first_action` is null for both no-action reasons |
+| `night` | the run's `first_seen` exactly as format was given it: the scrape commit's time as `git log --format=%cI` gives it (ISO 8601 with the committer's offset, e.g. `+00:00`; not the `Z` form). Never null: without a stamp nothing is set aside |
+| `line` | the vote log line, byte for byte, as a string |
+
+- A vote already set aside for the bill (same `dedupe_key` and substance) isn't recorded again, by any route; a
+  corrected version is, once. A vote the bill's log already has is left to the log rules.
+- A cut-off line (an interrupted write) is skipped with a `::warning::` and left as it is; format never rewrites
+  the file.
+- The check uses what the bill has when the vote is filed. A vote set aside that comes back after its bill gains an
+  earlier action, so that it now passes, is filed as new that night. Its line here stays.
+- A session with no start date, or a scrape with no jurisdiction file, sets nothing aside; the run log says so
+  once. A vote with no date, or one that isn't a date, stays the bill's.
+- `backfill_logs.py` doesn't apply the rule. `relabel_vote_keys.py --seed-from` replays a night without it, so a
+  night that set votes aside doesn't reproduce and won't seed.
+- Known limit: a wrong vote dated inside the session passes.
+- Surveyed 2027-01-02 on every data repo: 0 of the 98,742 votes on real bills and 0 of usa-119's 157 folded votes
+  fail the rule.
 
 ---
 
@@ -1108,7 +1114,7 @@ path = ... / f"state:{state_abbr}" / ...
 │   ├── bills/{bill_id}/
 │   │   ├── metadata.json           ← Main bill data
 │   │   ├── action_logs.jsonl       ← Actions (append-only, one per line)
-│   │   ├── vote_event_logs.jsonl   ← Roll calls (append-only, one per line; one exception: relabels/)
+│   │   ├── vote_event_logs.jsonl   ← Roll calls (append-only, one per line; exceptions: relabels/, a placeholder taken over)
 │   │   └── files/*                 ← Bill text (PDF, XML, extracted)
 │   └── events/*.json               ← Committee hearings
 │

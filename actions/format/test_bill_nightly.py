@@ -1352,7 +1352,7 @@ class VotesThatArentTheBills(Nights):
                          ("took_placeholder", "before_session_and_first_action", NIGHTS[1]))
         self.assertNotIn("from", row)
         self.assertEqual(row["line"].encode("utf-8") + b"\n", raw[wrong_at])  # byte for byte
-        self.assertIn("HB69: 1 vote line(s) from earlier nights set aside", out)
+        self.assertIn("HB69: 1 vote line(s) in the placeholder folder it took set aside", out)
         self.assertIn("Vote lines set aside, not their bill's: 1", out)
         # The scraper keeps sending it (IA): it stays out, recorded once.
         before = self.snapshot()
@@ -1379,6 +1379,50 @@ class VotesThatArentTheBills(Nights):
         before = self.snapshot()
         self.night(bill("HB 1"), bill(), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=40)])
         self.assertEqual(self.snapshot(), before)
+
+    def test_a_vote_that_flips_back_stays_in_one_place(self):
+        # Wrong, then right (the bill's), then wrong again the night the bill comes:
+        # its last earlier line stays, so tonight's correction stays with it. Not in
+        # the log and the file both.
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9", start=self.WRONG)])
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9", yes=37)])
+        out = self.night(bill("HB 1"), bill(), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=40)])
+        self.assertEqual([l["vote_event"]["counts"][0]["value"] for l in self.votes()], [37, 40])
+        self.assertEqual([json.loads(r["line"])["vote_event"]["counts"][0]["value"] for r in self.aside()], [36])
+        self.assertIn("HB69: 1 vote line(s) in the placeholder folder it took set aside", out)
+        before = self.snapshot()
+        self.night(bill("HB 1"), bill(), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=40)])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_the_run_summary_doesnt_count_votes_set_aside_as_saved(self):
+        self.night(bill())
+        with contextlib.redirect_stdout(io.StringIO()):
+            ts = read_latest_timestamps(self.repo)
+            scrape = self.root / "s"
+            scrape.mkdir()
+            (scrape / "jurisdiction_x.json").write_text(json.dumps(self.jurisdiction))
+            (scrape / "bill_0.json").write_text(json.dumps(bill()))
+            for n, v in enumerate([self.vote(start=self.WRONG), self.vote(identifier="ga-2")]):
+                (scrape / f"vote_event_{n}.json").write_text(json.dumps(v))
+            files = load_json_files(scrape, self.errors / "event_archive", self.errors, ts)
+            counts = process_and_save(
+                "ga", files, self.errors, {"2026": {"name": "2026", "date_folder": "2026-2026"}},
+                self.repo / ".windycivi" / "new_sessions_added.txt", self.repo, ts, self.repo,
+                first_seen=NIGHTS[1])
+        self.assertEqual(counts["votes"], 1)
+        self.assertEqual(len(self.aside()), 1)
+
+    def test_a_take_over_doesnt_record_a_vote_twice(self):
+        # Built by hand (no night leads here today): the vote is already recorded for
+        # the bill, and a placeholder log holds it when the bill comes.
+        self.night(bill(), votes=[self.vote(start=self.WRONG)])
+        [row] = self.aside()
+        (self.bill_dir() / "metadata.json").unlink()
+        (self.bill_dir() / "placeholder.json").write_text(json.dumps({"identifier": "HB 69", "placeholder": True}))
+        self.log_path().write_text(row["line"] + "\n", encoding="utf-8")
+        self.night(bill())
+        self.assertEqual(len(self.aside()), 1)
+        self.assertFalse(self.log_path().exists())
 
     def test_a_correction_into_the_session_on_that_night_stays(self):
         # The correction moves the vote into the session: it's the bill's now.

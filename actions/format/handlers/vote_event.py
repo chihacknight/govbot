@@ -100,8 +100,8 @@ def file_votes(
     spaces (utils/path_utils.py, BillFolders.resolve). Only when there is none, or
     the match is ambiguous, does it get a folder of its own with a placeholder.json
     (postprocessors/cleanup_placeholders.py tracks it as an orphan). Returns counts
-    for the run's summary: votes filed under a bill named differently, and votes
-    left with a placeholder because two real bills matched.
+    for the run's summary: votes filed under a bill named differently, votes left
+    with a placeholder because two real bills matched, and votes set aside.
 
     With `starts` (session -> start date, utils/set_aside.py) and `repo_root`, a vote
     new to a real bill that isn't the bill's (dated before the session's start and
@@ -109,7 +109,7 @@ def file_votes(
     """
     folders = BillFolders()
     by_target: dict[Path, list] = {}
-    stats = {"matched_ignoring_case": 0, "ambiguous": 0}
+    stats = {"matched_ignoring_case": 0, "ambiguous": 0, "set_aside": 0}
     for bill_dir, lines in pending_votes.items():
         target, ambiguous = folders.resolve(bill_dir)
         if target != bill_dir:
@@ -124,7 +124,9 @@ def file_votes(
 
     for bill_dir, lines in by_target.items():
         if starts is not None and repo_root is not None and (bill_dir / "metadata.json").is_file():
-            lines = set_aside.filter_filed(repo_root, bill_dir, lines, starts, first_seen, _find_vote)
+            kept = set_aside.filter_filed(repo_root, bill_dir, lines, starts, first_seen, _find_vote)
+            stats["set_aside"] += len(lines) - len(kept)
+            lines = kept
         if not (bill_dir / "metadata.json").is_file():
             (bill_dir / "files").mkdir(parents=True, exist_ok=True)
             placeholder_file = bill_dir / "placeholder.json"
