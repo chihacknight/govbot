@@ -13,8 +13,13 @@ byte, as a string). Three routes lead there:
   (handlers/vote_event.py, file_votes). A vote already set aside for the bill (same
   dedupe_key and substance) isn't written again; a corrected version is, once.
 - "took_placeholder": a real bill arrived in a placeholder folder; its lines from
-  earlier nights are checked (tonight's lines were checked as they were filed).
-- "folded": a placeholder folder folded into the bill spelled differently.
+  earlier nights are checked, and so is tonight's correction of a vote set aside
+  (on that night tonight's scrape is filed against the placeholder's log, so a
+  changed version is logged as a correction). Tonight's other lines were checked
+  as they were filed.
+- "folded": a placeholder folder folded into the bill spelled differently. A vote
+  tonight's filing already recorded for the bill (same dedupe_key and substance)
+  isn't recorded again.
 
 Surveyed 2027-01-02 on every data repo: the rule sets aside 0 of the 98,742 votes on
 real bills and 0 of usa-119's 157 folded votes, and all 746 of IA's. Votes that
@@ -23,7 +28,10 @@ Known limit: a wrong vote dated inside the session passes.
 
 The check uses what the bill has when the vote is filed: a vote set aside that comes
 back after its bill gains an earlier action, so that it now passes, is filed as new.
-A session with no start date sets nothing aside; the run log says so once.
+A session with no start date, or a scrape with no jurisdiction file, sets nothing
+aside; the run log says so once. So does a vote with no date.
+
+backfill_logs.py doesn't apply the rule: a backfill rebuilds the logs as they were.
 """
 
 import json
@@ -40,6 +48,10 @@ ROUTES = ("took_placeholder", "folded", "filed")
 _said: Set[str] = set()
 
 
+class NoFile(dict):
+    """The starts of a scrape with no jurisdiction file: none, said apart in the log."""
+
+
 def new_run() -> None:
     """A run starts (process_and_save): say each session with no start date once more."""
     _said.clear()
@@ -53,7 +65,9 @@ def _day(value: Any) -> Optional[str]:
 
 def starts_of(jurisdiction: Optional[dict]) -> Dict[str, str]:
     """Session identifier -> start date (YYYY-MM-DD), from a jurisdiction file's
-    contents. Sessions with no start date are left out."""
+    contents (None: there is no file, NoFile). Sessions with no start date are left out."""
+    if jurisdiction is None:
+        return NoFile()
     starts = {}
     for session in (jurisdiction or {}).get("legislative_sessions") or []:
         start = _day(session.get("start_date"))
@@ -64,10 +78,10 @@ def starts_of(jurisdiction: Optional[dict]) -> Dict[str, str]:
 
 def session_starts(input_folder: Union[str, Path]) -> Dict[str, str]:
     """starts_of the scrape's jurisdiction file (the one .windycivi/sessions.json is
-    made from, utils/file_utils.py); {} when there is none."""
+    made from, utils/file_utils.py); NoFile when there is none."""
     files = sorted(Path(input_folder).glob("jurisdiction_*.json"))
     if not files:
-        return {}
+        return NoFile()
     with open(files[0], "r", encoding="utf-8") as f:
         return starts_of(json.load(f))
 
@@ -75,7 +89,11 @@ def session_starts(input_folder: Union[str, Path]) -> Dict[str, str]:
 def session_start(starts: Dict[str, str], session: str) -> Optional[str]:
     """The session's start, or None; the first time a run finds none, it says so."""
     if session not in starts:
-        if session not in _said:
+        if isinstance(starts, NoFile):
+            if "" not in _said:
+                _said.add("")
+                print("   ℹ️  The scrape has no jurisdiction file: votes dated before their bill aren't checked")
+        elif session not in _said:
             _said.add(session)
             print(
                 f"   ℹ️  Session {session} has no start date in the scrape's jurisdiction file: "
@@ -85,22 +103,25 @@ def session_start(starts: Dict[str, str], session: str) -> Optional[str]:
 
 
 def first_action(metadata_file: Path) -> Optional[str]:
-    """The bill's earliest action date (metadata.json), or None when it has none."""
+    """The bill's earliest action date (metadata.json); None when it has no actions,
+    "" when none of its actions has a date."""
     with open(metadata_file, "r", encoding="utf-8") as f:
         actions = json.load(f).get("actions") or []
     dates = sorted(d for d in (_day(a.get("date")) for a in actions) if d)
-    return dates[0] if dates else None
+    return dates[0] if dates else (None if not actions else "")
 
 
 def why_not(vote: dict, start: Optional[str], first: Optional[str]) -> Optional[dict]:
     """Why the vote isn't the bill's (a dict for SET_ASIDE_FILE), or None. `start`
-    is the session's start, `first` the bill's first action (None: no actions)."""
+    is the session's start, `first` the bill's first action (first_action: None
+    for no actions, "" for no dated ones)."""
     voted = _day(vote.get("start_date"))
+    # A vote with no date, or one that isn't a date, can't be placed: it stays the bill's.
     if not start or voted is None or voted >= start:
         return None
-    if first is None:
-        return {"reason": "before_session_no_actions", "vote_date": voted,
-                "session_start": start, "first_action": None}
+    if not first:
+        reason = "before_session_no_actions" if first is None else "before_session_no_action_dates"
+        return {"reason": reason, "vote_date": voted, "session_start": start, "first_action": None}
     if voted < first:
         return {"reason": "before_session_and_first_action", "vote_date": voted,
                 "session_start": start, "first_action": first}
@@ -110,15 +131,25 @@ def why_not(vote: dict, start: Optional[str], first: Optional[str]) -> Optional[
 def earlier_lines_to_set_aside(
     lines: List[dict], metadata_file: Path, start: Optional[str], first_seen: Optional[str]
 ) -> Dict[int, dict]:
-    """Which lines from earlier nights (first_seen isn't this run's) aren't the
-    bill's: index -> why. Tonight's lines are never set aside here: they are the
-    bill's own scrape, checked as they were filed. Nothing without a run stamp."""
+    """Which of a placeholder folder's lines aren't the bill's: index -> why. Lines
+    from earlier nights (first_seen isn't this run's) that why_not sets aside, and
+    tonight's lines under one of their ids that it sets aside too: tonight's scrape
+    was filed against the placeholder's log, so a changed version of such a vote
+    was logged as its correction. Tonight's other lines are the bill's own scrape,
+    checked as they were filed. Nothing without a run stamp."""
     if not start or first_seen is None:
         return {}
     first = first_action(metadata_file)
-    aside = {}
+    aside, ids = {}, set()
     for at, line in enumerate(lines):
         if line.get("first_seen") != first_seen:
+            why = why_not(line.get("vote_event") or {}, start, first)
+            if why:
+                aside[at] = why
+                if line.get("id") is not None:
+                    ids.add(line.get("id"))
+    for at, line in enumerate(lines):
+        if line.get("first_seen") == first_seen and line.get("id") in ids:
             why = why_not(line.get("vote_event") or {}, start, first)
             if why:
                 aside[at] = why
@@ -135,17 +166,29 @@ def _file(repo_root: Path) -> Path:
     return repo_root / ".windycivi" / "errors" / SET_ASIDE_FILE
 
 
-def _identity(vote: dict) -> Tuple[str, str]:
+def identity(vote: dict) -> Tuple[str, str]:
     return (str(vote.get("dedupe_key") or ""), vote_substance(vote))
 
 
 def set_aside_already(repo_root: Path, bill: Path) -> Set[Tuple[str, str]]:
-    """(dedupe_key, substance) of every vote set aside for `bill`, any route."""
+    """(dedupe_key, substance) of every vote set aside for `bill`, any route. A line
+    that doesn't read (an interrupted write; _append starts the next one on a fresh
+    line) is skipped with a ::warning:: and stays as it is: the night goes on, and
+    a vote it held may be recorded once more."""
+    path = _file(repo_root)
+    if not path.exists():
+        return set()
     name = str(bill.relative_to(repo_root))
     seen = set()
-    for row in read_lines(_file(repo_root)):
-        if row.get("bill") == name:
-            seen.add(_identity(json.loads(row["line"]).get("vote_event") or {}))
+    for n, raw in enumerate(path.read_bytes().split(b"\n"), 1):
+        if not raw.strip():
+            continue
+        try:
+            row = json.loads(raw)
+            if row.get("bill") == name:
+                seen.add(identity(json.loads(row["line"]).get("vote_event") or {}))
+        except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            print(f"::warning::.windycivi/errors/{SET_ASIDE_FILE} line {n} doesn't read; skipped")
     return seen
 
 
@@ -182,6 +225,8 @@ def filter_filed(repo_root: Path, bill: Path, lines: List[dict], starts: Dict[st
     those why_not sets aside that aren't in its log yet (`find_vote(log lines, vote)`
     is None; a vote the log already has stays the log rules' business). They go to
     SET_ASIDE_FILE, once per (dedupe_key, substance)."""
+    if first_seen is None:  # no run stamp, no check (as earlier_lines_to_set_aside): every "night" is a stamp
+        return lines
     start = session_start(starts, bill.parent.parent.name) if lines else None
     if not start:
         return lines
@@ -200,7 +245,7 @@ def filter_filed(repo_root: Path, bill: Path, lines: List[dict], starts: Dict[st
         done = set_aside_already(repo_root, bill)
         new = []
         for line, why in aside:
-            key = _identity(line.get("vote_event") or {})
+            key = identity(line.get("vote_event") or {})
             if key not in done:
                 done.add(key)
                 new.append(((dumps(line) + "\n").encode("utf-8"), why))

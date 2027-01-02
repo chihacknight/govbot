@@ -13,7 +13,9 @@ all along, using the same rules (utils/log_jsonl.py): one batch per bill file in
 the government's date order, each bill's votes in one batch per scrape, the same
 duplicate checks, vote corrections under the same id, the same per-state
 scraper-failure table. It recovers votes the old layout lost and gives every
-entry the night it first appeared.
+entry the night it first appeared. One nightly rule it doesn't apply: votes
+dated before their session and their bill are logged, not set aside
+(utils/set_aside.py).
 
 Differences from the nightly formatter, on purpose:
 - It touches only the two .jsonl files. No metadata.json, no placeholders.

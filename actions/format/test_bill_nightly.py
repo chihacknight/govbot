@@ -1220,6 +1220,21 @@ class VotesThatArentTheBills(Nights):
         self.night(bill(), votes=[self.vote(start=self.WRONG), self.vote(start=self.WRONG)])
         self.assertEqual(len(self.aside()), 1)
 
+    def test_a_cut_off_line_in_the_file_never_stops_the_night(self):
+        self.night(bill(), votes=[self.vote(start=self.WRONG)])
+        path = self.errors / SET_ASIDE_FILE
+        path.write_bytes(path.read_bytes() + b'{"bill": "country:us/sta')  # an interrupted write
+        out = self.night(bill(), votes=[self.vote(start=self.WRONG)])
+        self.assertIn(f"{SET_ASIDE_FILE} line 2 doesn't read; skipped", out)
+        raw = path.read_bytes().split(b"\n")
+        self.assertEqual(raw[1], b'{"bill": "country:us/sta')  # left as it is
+        self.assertEqual(self.votes(), [])
+
+    def test_no_run_stamp_no_check(self):
+        lines = [L.vote_event_line(self.vote(start=self.WRONG), None)]
+        self.assertIs(A.filter_filed(self.repo, self.bill_dir(), lines, {"2026": "2026-01-12"}, None, L._find_vote),
+                      lines)
+
     def test_a_corrected_version_of_a_vote_set_aside_is_recorded_once_more(self):
         self.night(bill(), votes=[self.vote(start=self.WRONG)])
         self.night(bill(), votes=[self.vote(start=self.WRONG, yes=37)])
@@ -1289,9 +1304,21 @@ class VotesThatArentTheBills(Nights):
 
     def test_no_jurisdiction_file_sets_nothing_aside(self):
         self.jurisdiction = None
-        out = self.night(bill(), votes=[self.vote(start=self.WRONG)])
-        self.assertEqual(len(self.votes()), 1)
-        self.assertEqual(out.count("Session 2026 has no start date"), 1)
+        out = self.night(bill(), bill("HB 70"), votes=[
+            self.vote(start=self.WRONG), self.vote("HB 70", identifier="ga-2", start=self.WRONG)])
+        self.assertEqual((len(self.votes()), len(self.votes("HB70"))), (1, 1))
+        self.assertEqual(out.count("The scrape has no jurisdiction file"), 1)
+        self.assertNotIn("has no start date", out)
+
+    def test_a_vote_with_no_date_stays_the_bills(self):
+        self.night(bill(actions=[]), votes=[self.vote(start=None), self.vote(identifier="ga-2", start="soon")])
+        self.assertEqual(len(self.votes()), 2)
+        self.assertEqual(self.aside(), [])
+
+    def test_actions_with_no_dates(self):
+        self.night(bill(actions=[action("Introduced", date="")]), votes=[self.vote(start=self.WRONG)])
+        [row] = self.aside()
+        self.assertEqual((row["reason"], row["first_action"]), ("before_session_no_action_dates", None))
 
     def test_session_starts(self):
         scrape = self.root / "s"
@@ -1341,6 +1368,26 @@ class VotesThatArentTheBills(Nights):
         [row] = self.aside()
         self.assertEqual(row["line"].encode("utf-8") + b"\n", odd)
 
+    def test_a_correction_on_the_night_the_bill_comes_is_set_aside_too(self):
+        # That night tonight's scrape is filed against the placeholder's log, so a
+        # changed version of another bill's vote is logged as its correction.
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9", start=self.WRONG)])
+        self.night(bill("HB 1"), bill(), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=40)])
+        self.assertFalse(self.log_path().exists())
+        self.assertEqual([(r["route"], json.loads(r["line"])["vote_event"]["counts"][0]["value"]) for r in self.aside()],
+                         [("took_placeholder", 36), ("took_placeholder", 40)])
+        before = self.snapshot()
+        self.night(bill("HB 1"), bill(), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=40)])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_correction_into_the_session_on_that_night_stays(self):
+        # The correction moves the vote into the session: it's the bill's now.
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9", start=self.WRONG)])
+        self.night(bill("HB 1"), bill(), votes=[self.vote(identifier="ga-9")])
+        [line] = self.votes()
+        self.assertEqual((line["first_seen"], line["vote_event"]["start_date"]), (NIGHTS[1], self.RIGHT))
+        self.assertEqual([r["route"] for r in self.aside()], ["took_placeholder"])
+
     def test_a_log_left_empty_is_removed(self):
         self.night(bill("HB 1"), votes=[self.vote(start=self.WRONG)])
         self.night(bill("HB 1"), bill())
@@ -1350,9 +1397,12 @@ class VotesThatArentTheBills(Nights):
     def test_tonights_lines_are_never_set_aside_as_earlier_ones(self):
         meta = self.root / "metadata.json"
         meta.write_text(json.dumps({"actions": [{"date": "2026-01-14"}]}))
-        lines = [{"first_seen": NIGHTS[0], "vote_event": {"start_date": self.WRONG}},
+        lines = [{"id": "a", "first_seen": NIGHTS[0], "vote_event": {"start_date": self.WRONG}},
+                 {"id": "b", "first_seen": NIGHTS[1], "vote_event": {"start_date": self.WRONG}},
+                 {"id": "a", "first_seen": NIGHTS[1], "vote_event": {"start_date": self.WRONG}},
                  {"first_seen": NIGHTS[1], "vote_event": {"start_date": self.WRONG}}]
-        self.assertEqual(list(A.earlier_lines_to_set_aside(lines, meta, "2026-01-12", NIGHTS[1])), [0])
+        # b is tonight's own, filed (and checked) tonight; a's second line is tonight's correction of a.
+        self.assertEqual(list(A.earlier_lines_to_set_aside(lines, meta, "2026-01-12", NIGHTS[1])), [0, 2])
         self.assertEqual(A.earlier_lines_to_set_aside(lines, meta, "2026-01-12", None), {})
         self.assertEqual(A.earlier_lines_to_set_aside(lines, meta, None, NIGHTS[1]), {})
 
@@ -1386,6 +1436,19 @@ class VotesThatArentTheBills(Nights):
         [row] = self.aside()
         self.assertEqual((row["route"], row["from"], row["line"].encode() + b"\n"),
                          ("folded", "country:us/state:ga/sessions/2026/bills/SJRes999", raw[1]))
+        self.assertFalse(ghost.exists())
+
+    def test_a_vote_filed_and_folded_on_one_night_is_recorded_once(self):
+        from handlers.vote_event import file_votes
+        from postprocessors.cleanup_placeholders import fold_into_bill
+        wrong = self.vote("SJRes 999", identifier="ga-9", start=self.WRONG)
+        ghost, real = self.ghost([L.vote_event_line(dict(wrong), NIGHTS[0])]), self.real()
+        with contextlib.redirect_stdout(io.StringIO()):
+            file_votes({real: [L.vote_event_line(dict(wrong), NIGHTS[1])]}, "ga", starts={"2026": "2026-01-12"},
+                       repo_root=self.repo, first_seen=NIGHTS[1])
+            stats = fold_into_bill(ghost, real, NIGHTS[1], self.repo, "2026-01-12")
+        self.assertEqual([r["route"] for r in self.aside()], ["filed"])
+        self.assertEqual((stats["set_aside"], self.votes("SJRES999X")), (1, []))
         self.assertFalse(ghost.exists())
 
     def test_a_fold_of_votes_that_came_first_is_as_before(self):

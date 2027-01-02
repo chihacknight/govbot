@@ -131,7 +131,12 @@ def fold_into_bill(
     if aside:
         raws = A.raw_lines(ghost / VOTE_EVENT_LOG_FILE)
         assert len(raws) == len(ghost_lines)
-        A.write(repo_root, bill, "folded", [(raws[at], aside[at]) for at in sorted(aside)], first_seen, ghost)
+        # Not recorded twice: a vote tonight's filing already set aside for the bill.
+        done = A.set_aside_already(repo_root, bill)
+        A.write(repo_root, bill, "folded", [
+            (raws[at], aside[at]) for at in sorted(aside)
+            if A.identity(ghost_lines[at].get("vote_event") or {}) not in done
+        ], first_seen, ghost)
         A.say(bill, len(aside), "folded")
 
     ghost_by_id: Dict[str, List[dict]] = {}
@@ -233,7 +238,7 @@ def cleanup_placeholders(
     resolved_orphans = 0
     folded = 0
     set_aside = 0
-    starts = starts or {}
+    starts = A.NoFile() if starts is None else starts
     folders = BillFolders()
 
     def start_of(session: str) -> Optional[str]:

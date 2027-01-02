@@ -757,18 +757,23 @@ read the 2026 journals and filed 746 such votes under 2027-2028. Such a vote is 
 | Field | |
 |---|---|
 | `bill` | the bill folder, from the repo's root |
-| `route` | `filed` (a vote new to a real bill, tonight), `took_placeholder` (a real bill arrived in a placeholder folder: its lines from earlier nights), `folded` (a placeholder folder folded into the bill spelled differently) |
+| `route` | `filed` (a vote new to a real bill, tonight), `took_placeholder` (a real bill arrived in a placeholder folder: its lines from earlier nights, and tonight's correction of one of them), `folded` (a placeholder folder folded into the bill spelled differently) |
 | `from` | the placeholder folder (`folded` only) |
-| `reason` | `before_session_and_first_action` or `before_session_no_actions` |
-| `vote_date`, `session_start`, `first_action` | YYYY-MM-DD; `first_action` is null when the bill has none |
-| `night` | the run's `first_seen` stamp |
+| `reason` | `before_session_and_first_action`, `before_session_no_actions` (the bill has no actions) or `before_session_no_action_dates` (none of its actions has a date) |
+| `vote_date`, `session_start`, `first_action` | YYYY-MM-DD (the vote's own date, as written); `first_action` is null for both no-action reasons |
+| `night` | the run's `first_seen` exactly as format was given it: the scrape commit's time (`git log --format=%cI`, so `+00:00`, not `Z`). Never null: without a stamp nothing is set aside |
 | `line` | the vote log line, byte for byte, as a string |
 
-- A vote already set aside for the bill (same `dedupe_key` and substance) isn't recorded again; a corrected
-  version is, once. A vote the bill's log already has is left to the log rules.
+- A vote already set aside for the bill (same `dedupe_key` and substance) isn't recorded again, by any route; a
+  corrected version is, once. A vote the bill's log already has is left to the log rules.
+- A cut-off line (an interrupted write) is skipped with a `::warning::` and left as it is; format never rewrites
+  the file.
 - The check uses what the bill has when the vote is filed. A vote set aside that comes back after its bill gains an
   earlier action, so that it now passes, is filed as new that night. Its line here stays.
-- A session with no start date sets nothing aside; the run log says so once.
+- A session with no start date, or a scrape with no jurisdiction file, sets nothing aside; the run log says so
+  once. A vote with no date, or one that isn't a date, stays the bill's.
+- `backfill_logs.py` doesn't apply the rule. `relabel_vote_keys.py --seed-from` replays a night without it, so a
+  night that set votes aside doesn't reproduce and won't seed.
 - Known limit: a wrong vote dated inside the session passes.
 - Surveyed 2027-01-02 on every data repo: 0 of the 98,742 votes on real bills and 0 of usa-119's 157 folded votes
   fail the rule.
