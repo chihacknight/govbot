@@ -538,7 +538,7 @@ def _data_bills_before(api, data, state, session, before, summary_before=None):
 
 def fetch_repo(api, repo, now, since, known_ids):
     """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
-    r = dict(repo, cron_live=None, workflow_state=None, runs=[], warning_history=None,
+    r = dict(repo, not_created=False, cron_live=None, workflow_state=None, runs=[], warning_history=None,
              new_bills_seen=None, format_runs=None, vote_key_renames=None, vote_key_returns=None, errors=[])
     scr, data = repo["scraper"], repo["data"]
 
@@ -549,7 +549,18 @@ def fetch_repo(api, repo, now, since, known_ids):
             r["errors"].append(f"{what}: {e}")
             return None
 
-    wf = attempt("workflow", lambda: api.get(f"repos/{scr}/actions/workflows/{WORKFLOW}"))
+    # A pair listed in jurisdictions.yml before its scraper repo is made: one fact, not four 404s. The repo itself
+    # is read only after the workflow's 404 (1 more call), so a 404 inside a repo that exists stays an error. A repo
+    # with runs judged before that now reads 404 (deleted, made private) isn't "not created": its 404s stay errors.
+    try:
+        wf = api.get(f"repos/{scr}/actions/workflows/{WORKFLOW}")
+    except (ApiError, ValueError, KeyError, json.JSONDecodeError) as e:  # a garbled reply is an error, as attempt()
+        wf = None
+        if (isinstance(e, ApiError) and e.status == 404 and not known_ids
+                and attempt("scraper repo", lambda: _maybe(api.get, f"repos/{scr}") is None)):
+            r["not_created"] = True
+            return r
+        r["errors"].append(f"workflow: {e}")
     r["workflow_state"] = wf and wf.get("state")
     text = attempt("workflow file", lambda: api.raw(scr, f".github/workflows/{WORKFLOW}"))
     if text is not None:

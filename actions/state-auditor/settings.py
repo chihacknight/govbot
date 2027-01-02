@@ -26,6 +26,9 @@ KNOWN_SETTINGS = {
     "missed_run_log_hours": (30, "Hours since the last scheduled run was created before the daily log says so."),
     "missed_run_needs_you_hours": (54, "Hours since the last scheduled run was created before it needs you."),
     "max_schedule_delay_hours": (24, "How late GitHub may create a scheduled run before that day counts as dropped."),
+    "run_interval_hours": (0, "Hours between a pair's scheduled runs, for the missed-run limits. 0: read from its cron (CA "
+                              "2025-26's monthly `3 7 2 * *` waits for its next slot); set it only for a cron that can't be "
+                              "read."),
     "skipped_bill_heads_up": (3, "Scheduled runs in a row the same bill is skipped before a heads-up."),
     "same_item_within_runs": (2, "A problem that comes back within this many runs after clearing is the same item."),
     "known_ongoing_days": (30, "Items open longer than this move to 'known ongoing' in the weekly summary."),
@@ -38,6 +41,42 @@ KNOWN_SETTINGS = {
     "quiet_days": (14, "Stage C: days in session without new bills before it's flagged."),
     "second_count": (None, "Stage B: an independent bill count, {source, url}."),
 }
+
+# The 2027 test period (build plan, "Before 2027: freeze and check"; as the 2026 held-out test froze
+# history-analysis/frozen-settings.json): every value the judge decides "late" with, frozen in frozen-settings.json
+# and hashed here. The auditor says in its health line when the live audit-settings.yml isn't this set. Changing
+# any of them means a new test period: regenerate the file (python3 settings.py freeze audit-settings.example.yml)
+# and this hash, and say so in the PR.
+FROZEN_FILE = "frozen-settings.json"
+FROZEN_SHA256 = "b98711df8e7f2ed98cf305c5ff1f23569d7fac94096e377a0fa9d14427b1729d"
+
+
+def _without_why(value):
+    if isinstance(value, dict):
+        return {k: _without_why(v) for k, v in value.items() if k != "why"}
+    if isinstance(value, list):
+        return [_without_why(v) for v in value]
+    return value
+
+
+def frozen_set(doc, judge_constants):
+    """Everything the judge decides "late" with: every setting's code default, the settings file as read (so its
+    comments, key order and `why` wording don't count; its values, groups and states do), and the judge's own
+    time limits."""
+    return {"defaults": {k: v[0] for k, v in sorted(KNOWN_SETTINGS.items())},
+            "settings_file": _without_why(doc) if isinstance(doc, dict) else None,
+            "judge": dict(sorted(judge_constants.items()))}
+
+
+def frozen_sha(doc, judge_constants):
+    """The sha256 of frozen_set's canonical JSON (sorted keys, no spaces, UTF-8)."""
+    import hashlib
+    import json
+    # default=str: an unquoted YAML date (`since: 2027-01-05`) is a date object; check() names it, the hash mustn't crash
+    text = json.dumps(frozen_set(doc, judge_constants), sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+                      default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
 
 RUNNER_GROUP = {"github": "runner-github", "proxy": "runner-proxy", "self-hosted": "runner-self-hosted"}
 META_KEYS = {"why", "groups", "sessions"}
@@ -126,3 +165,22 @@ def resolve(doc, state, session, runner):
         sblock = (state_block.get("sessions") or {}).get(str(session)) or {}
         apply(_layer(f"state {state} session {session}", sblock, scratch), f"{state} {session}")
     return values, sources
+
+
+if __name__ == "__main__":  # python3 settings.py freeze audit-settings.example.yml: write FROZEN_FILE, print its hash
+    import json
+    import sys
+    from pathlib import Path
+
+    import yaml
+
+    import judge
+    if sys.argv[1:2] != ["freeze"] or len(sys.argv) != 3:
+        raise SystemExit("usage: settings.py freeze SETTINGS.yml")
+    doc = yaml.safe_load(Path(sys.argv[2]).read_text())
+    if check(doc):
+        raise SystemExit(f"not frozen, the file has problems: {check(doc)}")
+    here = Path(__file__).resolve().parent
+    (here / FROZEN_FILE).write_text(json.dumps(frozen_set(doc, judge.LATE_CONSTANTS), indent=1, sort_keys=True,
+                                               ensure_ascii=False) + "\n")
+    print(frozen_sha(doc, judge.LATE_CONSTANTS))

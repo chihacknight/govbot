@@ -27,7 +27,7 @@ this auditor can detect", never "verified".
 | New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
 | Likely vote-key renames | The data repo's `.windycivi/vote_key_renames.jsonl` (format's, #684) and the relabel manifests in `.windycivi/relabels/` | See the rules below. 1 call for a repo without the file; with it, 1 more for the listing and 1 per manifest (at most 200; 20 MB a file, 50 MB a repo) |
 | Old vote keys back after the relabel | The data repo's `.windycivi/vote_key_returns.jsonl` (format's, #699) and the same relabel manifests | See the rules below. 1 call for a repo without the file; with it, the manifests the renames read already read, never read again (without a renames file, 1 for the listing and 1 per manifest). Same limits, the returns file counted in the repo's 50 MB |
-| Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting |
+| Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting; frozen for 2027 (below) |
 | What it knew yesterday | `state.json`, committed by the calling workflow | Each run judged once; open items and when they started |
 | Patched and local scrapers | `jurisdictions.yml`'s `patch:` and `local_reason:` (through `load_pairs`) | The weekly "Patched scrapers" section and its items, below |
 | Our fix upstream | For a session at stage running-patched, upstream or watching: its `our_pr` (state, merged); once merged, the newest successful run of openstates-scrapers' `docker.yml` (it tags `openstates/scrapers:latest` on every push to main) and whether its commit contains the merge; the files our fix changed (`base_upstream...fix_commit` in the fork) and, until the PR is merged, whether upstream main changed any since `base_upstream`; whether the data repo has `PROVENANCE.md` | About 5-7 calls a day per session; a read that fails is "not checked" in the section and keeps that fact's items open |
@@ -66,7 +66,15 @@ this auditor can detect", never "verified".
   day without a run neither adds to a streak nor resets it.
 - **Needs you:** 3 scheduled runs in a row not updated, or failed; a run queued or running over 24 h ("Ida
   offline? …" as one line for everything waiting on a self-hosted runner); no scheduled run for over 54 h
-  (over 30 h: a daily-log line); a schedule switched off by GitHub.
+  (over 30 h: a daily-log line); a schedule switched off by GitHub. For a schedule longer than daily the 54 / 30 h
+  count from when its next run was due, read from its own cron (the live workflow's, else `jurisdictions.yml`'s):
+  CA 2025-26 runs monthly (`3 7 2 * *`, #595/#596), so it's late only 30 h after its slot (the line says when it
+  was due), not after 54 h. `run_interval_hours` sets the interval instead, only for a cron that can't be read; a
+  cron that can't be read without it keeps the daily limits, so it's never hidden.
+- **Listed, not created yet:** a pair in `jurisdictions.yml` whose scraper repo doesn't exist on GitHub yet is one
+  daily-log line ("Listed, not created yet: AK 35"), not four "Couldn't read … 404" lines. It's no failure and
+  opens nothing; an item it had stays as it was. Only the workflow's 404 makes the auditor ask whether the repo
+  exists (1 more call), so a 404 inside a repo that exists is still named in "Couldn't read".
 - **Fleet:** 3+ **states** failing on the same day **with the same cause** is one fleet item (3 days in a row
   → needs you). Only a confirmed shared cause (one that names an exception) keeps those failures out of the
   states' streaks; failures grouped without one (unread logs, the same way of failing) still count in each
@@ -188,6 +196,26 @@ this auditor can detect", never "verified".
   it first opened. Items open over 30 days are "known ongoing" in the Sunday summary.
 - Every threshold is a setting (`settings.py`), overridable per group/state/session in `audit-settings.yml`
   with a `why`; a non-default value is named in the line it changes.
+
+### Frozen for 2027
+
+The settings the judge decides "late" with are frozen for the 2027 test period (build plan, "Before 2027: freeze and
+check"), as the 2026 held-out test froze `frozen-settings.json` before it scored:
+
+- **What:** every setting's code default (`KNOWN_SETTINGS`, with `run_interval_hours` 0: schedules read from their
+  cron), the settings file as read (the runner groups, the territories' `quiet_days` 45 (GU, VI) / 21 (MP), VI's
+  second count), and the judge's own limits (`IDA_CLOCK_DAYS` 2, `RETRY_HOURS` 48). Comments, key order and `why`
+  wording don't count. The whole set is in `frozen-settings.json`.
+- **sha256:** `b98711df8e7f2ed98cf305c5ff1f23569d7fac94096e377a0fa9d14427b1729d` (`settings.FROZEN_SHA256`), frozen
+  2027-01-02T04:52:04Z UTC. The live `audit-settings.yml` in `govbot-data/auditor` read the same that day.
+- **Checked:** a test fails when any of them changes without the file and the hash changing with it, and the daily
+  log's health line says "settings aren't the frozen 2027 set" when the live file isn't this set.
+- **Changing it means a new test period:** 2027's scores then count from the change, not from January. Regenerate
+  with `python3 settings.py freeze audit-settings.example.yml`, update the hash here, and say so in the PR.
+- **Not in it:** PA's and NE's longer waits and the per-state `unchanged` / `no_scrape` limits from the 2026
+  replay belong to checks this auditor doesn't have yet (stage C); `quiet_days` is read and frozen but not used yet.
+  Each pair's cron isn't in it either: it lives in `jurisdictions.yml` (and the live workflow), and it decides when a
+  pair is late, so moving a pair from daily to monthly changes its limit while the hash and "settings OK" stay the same.
 
 ### Known limits of failure causes
 

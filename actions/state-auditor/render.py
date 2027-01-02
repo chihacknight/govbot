@@ -3,6 +3,7 @@ weekly summary (Sundays). Written for a teammate who hasn't followed along: plai
 the evidence, what to check first. Facts only: never the scrape summary's guesses ("likely out of
 session"), never line counts (insertions/deletions count changed lines, not bills).
 """
+import settings as settings_mod
 from fetch import patch_fetched
 from judge import LIMIT_LINE, checked_notes
 
@@ -60,6 +61,9 @@ def daily_log(rep):
         for it in rep["closed_items"]:
             out.append(f"- Closed, not fixed: {it['what']} (since {it.get('since_prefix', '')}{it['since'][:10]}): "
                        f"{it['closed_why']}.")
+    if rep.get("not_created"):
+        out.append(f"**Listed, not created yet:** {_list(rep['not_created'])} (in jurisdictions.yml, no scraper repo on "
+                   f"GitHub yet: nothing to check, not a failure).")
     for line in rep["fleet"]:
         out.append(f"**Fleet:** {line}")
     for line in rep.get("possibly_shared") or []:
@@ -143,7 +147,10 @@ def daily_log(rep):
     health = ["all inputs read" if not rep["unreadable"] and not jur else "some inputs unreadable (above)"]
     if rep["settings_problems"]:
         health.append("audit-settings.yml: " + "; ".join(rep["settings_problems"]))
-    else:
+    if rep.get("settings_not_frozen"):
+        health.append(f"settings aren't the frozen 2027 set (sha256 {rep['settings_not_frozen'][:12]}, frozen "
+                      f"{settings_mod.FROZEN_SHA256[:12]}): a new test period")
+    if not rep["settings_problems"] and not rep.get("settings_not_frozen"):
         health.append("settings OK")
     if jur:
         health.append(f"live crons {NOT_CHECKED}")
