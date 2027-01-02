@@ -176,7 +176,7 @@ jobs:
         working-directory: actions/extract
         run: |
           pip install requests pdfplumber beautifulsoup4 click pyyaml -r ../substance/requirements.txt
-          python3 -m unittest test_two_branch test_original_bytes test_files_branch test_extractor_header test_pdf_memory test_unavailable_list test_old_layout_refused
+          python3 -m unittest test_two_branch test_first_night test_original_bytes test_files_branch test_extractor_header test_pdf_memory test_unavailable_list test_old_layout_refused
 
   state-auditor-snapshots:
     runs-on: ubuntu-latest
@@ -378,6 +378,9 @@ jobs:
 
       - name: commit_and_push.sh never commits conflict markers (offline, git repos)
         run: bash actions/format/test_commit_and_push.sh
+
+      - name: check_new_data.sh holds a first load from an auto-save, marks later ones (offline, git repos)
+        run: bash actions/format/test_check_new_data.sh
 
       - name: Validate snapshots against schemas
         run: |

@@ -184,7 +184,8 @@ fi
 # 1. Commit main (never an original). The unavailable list is rebuilt from the marks as they'll be committed
 # (after step 0), so it's right on every outcome; a list that can't be rebuilt doesn't stop the save.
 relist
-git add country:us/
+# A repo with no bills yet has no country:us/ (the extract step skips this save then; this is the second guard).
+if [ -d country:us ]; then git add country:us/; fi
 [ -d .windycivi ] && git add .windycivi/
 staged=$(git diff --cached --name-only -- "$ORIGINALS")
 [ -z "$staged" ] || refuse_originals "were staged for" "$staged"

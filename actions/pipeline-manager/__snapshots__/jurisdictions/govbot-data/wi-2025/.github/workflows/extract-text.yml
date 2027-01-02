@@ -135,7 +135,9 @@ jobs:
         run: |
           case "$RESTART_COUNT" in ''|*[!0-9]*) RESTART_COUNT=0 ;; esac
           now_sha=$(git rev-parse HEAD)
-          total_bills=$(find country:us/state:*/sessions/*/bills/*/metadata.json 2>/dev/null | wc -l)
+          # compgen, not find on the glob: with no bills find exits 1, and this step's -e -o pipefail ended it
+          # before the "No bills" line below (fl-2025, 2027-01-01, red with no message).
+          total_bills=$( (compgen -G 'country:us/state:*/sessions/*/bills/*/metadata.json' || true) | wc -l | tr -d ' ')
           echo "Extraction result: $RESULT"
           echo "Restarts in a row so far: $RESTART_COUNT (max $MAX_RESTARTS)"
           echo "Default branch when this run started: $RUN_STARTED_AT_SHA"
