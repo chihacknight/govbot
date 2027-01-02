@@ -240,9 +240,9 @@ class TwoBranch:
         """Extract has handled the bill (whatever came of it): record its files, hold its stamp (a function
         writing metadata.json's _processing) for the flush, and flush or save when due."""
         bill = self.rel(metadata_file)
-        self.view.record(bill, self.scratch / bill / "files", on_too_big=lambda path, f, size: too_big.add(
+        self.view.record(bill, self.scratch / bill / "files", on_too_big=lambda path, f, size: too_big.record(
             self.workspace / bill, url=None, version=None, media_type=None, size=size, sha256=too_big.sha256_of(f),
-            text_kept=False, found_by="files guard", path=path))
+            text_kept=False, found_by="files guard", path=path, file=f))
         if stamp is not None:
             self.stamps[bill] = stamp
         if bill not in self.touched:

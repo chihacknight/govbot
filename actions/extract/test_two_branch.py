@@ -559,7 +559,7 @@ class EndToEnd(unittest.TestCase):
         # a tiny limit stands in for 95 MiB: every version the site serves is over it; HB1's filed version on
         # files (over it too) stays as it is
         files_before = self.repo.tree(fb.REF)
-        rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150")
+        rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150", GOVBOT_RELEASE_TOKEN="")
         self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
         self.assertEqual(sorted(self.site.asked), ["/HB1.xml", "/HB2.xml"])
         self.assertEqual(self.repo.tree(fb.REF), files_before)  # nothing added, nothing deleted
@@ -575,12 +575,20 @@ class EndToEnd(unittest.TestCase):
             self.assertIn("listed in the repo's .windycivi/originals_too_big.jsonl", intro["caveats"][0]["says"])
         filed = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/HB1/substance.jsonl").decode().splitlines()]
         self.assertEqual([l["status"] for l in filed if l["version"] == "Filed" and l["source"] == "state_text"], ["have"])
-        # the next run: nothing changed, nothing asked for, the list as it was
-        main = git(self.repo.bare, "rev-parse", "main")
-        rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150")
+        # no copy could be kept (no token here: GitHub's releases are faked in test_too_big): said, and counted
+        self.assertIn("::error::An original too big for git has no copy kept", out)
+        errors = json.loads(self.repo.show("main", ".windycivi/errors/originals_not_kept.json"))
+        self.assertEqual(sorted((e["url"], e["tries"]) for e in errors.values()),
+                         [(f"{self.site.url}/{b}.xml", 1) for b in ("HB1", "HB2")])
+        # so the next run takes both bills again, downloads them again, and counts a second try; the list as it was
+        rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150", GOVBOT_RELEASE_TOKEN="")
         self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
-        self.assertEqual(len(self.site.asked), 2)
-        self.assertEqual(git(self.repo.bare, "rev-parse", "main"), main)
+        self.assertIn("original(s) too big for git with no copy kept yet - processing", out)
+        self.assertEqual(sorted(self.site.asked[2:]), ["/HB1.xml", "/HB2.xml"])
+        errors = json.loads(self.repo.show("main", ".windycivi/errors/originals_not_kept.json"))
+        self.assertEqual({e["tries"] for e in errors.values()}, {2})
+        self.assertEqual(len(self.repo.show("main", ".windycivi/originals_too_big.jsonl").splitlines()), 2)
+        self.assertEqual(self.repo.tree(fb.REF), files_before)
 
     def test_a_failing_builder_stops_extract_and_commits_nothing_of_its_bills(self):
         rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=sys.executable + "-missing")

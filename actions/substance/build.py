@@ -116,18 +116,33 @@ CAVEATS = {
 TOO_BIG_FETCH = "The document is over 20 MB, so govbot didn't keep it."  # the 2026-12-08 archive fetch's limit
 
 
+def kept_copy(big):
+    """The entry's copy is kept on the repo's release, its size (and sha256 where GitHub gave one) checked."""
+    return bool(big.get("kept_at")) and big.get("kept_sha256_verified") is True
+
+
 def too_big_caveat(big, text_kept):
     """too_big for a version whose original govbot extract didn't keep in refs/govbot/files (over the limit
     GitHub's file size sets; actions/extract/utils/too_big.py): its entry in the repo's TOO_BIG_LIST gives the
-    limit that applied and the size. Sizes in MiB, called MB, like the limit (95 MiB)."""
+    limit that applied, the size and where the copy is kept, if it is. Sizes in MiB, called MB, like the limit."""
     mb = lambda n: f"{n / 1024 / 1024:.1f}".removesuffix(".0")
-    says = (f"The original is over the {mb(big['limit_bytes'])} MB that govbot's git storage can hold (this one is "
-            f"{mb(big['bytes'])} MB), so govbot didn't keep a copy with the other originals. It is listed in the "
-            f"repo's {TOO_BIG_LIST} to be kept in a separate store, which isn't set up yet; until then the link "
-            "is to the state's file.")
+    over = f"The original is over the {mb(big['limit_bytes'])} MB that govbot's git storage can hold (this one is {mb(big['bytes'])} MB)"
+    if kept_copy(big):
+        says = (f"{over}, so govbot keeps it, byte for byte, as a download on the repo's releases page instead: "
+                f"{big['kept_at']} (see 'original').")
+    else:
+        says = (f"{over}, so govbot didn't keep a copy with the other originals. It is listed in the repo's "
+                f"{TOO_BIG_LIST} to be kept in a separate store, which isn't set up yet; until then the link is to "
+                "the state's file.")
     if text_kept:
         says += " The text here was read from that file when govbot downloaded it."
     return {"code": "too_big", "says": says}
+
+
+def kept_original(big, lk, others):
+    """The line's 'original' for a file kept on the repo's release: 'path' is the asset's name, 'url' its link."""
+    return {"branch": "release", "path": big["asset"], "url": big["kept_at"], "sha256": big["sha256"],
+            "bytes": big["bytes"], "media_type": lk.get("media_type"), "source_url": lk.get("url"), "other_formats": others}
 
 
 # What this program did not check, per kind of line (decision 2: a line only looks clean if we checked it).
@@ -636,10 +651,10 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                                    "media_type": lk2.get("media_type"), "source_url": lk2.get("url"), "other_formats": []},
                          where_to_get_it="the original (see 'original'), or the link"))
-            elif big:  # downloaded, too big to keep, and no text kept
+            elif big:  # downloaded, too big for git storage, and no text kept
                 add(line(bill_key, s, rows[s], id=f"{s}:sha256:{big['sha256']}", status="tried_failed", label=note,
                          version=note, by_settings=bool(rule), date=v.get("date") or None, read_from=kind_of(big_lk.get("media_type")),
-                         link=big_lk.get("url"), caveats=[too_big_caveat(big, False)] + (extract_reasons(unavailable) if unavailable else []),
+                         link=big_lk.get("url"), original=kept_original(big, big_lk, []) if kept_copy(big) else None, caveats=[too_big_caveat(big, False)] + (extract_reasons(unavailable) if unavailable else []),
                          not_checked=["reason_per_bill"] if unavailable else [],
                          state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})" if unavailable else None,
                          where_to_get_it="the link"))
@@ -694,10 +709,10 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", label=note, version=note,
                  by_settings=bool(rule) or bool(cfg.get("text_caveats", {}).get(kind)) or bool(tn_note),
                  date=v.get("date") or None, read_from=kind, how="extracted", extractor=ext, text=text,
-                 original=None if big else {"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha,
+                 original=(kept_original(big, lk, others) if kept_copy(big) else None) if big else {"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha,
                                             "bytes": len(ob), "media_type": lk.get("media_type"),
                                             "source_url": lk.get("url"), "other_formats": others},
-                 link=lk.get("url") if big else None, caveats=cav, not_checked=nc, state_note=tn_note))
+                 link=lk.get("url") if big and not kept_copy(big) else None, caveats=cav, not_checked=nc, state_note=tn_note))
         texts_for_cut.append((note, kind, text, cav, sha, nc, ext))
         for rule2 in cfg.get("items_from_original", []):
             if kind != rule2["kind"] or ob is None:

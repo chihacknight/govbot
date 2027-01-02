@@ -809,6 +809,34 @@ class ForExtract(unittest.TestCase):
         self.assertIn("(this one is 100 MB)", hb2["caveats"][0]["says"])
         self.assertNotIn("The text here", hb2["caveats"][0]["says"])
 
+    def test_a_version_kept_on_the_release_points_at_its_copy(self):
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf")
+        self.too_big_entry("HB1")  # first night: the upload failed
+        url = "https://github.com/govbot-data/tx-892/releases/download/govbot-originals-too-big/abababababababab-HB1.pdf"
+        self.too_big_entry("HB1", asset="abababababababab-HB1.pdf", kept_at=url, kept_sha256_verified=True)
+        for f in ("HB2_Introduced.pdf", "HB2_Introduced_extracted.txt"):
+            os.remove(f"{self.froot}/{self.base}/HB2/files/{f}")
+        self.too_big_entry("HB2", text_kept=False, asset="abababababababab-HB2.pdf", kept_at=url.replace("HB1", "HB2"),
+                           kept_sha256_verified=True)
+        out = f"{self.tmp.name}/out"
+        r = self.build(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{out}/tx.checks.json"))["ok"])
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb1["status"], hb1["link"]), ("have", None))
+        self.assertEqual(hb1["original"], {"branch": "release", "path": "abababababababab-HB1.pdf", "url": url,
+                                           "sha256": "ab" * 32, "bytes": 136_524_288, "media_type": "application/pdf",
+                                           "source_url": "https://example.org/HB1.pdf", "other_formats": []})
+        big = {c["code"]: c["says"] for c in hb1["caveats"]}
+        self.assertEqual(big["too_big"], (
+            "The original is over the 95 MB that govbot's git storage can hold (this one is 130.2 MB), so govbot keeps "
+            f"it, byte for byte, as a download on the repo's releases page instead: {url} (see 'original'). The text "
+            "here was read from that file when govbot downloaded it."))
+        [hb2] = [l for l in self.lines(out, "HB2") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb2["status"], hb2["original"]["branch"], hb2["original"]["url"]),
+                         ("tried_failed", "release", url.replace("HB1", "HB2")))
+        self.assertNotIn("The text here", hb2["caveats"][0]["says"])
+
     def test_a_version_at_the_limit_or_not_listed_is_built_as_before(self):
         before = f"{self.tmp.name}/before"
         self.assertEqual(self.build(before).returncode, 0)

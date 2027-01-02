@@ -292,7 +292,7 @@ class FilesView:
         recorded for the next commit. A file on `files` that's missing here stays there (never deleted).
         The guard: a new or changed file over too_big.LIMIT is never recorded (GitHub refuses a push with a file
         of 100 MiB or more, and main waits for `files`): the log has an ::error:: naming it, on_too_big(path, file,
-        bytes) is called (extract lists it for a separate store), and the rest of the bill is recorded. One
+        bytes) is called (extract keeps a copy on the repo's release and lists it), and the rest of the bill is recorded. One
         already on `files` unchanged is left as it is. Returns the recorded paths."""
         folder = Path(folder)
         found = sorted(p for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
@@ -305,7 +305,7 @@ class FilesView:
             size = p.stat().st_size
             print(f"::error::{path} is {size} bytes, over the {too_big.LIMIT}-byte limit for refs/govbot/files "
                   f"(GitHub refuses files of 100 MiB or more): not recorded, so the save isn't blocked"
-                  + (f"; listed in {too_big.LIST}" if on_too_big else ""), file=sys.stderr)
+                  + (f"; a copy goes on the repo's release, listed in {too_big.LIST}" if on_too_big else ""), file=sys.stderr)
             if on_too_big:
                 on_too_big(path, p, size)
         if not found:

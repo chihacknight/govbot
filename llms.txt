@@ -132,6 +132,8 @@ branch, so a clone doesn't download them): `https://raw.githubusercontent.com/{r
 for one file (for a permanent link, put the commit `git ls-remote https://github.com/{repo} refs/govbot/files`
 prints in place of `refs/govbot/files`), or `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`
 then `git show refs/govbot/files:{path}`; `{path}` is the `original.path` of a line in `substance.jsonl`.
+A file over 95 MiB is too big for git: its line's `original.branch` is `release`, and `original.url` is its
+download on the repo's releases page (the list of them is `.windycivi/originals_too_big.jsonl`).
 An original missing from `main` in a fresh repo is not missing data.
 
 ## What's inside a bill (metadata.json)

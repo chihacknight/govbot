@@ -140,6 +140,9 @@ runs:
         LAYOUT: ${{ steps.layout.outputs.layout }}
         MADE_BY: ${{ steps.layout.outputs.made-by }}
         FORCE_UPDATE: ${{ inputs.force-update }}
+        # An original over 95 MiB goes on this repo's govbot-originals-too-big release (utils/too_big.py): the
+        # workflow's own token, which has contents: write (it pushes main and refs/govbot/files too)
+        GOVBOT_RELEASE_TOKEN: ${{ inputs.github-token }}
       run: |
         # Two-branch mode only: the layout step refuses any other layout, and this step never runs without it
         if [ "$LAYOUT" != "two_branch" ]; then

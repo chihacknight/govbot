@@ -269,9 +269,14 @@ the layout, not missing data (`git fetch --depth 1 origin refs/govbot/files:refs
 written for readers: the data repo template README, `llms.txt`, `actions/format/docs/DATA_STRUCTURES.md`;
 the code is `actions/extract/utils/files_branch.py` and `two_branch.py`. **Size limit** (`utils/too_big.py`): an original
 over 95 MiB (GitHub refuses 100 MiB; one would fail every save's `files` push, and main waits for it) isn't kept in the
-ref: it goes on main's append-only `.windycivi/originals_too_big.jsonl` for a separate store (not built; needs
-Tamara's OK), a PDF's text is still kept, and the builder's line gets a `too_big` caveat with the limit and size.
-`FilesView.record` refuses any new file over it with an `::error::` (and lists it), so no push can carry one.
+ref: its bytes go, as a stopgap until Tamara picks a separate store, on the data repo's own release
+`govbot-originals-too-big` (made on first use: prerelease, `make_latest` false, never edited; asset
+`<sha256[:16]>-<name>`, never replaced; `GOVBOT_RELEASE_TOKEN` = the action's github-token), and on main's append-only
+`.windycivi/originals_too_big.jsonl` (with `kept_at`, `kept_sha256_verified`). A version is held only once its copy
+is; a failed upload is an `::error::`, a step-summary line and a try counted in `.windycivi/errors/originals_not_kept.json`,
+and the bill is extracted again every run until kept. A PDF's text is still kept; the builder's line gets a `too_big`
+caveat with the limit and size, and `original.branch: "release"` (`path` = asset name, `url`) once kept.
+`FilesView.record` refuses any new file over it with an `::error::` (kept and listed the same way), so no push can carry one.
 
 ## Pages Dashboard
 

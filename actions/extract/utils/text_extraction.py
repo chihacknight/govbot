@@ -246,11 +246,11 @@ def candidate_paths(url: str, media_type: str, item_note: str, files_dir: Path, 
 
 
 def held(metadata_file: Path, content_file: Path, text_file: Path, url: str) -> bool:
-    """Extract has this version: its original and its text, or its text alone when the original was too big to
-    keep (listed in too_big.LIST)."""
+    """Extract has this version: its original and its text, or its text alone when the original was too big for
+    refs/govbot/files and its copy is kept on the repo's release (too_big.LIST says so, verified)."""
     if not text_file.exists():
         return False
-    return content_file.exists() or too_big.listed(metadata_file.parent, url) is not None
+    return content_file.exists() or too_big.is_kept(too_big.listed(metadata_file.parent, url))
 
 
 def versions_not_held(metadata_file: Path, files_dir: Path) -> list:
@@ -419,16 +419,16 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         continue
 
                     if len(content) > too_big.LIMIT:
-                        # Too big for refs/govbot/files (see too_big.py): the original isn't written, it goes on
-                        # the repo's list for a separate store, and a PDF's text (read already, the light way) is
-                        # kept. An HTML or XML page this big isn't parsed.
+                        # Too big for refs/govbot/files (see too_big.py): the original isn't written there; its
+                        # copy goes on the repo's release and the repo's list, and a PDF's text (read already, the
+                        # light way) is kept. An HTML or XML page this big isn't parsed.
                         size, sha = len(content), hashlib.sha256(content).hexdigest()
                         text_kept = "pdf" in media_type.lower() and bool(extracted_text)
-                        too_big.add(metadata_file.parent, url=url, version=item_note, media_type=media_type,
-                                    size=size, sha256=sha, text_kept=text_kept)
                         print(f"   📦 {size} bytes ({too_big.mib(size)}): over govbot's {too_big.mib(too_big.LIMIT)} limit for "
-                              f"refs/govbot/files, so the original isn't kept; listed in {too_big.LIST}"
+                              f"refs/govbot/files, so the original goes on the repo's release; listed in {too_big.LIST}"
                               + ("; its text is kept" if text_kept else ""))
+                        big = too_big.record(metadata_file.parent, url=url, version=item_note, media_type=media_type,
+                                             size=size, sha256=sha, text_kept=text_kept, data=content)
                         if not text_kept:
                             record_failed_bill(
                                 bill_id=bill_id,
@@ -442,7 +442,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             if "pdf" in media_type.lower():
                                 content_failure_reasons.add("no_text_layer")
                             continue
-                        not_kept = too_big.header_line(size, sha)
+                        not_kept = too_big.header_line(size, sha, big.get("kept_at") if too_big.is_kept(big) else None)
 
                     if "pdf" in media_type.lower() and not extracted_text:
                         # Downloaded a genuine PDF, but no library could pull
@@ -878,6 +878,13 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
             metadata = json.load(f)
 
         bill_id = metadata.get("identifier", metadata_file.parent.name)
+
+        # An original too big for git whose copy isn't kept yet (its upload failed): every run, until it is
+        # (too_big.py). Each failure is an ::error:: and counted in too_big.ERRORS, so this can't go on unseen.
+        unkept = too_big.not_kept(metadata_file.parent)
+        if unkept:
+            print(f"   🔍 {bill_id}: {len(unkept)} original(s) too big for git with no copy kept yet - processing")
+            return False
 
         processing_info = metadata.get("_processing", {})
         logs_timestamp = processing_info.get("logs_latest_update")
