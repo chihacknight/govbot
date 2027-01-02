@@ -761,6 +761,8 @@ def main(argv=None):
         secrets = ", ".join(pair["repo_secrets"])
         manual = pair["schedule"] == "manual"
         scraper_new, data_new = statuses.get(scraper) == "missing", statuses.get(data) == "missing"
+        hand_start = f"set {secrets} on {scraper} by hand first, then: {by_hand}" if secrets else \
+            f"start it by hand: {by_hand}"
         if args.command == "plan":
             if scraper_new and manual:
                 print("\n  on creation: no first scrape (schedule: manual)")
@@ -770,7 +772,7 @@ def main(argv=None):
                 print(f"\n  on creation: would start first scrape on {scraper} ({FIRST_SCRAPE_WORKFLOW}, its default inputs)")
             elif data_new and not manual:
                 print(f"\n  on creation of {data}: no first scrape started ({scraper} is already there); "
-                      f"to start it by hand: {by_hand}")
+                      f"{hand_start}")
         if args.command == "apply" and not manual:
             if scraper_new and ok.get(scraper):
                 if secrets:
@@ -785,7 +787,7 @@ def main(argv=None):
                 # an earlier apply stopped halfway: the scraper repo is there already (it may have run); never
                 # dispatched here
                 print(f"  ℹ️  created {data}, but {scraper} was already there, so its first scrape isn't started "
-                      f"here. If it hasn't run yet, start it by hand: {by_hand}")
+                      f"here. If it hasn't run yet, {hand_start}")
         if args.command == "plan" and pair["seed_from"]:
             print(f"\n  on creation: seed {pair['data_full']} with sessions/{pair['session']} from {pair['seed_from']}")
         if args.command == "plan" and pair["repo_secrets"]:

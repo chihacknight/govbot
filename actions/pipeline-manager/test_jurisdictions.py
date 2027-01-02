@@ -385,8 +385,15 @@ class Tool(unittest.TestCase):
         self.assertEqual(started, [])
         self.assertIn(f"ℹ️  created {data}, but {scraper} was already there, so its first scrape isn't started "
                       f"here. If it hasn't run yet, start it by hand: {self.BY_HAND}", out)
-        self.assertIn(f"no first scrape started ({scraper} is already there); to start it by hand: {self.BY_HAND}",
-                      apply(half, command="plan")[1])
+        self.assertIn(f"no first scrape started ({scraper} is already there); start it by hand: {self.BY_HAND}", apply(half, command="plan")[1])
+        # with a secret set by hand (a ny-like pair), the line says to set it first
+        first = f"set NEW_YORK_API_KEY on {scraper} by hand first, then: {self.BY_HAND}"
+        started, out = apply(half, secrets=["NEW_YORK_API_KEY"])
+        self.assertEqual(started, [])
+        self.assertIn(f"ℹ️  created {data}, but {scraper} was already there, so its first scrape isn't started "
+                      f"here. If it hasn't run yet, {first}", out)
+        self.assertIn(f"no first scrape started ({scraper} is already there); {first}",
+                      apply(half, command="plan", secrets=["NEW_YORK_API_KEY"])[1])
         self.assertNotIn("by hand", apply(half, schedule="manual")[1])
         self.assertNotIn("already there", apply(half, created=(scraper,))[1])  # the data repo wasn't made either
 
