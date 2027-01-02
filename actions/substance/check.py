@@ -24,7 +24,10 @@ What is checked:
   first 80 characters: a state's placeholder or error page shows up even when no setting knows it yet. A
   group matching the state's expected_repeats (states.json, e.g. IL's shell bills) is listed under
   'expected' with its pattern and why, not flagged: known noise stays named, never hidden;
-- an abstract whose note no setting names (stats.json abstracts_unmapped) is flagged: it has no line.
+- an abstract whose note no setting names (stats.json abstracts_unmapped) is flagged: it has no line;
+- a source_map.csv text the lines print with a literal '{' or '}' (stats.json printed_braces: an unfilled
+  placeholder such as {bill}) is flagged. test_build.py refuses one in CI; a run only flags it, since the data
+  is right and only the pointer is poor.
 
 usage: python3 check.py <st> --repo <data repo> --out <dir> [--rehash-sample N]
        (run with the venv that has jsonschema; exits 1 when a check fails)
@@ -241,6 +244,9 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
                      f"isn't listed at that link any more (e.g. {carried_out['carried_over_dropped'][0]})")
     for note, n in sorted(((stats or {}).get("abstracts_unmapped") or {}).items()):
         flags.append(f"{st}: {n} abstracts with the note {note!r}, which states.json doesn't name: they have no line")
+    for x in (stats or {}).get("printed_braces") or []:
+        flags.append(f"{st} {x['source']}: the source map's {x['field']} prints a literal brace (the builder fills no "
+                     f"placeholders): {x['text'][:120]!r}")
     n_problems = sum(len(x) for x in problems.values())
     return {
         "state": st, "session": sess,

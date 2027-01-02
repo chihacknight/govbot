@@ -4,7 +4,7 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 
     cd actions/substance && python3 test_build.py      (needs jsonschema)
 """
-import csv, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import csv, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest, warnings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -402,50 +402,61 @@ class AnyRepo(RepoCase):
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stderr.strip(), f"tx: the repo holds 2 sessions (891, {TX_CHECKED}): give --session")
 
-    def test_no_where_to_get_it_prints_a_brace(self):
+    def test_no_source_map_text_prints_a_brace(self):
         """Substance's reviews of #713 (TN, OH) and #721 (WA, DE): a best_source with {bill} in it is printed as it
-        is, since the builder fills no placeholders. Every jurisdiction's texts, rendered from the real states.json
-        and source_map.csv, hold no '{' or '}' but the ones known_braces.json lists, and each of those is still
-        printed word for word (a fixed or edited row leaves the list)."""
+        is, since the builder fills no placeholders. Every jurisdiction's where_to_get_it and status-line notes,
+        rendered from the real states.json and source_map.csv, hold no '{' or '}' but the ones known_braces.json
+        lists word for word. A listed one no longer printed as listed (its row was fixed) is only a warning, so a
+        PR that fixes a row never turns main red (review of #724, 1)."""
         b = builder()
         states = json.load(open(f"{HERE}/states.json"))
-        known = json.load(open(f"{HERE}/known_braces.json", encoding="utf-8"))
+        with open(f"{HERE}/known_braces.json", encoding="utf-8") as f:
+            known = json.load(f)
         with open(f"{HERE}/source_map.csv", encoding="utf-8") as f:
             all_rows = list(csv.DictReader(f))
+        self.assertEqual(set(known) - {"_about"}, set(b.BRACE_FIELDS))
         jurisdictions = {r["state"] for r in all_rows} | {st for st in states if not st.startswith("_")}
-        self.assertEqual(set(known) - {"_about"} - jurisdictions, set())
+        stale = []
         for st in sorted(jurisdictions):
             rows = {r["source"]: r for r in all_rows if r["state"] == st}
             for s in b.SOURCES:
                 rows.setdefault(s, {"state": st, "source": s})
             cfg = sessions.settings_from(states, st)
-            self.assertEqual(b.where_to_get_it_braces(st, rows, cfg), [], st)
-            printed = dict(b.where_to_get_it_braces(st, rows, cfg, known={}))
-            for s, text in known.get(st, {}).items():
-                self.assertEqual(printed.get(s), text, f"known_braces.json {st} {s}: no longer printed as listed "
-                                                       "(remove the entry, and any braces left in the row)")
+            self.assertEqual(b.printed_braces(st, rows, cfg), [], f"{st}: write the real address or plain words")
+            printed = {(f, s): t for f, s, t in b.printed_braces(st, rows, cfg, known={})}
+            stale += [f"{field} {st} {s}" for field in b.BRACE_FIELDS for s, text in known[field].get(st, {}).items()
+                      if printed.get((field, s)) != text]
+        if stale:
+            warnings.warn(f"known_braces.json: {len(stale)} entries no longer printed as listed (remove them): "
+                          + ", ".join(stale))
 
-    def test_where_to_get_it_braces_on_made_up_rows(self):
+    def test_printed_braces_on_made_up_rows(self):
         b = builder()
         tmpl = "https://example.org/bill?b={bill}"
         rows = {s: {"state": "xx", "source": s} for s in b.SOURCES}
         no = {"exists": "yes", "read_from": "html", "collected_now": "no", "best_source": tmpl}
-        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": no}, {}, known={}),
-                         [("fiscal_note", tmpl)])  # not_collected prints it
-        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": {**no, "best_source": "a stray }"}},
-                                                  {}, known={}), [("fiscal_note", "a stray }")])
+        w = lambda *srcs: [("where_to_get_it", s, tmpl) for s in srcs]
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": no}, {}, known={}), w("fiscal_note"))
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": {**no, "best_source": "a stray }"}}, {}, known={}),
+                         [("where_to_get_it", "fiscal_note", "a stray }")])
         yes = {**no, "collected_now": "yes"}  # none_for_this_bill: the best_source isn't printed
-        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": yes}, {}, known={}), [])
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": yes}, {}, known={}), [])
+        quirk = {**yes, "state_quirk": "files at /docs/{id}.pdf"}  # the note is printed, as the status line's note
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": quirk}, {}, known={}),
+                         [("state_note", "fiscal_note", "files at /docs/{id}.pdf")])
         cut = {"cut_from_text": [{"source": "state_summary", "items_source": "state_statutes", "versions": ".",
                                   "start": "a", "end": "b", "label": "x"}]}
-        got = b.where_to_get_it_braces("xx", {**rows, "state_summary": {**yes, "source": "state_summary"},
-                                              "state_statutes": {**yes, "source": "state_statutes"}}, cut, known={})
-        self.assertEqual(got, [("state_statutes", tmpl), ("state_summary", tmpl)])  # rule_found_nothing prints it
-        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": no}, {}, known={"fiscal_note": tmpl}), [])
-        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": no}, {},
-                                                  known={"fiscal_note": tmpl + " (e.g. HB1)"}), [("fiscal_note", tmpl)])
+        got = b.printed_braces("xx", {**rows, "state_summary": {**yes, "source": "state_summary"},
+                                      "state_statutes": {**yes, "source": "state_statutes"}}, cut, known={})
+        self.assertEqual(got, w("state_statutes", "state_summary"))  # rule_found_nothing prints it
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": no}, {},
+                                          known={"where_to_get_it": {"fiscal_note": tmpl}}), [])
+        self.assertEqual(b.printed_braces("xx", {**rows, "fiscal_note": no}, {},
+                                          known={"where_to_get_it": {"fiscal_note": tmpl + " (e.g. HB1)"}}), w("fiscal_note"))
 
-    def test_the_builder_refuses_a_brace_in_where_to_get_it(self):
+    def test_a_run_flags_a_brace_and_builds(self):
+        """Review of #724, should-fix 1: at run time a brace is a check flag, not a stop: the data is right, and
+        extract's nightly run of the jurisdiction goes on. CI's test above is the gate."""
         make_bill(self.repo, "tx", TX_CHECKED, "HB1")
         commit_all(self.repo)
         here = f"{self.tmp.name}/map"
@@ -458,10 +469,14 @@ class AnyRepo(RepoCase):
         code = ("import sys; sys.path.insert(0, %r); sys.argv = [%r, 'tx', '--repo', %r, '--out', %r]; import build; "
                 "build.HERE = %r; build.main()" % (HERE, f"{HERE}/build.py", self.repo, self.out, here))
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("tx: source_map.csv best_source would print a literal '{' or '}' in where_to_get_it for "
-                      "fiscal_note", r.stderr)
-        self.assertFalse(os.path.exists(f"{self.out}/tx"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{self.out}/tx.checks.json") as f:
+            c = json.load(f)
+        self.assertTrue(c["ok"])
+        self.assertIn("tx fiscal_note: the source map's where_to_get_it prints a literal brace (the builder fills no "
+                      "placeholders): 'https://example.org/fn?bill={bill}'", c["flags"])
+        fn = [l for l in self.lines("tx", TX_CHECKED, "HB1") if l["source"] == "fiscal_note"]
+        self.assertEqual([l["where_to_get_it"] for l in fn], ["https://example.org/fn?bill={bill}"])
 
     def test_a_session_other_than_the_one_checked(self):
         make_bill(self.repo, "tx", "891", "HB1")

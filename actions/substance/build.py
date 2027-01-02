@@ -362,25 +362,33 @@ def status_line(bill, source, row, looked=False, by_settings=None):
                 where_to_get_it=(row.get("best_source") or None) if st in ("not_collected", "stopped", "unsure") else None)
 
 
-def where_to_get_it_braces(st, rows, cfg, known=None):
-    """[(source, text)]: the where_to_get_it texts the state's lines can print that hold a '{' or '}' (a URL
-    template's placeholder such as {bill}, or a stray brace), other than the ones known_braces.json lists. The
-    builder fills no placeholders: source_map.csv's best_source is printed as it is, on a status line that says
-    not_collected, stopped or unsure, and on a rule_found_nothing line (a source the settings search a pattern
-    for). The other where_to_get_it texts are the builder's own words. rows: the state's map rows by source;
-    known: known_braces.json's entry for the state (default: read from the file)."""
+BRACE_FIELDS = ("where_to_get_it", "state_note")
+
+
+def printed_braces(st, rows, cfg, known=None):
+    """[(field, source, text)]: the texts from source_map.csv that the state's lines can print holding a '{' or '}'
+    (a URL template's placeholder such as {bill}, or a stray brace), other than the ones known_braces.json lists.
+    The builder fills no placeholders. where_to_get_it: best_source, printed as it is on a status line that says
+    not_collected, stopped or unsure, and on a rule_found_nothing line (a source the settings search a pattern for);
+    the builder's other where_to_get_it texts are its own words. state_note: a status line's note (state_quirk, and
+    the coverage as "Published for: ..."). Other notes quote the settings' own patterns, where a brace is a regex's.
+    rows: the state's map rows by source; known: {field: {source: text}}, known_braces.json's for the state by
+    default. test_build.py fails on any found; a run's checks flag them (stats printed_braces)."""
     if known is None:
-        known = json.load(open(f"{HERE}/known_braces.json", encoding="utf-8")).get(st, {})
+        with open(f"{HERE}/known_braces.json", encoding="utf-8") as f:
+            k = json.load(f)
+        known = {field: k.get(field, {}).get(st, {}) for field in BRACE_FIELDS}
     searched = ({r.get("source") for r in cfg.get("cut_from_text", []) + cfg.get("items_from_original", [])}
                 | {r.get("items_source") for r in cfg.get("cut_from_text", [])})
     found = []
     for s in SOURCES:
-        texts = [status_line(st, s, rows[s])["where_to_get_it"]]
+        l = status_line(st, s, rows[s])
+        texts = [("where_to_get_it", l["where_to_get_it"]), ("state_note", l["state_note"])]
         if s in searched:
-            texts.append(rows[s].get("best_source") or None)
-        for t in dict.fromkeys(x for x in texts if x):
-            if ("{" in t or "}" in t) and known.get(s) != t:
-                found.append((s, t))
+            texts.append(("where_to_get_it", rows[s].get("best_source") or None))
+        for field, t in dict.fromkeys(x for x in texts if x[1]):
+            if ("{" in t or "}" in t) and (known.get(field) or {}).get(s) != t:
+                found.append((field, s, t))
     return found
 
 
@@ -1067,11 +1075,6 @@ def main():
     rows = {r["source"]: r for r in csv.DictReader(open(f"{HERE}/source_map.csv", encoding="utf-8")) if r["state"] == st}
     for s in SOURCES:  # a source the map has no row for: its status lines say "unsure"
         rows.setdefault(s, {"state": st, "source": s})
-    braces = where_to_get_it_braces(st, rows, cfg)
-    if braces:  # a reader would be sent to an address with {bill} in it
-        sys.exit(f"{st}: source_map.csv best_source would print a literal '{{' or '}}' in where_to_get_it for "
-                 f"{', '.join(s for s, _ in braces)} (the builder fills no placeholders): write the real address, "
-                 f"or plain words, e.g. {braces[0][1][:120]!r}")
     rel_base = sessions.bills_base(st, sess)
     bills_dir = f"{REPO}/{rel_base}"
     earlier = load_earlier(cfg, sess)
@@ -1086,7 +1089,9 @@ def main():
              "placeholders": collections.Counter(),
              "abstracts_unmapped": collections.Counter(), "earlier_not_needed": collections.Counter(),
              "carried_over": collections.Counter(), "carried_over_superseded": [], "carried_over_dropped": [],
-             "files_root": bool(FILES_ROOT), "only_bills": BILLS is not None}
+             "files_root": bool(FILES_ROOT), "only_bills": BILLS is not None,
+             # texts with a '{' or '}' the lines can print (CI's test refuses them; a run only flags them)
+             "printed_braces": [{"field": f, "source": src, "text": t} for f, src, t in printed_braces(st, rows, cfg)]}
     names = sorted(os.listdir(bills_dir))
     if BILLS is not None:  # only these bills (extract's run: the bills it just handled)
         wanted = {x.strip() for x in open(BILLS, encoding="utf-8") if x.strip()}
