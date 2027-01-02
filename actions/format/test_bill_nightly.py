@@ -1541,6 +1541,21 @@ class VotesThatArentTheBills(Nights):
         self.assertEqual((stats["set_aside"], self.votes("SJRES999X")), (1, []))
         self.assertFalse(ghost.exists())
 
+    def test_a_fold_records_a_version_the_placeholder_went_back_to_once(self):
+        from postprocessors.cleanup_placeholders import fold_into_bill
+        lines = [L.vote_event_line(self.vote("SJRes 999", identifier="ga-9", start=self.WRONG, yes=yes), night)
+                 for yes, night in ((36, NIGHTS[0]), (37, NIGHTS[1]), (36, NIGHTS[2]))]
+        ghost, real = self.ghost(lines), self.real()
+        with contextlib.redirect_stdout(io.StringIO()):
+            stats = fold_into_bill(ghost, real, NIGHTS[3], self.repo, "2026-01-12")
+        self.assertEqual((stats["votes_moved"], stats["set_aside"]), (0, 3))
+        rows = self.aside()
+        self.assertEqual([json.loads(r["line"])["vote_event"]["counts"][0]["value"] for r in rows], [36, 37])
+        self.assertEqual({(r["route"], r["from"]) for r in rows},
+                         {("folded", "country:us/state:ga/sessions/2026/bills/SJRes999")})
+        self.assertEqual(self.votes("SJRES999X"), [])
+        self.assertFalse(ghost.exists())
+
     def test_a_fold_of_votes_that_came_first_is_as_before(self):
         from postprocessors.cleanup_placeholders import fold_into_bill
         lines = [L.vote_event_line(self.vote("SJRes 999", identifier=f"ga-{n}"), NIGHTS[0]) for n in (1, 2)]
