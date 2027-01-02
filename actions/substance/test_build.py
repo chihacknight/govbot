@@ -283,8 +283,10 @@ class AnyRepo(RepoCase):
                 self.assertIn("EXPLANATION", was["where_to_get_it"])
             unchecked = [c["says"] for c in l["not_checked"] if c["code"] == "state_settings_unchecked"]
             self.assertEqual(len(unchecked), 1)
-            self.assertTrue(unchecked[0].endswith("and from its rules by bill type in states.json "
-                                                  "(none_for_bill_types), which decided this line."), unchecked[0])
+            self.assertTrue(unchecked[0].endswith("comes from govbot's source map and from the state's rules by bill "
+                                                  "type in states.json (none_for_bill_types), which decided this line."),
+                            unchecked[0])
+            self.assertNotIn("only from govbot's source map", unchecked[0])
             # every other line is the same as with no rule
             self.assertEqual([x for x in after[b] if x["source"] != "state_summary"],
                              [x for x in before[b] if x["source"] != "state_summary"])

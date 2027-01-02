@@ -295,7 +295,7 @@ class ContentStamp(Nights):
         changes = {"title": "A bill, corrected", "other_titles": [{"title": "Short title"}], "subject": ["Tax"],
                    "abstracts": [{"abstract": "A summary", "note": ""}], "citations": [{"citation": "27:25-27"}],
                    "versions": bill()["versions"] + [{"note": "Amended", "links": [{"url": "https://x/2.pdf"}]}],
-                   "documents": self.DOC}
+                   "documents": self.DOC, "classification": ["resolution"]}
         self.assertEqual(set(changes), set(H.CONTENT_FIELDS))
         bills = [bill(f"HB{n}") for n in range(len(changes))]
         self.night(*bills)

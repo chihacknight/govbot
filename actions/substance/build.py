@@ -362,6 +362,15 @@ def status_line(bill, source, row, looked=False, by_settings=None):
                 where_to_get_it=(row.get("best_source") or None) if st in ("not_collected", "stopped", "unsure") else None)
 
 
+def ruled_says(says):
+    """state_settings_unchecked's words on a line a none_for_bill_types rule decided: what the state publishes
+    comes from the source map and that rule, not the map alone (Substance's review of #709)."""
+    only = "comes only from govbot's source map."
+    both = ("comes from govbot's source map and from the state's rules by bill type in states.json "
+            "(none_for_bill_types), which decided this line.")
+    return says.replace(only, both) if only in says else f"{says.rstrip('.')}. {both[0].upper()}{both[1:]}"
+
+
 def first_match(rules, note):
     for r in rules:
         if re.search(r["match"], note or ""):
@@ -903,9 +912,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             l["state_note"] = f"{note} {l['state_note']}" if l["state_note"] else note
             # With no settings, state_settings_unchecked says what the state publishes comes only from the source
             # map: on this line the rule said it too (Substance's review of #709).
-            l["not_checked"] = [{**c, "says": c["says"].rstrip(".") + ", and from its rules by bill type in states.json "
-                                 "(none_for_bill_types), which decided this line."}
-                                if c["code"] == "state_settings_unchecked" else c for c in l["not_checked"]]
+            l["not_checked"] = [{**c, "says": ruled_says(c["says"])} if c["code"] == "state_settings_unchecked" else c
+                                for c in l["not_checked"]]
             out.append(l)
             ruled.add(s)
         elif s == "pdf_text" and not unread_versions and any(l["status"] == "have" for l in have_src["state_text"]):
