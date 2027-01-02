@@ -71,6 +71,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from . import too_big
 from .files_branch import FilesView, Refused
 
 SUBSTANCE = Path(__file__).resolve().parents[2] / "substance"  # actions/substance
@@ -239,7 +240,8 @@ class TwoBranch:
         """Extract has handled the bill (whatever came of it): record its files, hold its stamp (a function
         writing metadata.json's _processing) for the flush, and flush or save when due."""
         bill = self.rel(metadata_file)
-        self.view.record(bill, self.scratch / bill / "files")
+        self.view.record(bill, self.scratch / bill / "files",
+                         on_too_big=lambda path, f, size: self.guard_refused(metadata_file, bill, path, f))
         if stamp is not None:
             self.stamps[bill] = stamp
         if bill not in self.touched:
@@ -253,6 +255,31 @@ class TwoBranch:
             raise
         except Exception as e:  # anything else while building, committing or saving stops extract too
             raise StepFailed(f"{type(e).__name__} while saving extract's work: {e}") from e
+
+    def guard_refused(self, metadata_file: Path, bill: str, path: str, f: Path):
+        """A file the guard refused (over too_big.LIMIT, left in the scratch folder by a writer other than extract's
+        own size check): it goes from the scratch folder into too_big.SPOOL, so the flush's builder never points at
+        it, and is kept on the release and listed with the link of the bill's version or document it is, if any."""
+        from .text_extraction import candidate_paths, version_candidates  # text_extraction imports this module
+        name = path.split("/files/", 1)[1]
+        url = version = media_type = None
+        text_kept = False
+        try:
+            md = json.loads(Path(metadata_file).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            md = {}
+        folder = self.scratch / bill / "files"
+        for array_name in ("versions", "documents"):
+            for item in md.get(array_name) or []:
+                for u, mt in version_candidates(item.get("links") or []):
+                    _, filename, text_filename, target_dir = candidate_paths(u, mt, item.get("note", ""), folder, array_name)
+                    if url is None and (target_dir / filename).relative_to(folder).as_posix() == name:
+                        url, version, media_type = u, item.get("note", ""), mt
+                        text_kept = (target_dir / text_filename).exists()
+        spooled = too_big.spool(self.workspace, path, f)
+        too_big.record(self.workspace / bill, url=url, version=version, media_type=media_type,
+                       size=spooled.stat().st_size, sha256=too_big.sha256_of(spooled), text_kept=text_kept,
+                       found_by="files guard", path=path, file=spooled, spooled=spooled)
 
     def dropped(self, metadata_file: Path):
         """Extract raised on the bill: nothing of it is recorded (a half-written file is never committed)."""
@@ -450,4 +477,10 @@ class TwoBranch:
 
     def finish(self):
         """The end of extract's loop: everything handled is built and committed (the action's last step saves)."""
+        # files an earlier run's guard took out whose copy wasn't kept: a bill whose copy is kept now is built again
+        for bill in too_big.retry_spooled(self.workspace):
+            md = self.workspace / bill / "metadata.json"
+            if md.exists() and bill not in self.touched:
+                self.files_dir(md)
+                self.done(md)
         self.flush()

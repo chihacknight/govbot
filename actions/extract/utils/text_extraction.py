@@ -21,6 +21,10 @@ from .common import (
     record_failed_bill,
     get_failed_bills_summary,
     get_last_download_error,
+    get_last_download_too_big,
+    forget_last_download,
+    read_body,
+    TooLarge,
     reset_error_tracking,
     rotate_session,
     get_congress_gov_headers,
@@ -32,6 +36,7 @@ from .xml_extractor import extract_text_from_xml
 from .html_extractor import download_html_content, extract_text_from_html
 from .extractor_info import header_lines as extractor_header_lines
 from .pdf_extractor import extract_pdf, large_header_line
+from . import too_big
 
 
 def create_safe_filename(
@@ -106,6 +111,8 @@ def download_congress_gov_content(url: str) -> bytes:
             )
             if response:
                 return response.content
+            if get_last_download_too_big():
+                return None  # over the ceiling: no other way of reading the same document is tried
 
             print(f"   ⚠️ /text endpoint failed, trying original URL: {url}")
 
@@ -115,6 +122,8 @@ def download_congress_gov_content(url: str) -> bytes:
         )
         if response:
             return response.content
+        if get_last_download_too_big():
+            return None  # over the ceiling: the fallbacks below would read it again
 
         # If that fails, try a different approach with session warming
         print(f"   🔄 Trying session warming approach for {url}")
@@ -141,19 +150,21 @@ def download_congress_gov_content(url: str) -> bytes:
 
             # Now try the target URL
             response = session.get(
-                target_url, headers=warmup_headers, timeout=45, verify=False
+                target_url, headers=warmup_headers, timeout=45, verify=False, stream=True
             )
             if response.status_code == 200:
-                return response.content
+                return read_body(response)
 
             # If /text failed, try original URL
             if target_url != url:
                 print(f"   🔄 Session warming: trying original URL: {url}")
                 response = session.get(
-                    url, headers=warmup_headers, timeout=45, verify=False
+                    url, headers=warmup_headers, timeout=45, verify=False, stream=True
                 )
                 if response.status_code == 200:
-                    return response.content
+                    return read_body(response)
+        except TooLarge:
+            raise  # over the ceiling already: not read again by the fallback below
         except:
             pass
 
@@ -174,20 +185,23 @@ def download_congress_gov_content(url: str) -> bytes:
             print(f"   🔄 Curl fallback: trying /text endpoint: {target_url}")
 
         response = session.get(
-            target_url, headers=curl_headers, timeout=45, verify=False
+            target_url, headers=curl_headers, timeout=45, verify=False, stream=True
         )
         if response.status_code == 200:
-            return response.content
+            return read_body(response)
 
         # If /text failed, try original URL
         if target_url != url:
             print(f"   🔄 Curl fallback: trying original URL: {url}")
-            response = session.get(url, headers=curl_headers, timeout=45, verify=False)
+            response = session.get(url, headers=curl_headers, timeout=45, verify=False, stream=True)
             if response.status_code == 200:
-                return response.content
+                return read_body(response)
 
         return None
 
+    except TooLarge as e:
+        print(f"   ❌ Too big to download: {e} ({url})")
+        return None
     except Exception as e:
         print(f"   ❌ Failed to download congress.gov content: {e}")
         return None
@@ -244,23 +258,34 @@ def candidate_paths(url: str, media_type: str, item_note: str, files_dir: Path, 
     return file_extension, filename, text_filename, target_dir
 
 
+def held(metadata_file: Path, content_file: Path, text_file: Path, url: str) -> bool:
+    """Extract has this version: its original and its text; or, for an original too big for refs/govbot/files, its
+    copy kept on the repo's release (too_big.LIST says so, verified) with the text read from those bytes, or alone
+    when it had no text to read (too_big.holds)."""
+    if content_file.exists():
+        return text_file.exists()
+    name = ("documents/" if content_file.parent.name == "documents" else "") + content_file.name
+    return too_big.holds(metadata_file.parent, url, too_big.files_path(metadata_file.parent, name), text_file)
+
+
 def versions_not_held(metadata_file: Path, files_dir: Path) -> list:
     """The notes of the bill's versions[] extract would download but holds no copy of: none of its candidates has
-    both its file and its extracted text in files_dir (the test extract itself makes before downloading). A version
-    whose only link is text/plain is left out: extract doesn't download that type."""
+    both its file and its extracted text in files_dir (the test extract itself makes before downloading; a text
+    whose original was too big to keep counts, see held). A version whose only link is text/plain is left out:
+    extract doesn't download that type."""
     with open(metadata_file, "r", encoding="utf-8") as f:
         metadata = json.load(f)
     missing = []
     for item in metadata.get("versions") or []:
         # a text/plain link alone isn't one extract downloads: marking it would send the bill down the full path for nothing
         candidates = [c for c in version_candidates(item.get("links") or []) if "text/plain" not in c[1].lower()]
-        held = False
+        have = False
         for url, media_type in candidates:
             _, filename, text_filename, target_dir = candidate_paths(url, media_type, item.get("note", ""), files_dir)
-            if (target_dir / filename).exists() and (target_dir / text_filename).exists():
-                held = True
+            if held(metadata_file, target_dir / filename, target_dir / text_filename, url):
+                have = True
                 break
-        if candidates and not held:
+        if candidates and not have:
             missing.append(item.get("note", ""))
     return missing
 
@@ -342,7 +367,17 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     content_file = target_dir / filename
                     text_file = target_dir / text_filename
 
-                    if content_file.exists() and text_file.exists():
+                    if held(metadata_file, content_file, text_file, url) and not text_file.exists():
+                        # too big for refs/govbot/files, its copy kept on the release, and no text to read from it
+                        # (too_big.holds): not downloaded again; its reasons are as when it was downloaded
+                        print(f"   ⏭️  {array_name} '{item_note}' ({filename}) is kept on the repo's release with no "
+                              f"text to read from it (too big to parse, or no text layer) — not downloaded again")
+                        content_failure_reasons.add("too_big")
+                        if "pdf" in media_type.lower():
+                            content_failure_reasons.add("no_text_layer")
+                        continue
+
+                    if held(metadata_file, content_file, text_file, url):
                         print(
                             f"   ⏭️  Already have {array_name} '{item_note}' "
                             f"({filename}) — skipping"
@@ -353,6 +388,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
 
                     target_dir.mkdir(parents=True, exist_ok=True)
                     print(f"   📥 Downloading: {url} (type: {media_type})")
+                    forget_last_download()
 
                     # Download content based on media type
                     content = None
@@ -360,6 +396,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     has_visual_markup = False
                     pdf_tool = None
                     pdf_large = None
+                    not_kept = None  # the text header line of a version whose original is over too_big.LIMIT
 
                     if "xml" in media_type.lower():
                         content = download_bill_text(url)
@@ -387,6 +424,22 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         print(f"   ⚠️ Unsupported media type: {media_type}")
                         continue
 
+                    if not content and get_last_download_too_big():
+                        # over too_big.MAX_DOWNLOAD (2 GiB): more than a release asset can hold, so not downloaded
+                        size = get_last_download_too_big()
+                        print(f"::error::{bill_id}: {url} is over {too_big.MAX_DOWNLOAD} bytes ({size} seen), more than "
+                              f"govbot can keep a copy of anywhere yet: not downloaded, and its reason is too_big")
+                        record_failed_bill(
+                            bill_id=bill_id,
+                            error_type="too_big",
+                            error_message=get_last_download_error() or f"over {too_big.MAX_DOWNLOAD} bytes",
+                            url=url,
+                            metadata_file=str(metadata_file),
+                            additional_info={"media_type": media_type, "item_note": item_note, "bytes_seen": size},
+                        )
+                        content_failure_reasons.add("too_big")
+                        continue
+
                     if not content:
                         print(f"   ❌ Failed to download: {url}")
                         error_message = (
@@ -406,6 +459,33 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         )
                         content_failure_reasons.add("download_failed")
                         continue
+
+                    if len(content) > too_big.LIMIT:
+                        # Too big for refs/govbot/files (see too_big.py): the original isn't written there; its
+                        # copy goes on the repo's release and the repo's list, and a PDF's text (read already, the
+                        # light way) is kept. An HTML or XML page this big isn't parsed.
+                        size, sha = len(content), hashlib.sha256(content).hexdigest()
+                        text_kept = "pdf" in media_type.lower() and bool(extracted_text)
+                        print(f"   📦 {size} bytes ({too_big.mib(size)}): over govbot's {too_big.mib(too_big.LIMIT)} limit for "
+                              f"refs/govbot/files, so the original goes on the repo's release; listed in {too_big.LIST}"
+                              + ("; its text is kept" if text_kept else ""))
+                        big = too_big.record(metadata_file.parent, url=url, version=item_note, media_type=media_type,
+                                             size=size, sha256=sha, text_kept=text_kept, data=content,
+                                             path=too_big.files_path(metadata_file.parent, content_file.relative_to(files_dir).as_posix()))
+                        if not text_kept:
+                            record_failed_bill(
+                                bill_id=bill_id,
+                                error_type="too_big",
+                                error_message=f"{size} bytes, over the {too_big.LIMIT}-byte limit for originals",
+                                url=url,
+                                metadata_file=str(metadata_file),
+                                additional_info={"media_type": media_type, "item_note": item_note},
+                            )
+                            content_failure_reasons.add("too_big")
+                            if "pdf" in media_type.lower():
+                                content_failure_reasons.add("no_text_layer")
+                            continue
+                        not_kept = too_big.header_line(size, sha, big.get("kept_at") if too_big.is_kept(big) else None)
 
                     if "pdf" in media_type.lower() and not extracted_text:
                         # Downloaded a genuine PDF, but no library could pull
@@ -487,19 +567,21 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     # Save the original exactly as the server sent it -- bytes
                     # for PDF, XML and HTML alike. (XML/HTML used to be saved
                     # from response.text, re-encoded; that mangled DE/WA/WV.)
-                    print(f"   💾 Saving {file_extension.upper()} to: {content_file}")
-                    try:
-                        if is_binary_content:
-                            with open(content_file, "wb") as f:
-                                f.write(content)
-                        else:
-                            with open(content_file, "w", encoding="utf-8") as f:
-                                f.write(content)
-                        print(f"   ✅ {file_extension.upper()} saved successfully")
-                    except Exception as e:
-                        print(f"   ❌ Error saving {file_extension.upper()}: {e}")
-                        had_save_error = True
-                        continue
+                    # Not one over too_big.LIMIT (not_kept): its text says so instead.
+                    if not not_kept:
+                        print(f"   💾 Saving {file_extension.upper()} to: {content_file}")
+                        try:
+                            if is_binary_content:
+                                with open(content_file, "wb") as f:
+                                    f.write(content)
+                            else:
+                                with open(content_file, "w", encoding="utf-8") as f:
+                                    f.write(content)
+                            print(f"   ✅ {file_extension.upper()} saved successfully")
+                        except Exception as e:
+                            print(f"   ❌ Error saving {file_extension.upper()}: {e}")
+                            had_save_error = True
+                            continue
 
                     # Save extracted text -- a single clean read, no artificial
                     # section-splitting.
@@ -517,6 +599,8 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             f.write(extractor_header_lines(media_type, pdf_tool))
                             if pdf_large:
                                 f.write(large_header_line(pdf_large))
+                            if not_kept:
+                                f.write(not_kept)
                             if has_visual_markup:
                                 f.write(
                                     "Visual Markup Detected: true -- this document likely "
@@ -759,8 +843,8 @@ def process_bills_in_batch(
     failed_summary = get_failed_bills_summary()
     failed_bills = [
         {"bill_id": r["bill_id"], "error_type": r["error_type"], "error_message": r["error_message"]}
-        for category in ("failed_downloads", "failed_parsing", "failed_saves")
-        for r in failed_summary[category]
+        for category in ("failed_downloads", "failed_parsing", "failed_saves", "too_big")
+        for r in failed_summary.get(category, [])
     ]
     failed_bills += failed_bills_rebuild
     for bill, why in (two_branch.rebuild_failed if two_branch is not None else []):
@@ -837,6 +921,13 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
             metadata = json.load(f)
 
         bill_id = metadata.get("identifier", metadata_file.parent.name)
+
+        # An original too big for git whose copy isn't kept yet (its upload failed): every run, until it is
+        # (too_big.py). Each failure is an ::error:: and counted in too_big.ERRORS, so this can't go on unseen.
+        unkept = too_big.not_kept(metadata_file.parent)
+        if unkept:
+            print(f"   🔍 {bill_id}: {len(unkept)} original(s) too big for git with no copy kept yet - processing")
+            return False
 
         processing_info = metadata.get("_processing", {})
         logs_timestamp = processing_info.get("logs_latest_update")

@@ -5,7 +5,9 @@ This module provides basic download, retry, and error tracking functionality
 without aggressive anti-blocking techniques.
 """
 
+import mmap
 import requests
+import tempfile
 import time
 import random
 from pathlib import Path
@@ -15,6 +17,8 @@ from datetime import datetime
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 import urllib3
+
+from . import too_big
 
 # Disable SSL warnings
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -35,6 +39,7 @@ failed_bills_tracker = {
     "failed_downloads": [],
     "failed_parsing": [],
     "failed_saves": [],
+    "too_big": [],
     "total_failed": 0,
 }
 
@@ -49,6 +54,71 @@ _last_download_error: Optional[str] = None
 def get_last_download_error() -> Optional[str]:
     """Real error from the most recent failed download_with_retry() call, if any."""
     return _last_download_error
+
+
+_last_download_too_big: Optional[int] = None
+
+
+def get_last_download_too_big() -> Optional[int]:
+    """The bytes seen when the most recent download was stopped for being over too_big.MAX_DOWNLOAD, else None."""
+    return _last_download_too_big
+
+
+def forget_last_download():
+    """Before a download: no earlier one's error or size is taken for its own."""
+    global _last_download_error, _last_download_too_big
+    _last_download_error = _last_download_too_big = None
+
+
+class TooLarge(Exception):
+    pass
+
+
+def read_body(response: requests.Response, limit: Optional[int] = None, ceiling: Optional[int] = None):
+    """A streamed response's body, read with a hard ceiling (too_big.MAX_DOWNLOAD, 2 GiB, the most a release asset
+    can be): a Content-Length over it is refused before anything is read, and a body that passes it as it comes
+    is stopped there (TooLarge). A body up to `limit` (too_big.LIMIT) is bytes, in memory, as response.content
+    always was. A bigger one is written to a temporary file as it comes and given as a memoryview of the file,
+    mapped (len, slices, hashing and PyMuPDF work on it; too_big.Releases uploads it from the file), so no body
+    over the limit is held in memory whole. Sets response.content to the body."""
+    global _last_download_too_big
+    limit = too_big.LIMIT if limit is None else limit
+    ceiling = too_big.MAX_DOWNLOAD if ceiling is None else ceiling
+    n = (response.headers.get("Content-Length") or "").strip()
+    if n.isdigit() and int(n) > ceiling:
+        response.close()
+        _last_download_too_big = int(n)
+        raise TooLarge(f"Content-Length {n} bytes, over the {ceiling}-byte ceiling: not downloaded")
+    chunks, size, spill = [], 0, None
+    try:
+        for chunk in response.iter_content(1 << 20):
+            size += len(chunk)
+            if size > ceiling:
+                _last_download_too_big = size
+                raise TooLarge(f"over the {ceiling}-byte ceiling after {size} bytes: stopped")
+            if spill is None and size > limit:
+                spill = tempfile.TemporaryFile(prefix="govbot-download-")
+                for c in chunks:
+                    spill.write(c)
+                chunks = None
+            if spill is not None:
+                spill.write(chunk)
+            else:
+                chunks.append(chunk)
+    except BaseException:
+        if spill is not None:
+            spill.close()
+        response.close()
+        raise
+    if spill is None:
+        body = b"".join(chunks)
+    else:
+        spill.flush()
+        body = memoryview(mmap.mmap(spill.fileno(), 0, access=mmap.ACCESS_READ))
+        spill.close()  # the mapping keeps the (already unlinked) file until it goes
+    response._content = body
+    response._content_consumed = True
+    return body
 
 
 def get_realistic_headers() -> dict:
@@ -99,6 +169,8 @@ def record_failed_bill(
         failed_bills_tracker["failed_parsing"].append(error_record)
     elif error_type == "save":
         failed_bills_tracker["failed_saves"].append(error_record)
+    elif error_type == "too_big":  # over too_big.LIMIT with no text, or over MAX_DOWNLOAD
+        failed_bills_tracker.setdefault("too_big", []).append(error_record)
 
     failed_bills_tracker["total_failed"] += 1
 
@@ -124,6 +196,7 @@ def reset_error_tracking():
         "failed_downloads": [],
         "failed_parsing": [],
         "failed_saves": [],
+        "too_big": [],
         "total_failed": 0,
     }
 
@@ -135,8 +208,9 @@ def download_with_retry(
     use_aggressive_mode: bool = False,
 ) -> Optional[requests.Response]:
     """Download with basic retry logic and exponential backoff."""
-    global _last_download_error
+    global _last_download_error, _last_download_too_big
     _last_download_error = None
+    _last_download_too_big = None
 
     for attempt in range(max_retries):
         try:
@@ -153,10 +227,17 @@ def download_with_retry(
                 timeout=30,
                 verify=False,
                 allow_redirects=True,
+                stream=True,  # read by read_body, with its ceiling
             )
 
             response.raise_for_status()
+            read_body(response)
             return response
+
+        except TooLarge as e:
+            print(f"   ❌ Too big to download: {e} ({url})")
+            _last_download_error = f"too big: {e}"
+            return None
 
         except requests.exceptions.HTTPError as e:
             # malegislature.gov (and possibly other sites) sometimes returns a
@@ -168,6 +249,15 @@ def download_with_retry(
             # totally missing. Only trust this for an unambiguous PDF magic
             # byte match -- narrow enough that it can't accidentally let an
             # actual error page (which would never start with %PDF-) through.
+            if e.response is not None:
+                try:
+                    read_body(e.response)
+                except TooLarge as big:
+                    print(f"   ❌ Too big to download: {big} ({url})")
+                    _last_download_error = f"too big: {big}"
+                    return None
+                except requests.exceptions.RequestException:
+                    e.response._content = b""
             if e.response is not None and e.response.content[:5] == b"%PDF-":
                 print(
                     f"   ⚠️ Got HTTP {e.response.status_code} but body is a "
@@ -230,7 +320,7 @@ def download_bill_text(url: str, delay: float = 1.0) -> Optional[bytes]:
 
         content_type = response.headers.get("content-type", "").lower()
         content = response.content
-        head = content[:1000].decode("utf-8", "replace")
+        head = bytes(content[:1000]).decode("utf-8", "replace")
 
         # Check content type
         if (

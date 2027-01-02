@@ -43,13 +43,13 @@ jobs:
           # Configuration: job name and corresponding directory to watch
           MODULES=(
             "report-publisher:actions/report-publisher"
-            "pipeline-manager:actions/pipeline-manager"
+            "pipeline-manager:actions/pipeline-manager actions/extract/utils/too_big.py actions/extract/utils/files_branch.py"
             "govbot:actions/govbot actions/pipeline-manager/jurisdictions.yml actions/pipeline-manager/archive-repos.json"
-            "format:actions/format actions/substance/build.py"
+            "format:actions/format actions/substance/build.py actions/extract/utils/merge_list.jq"
             "scrape:actions/scrape"
             "state-auditor:actions/state-auditor actions/pipeline-manager/jurisdictions.py"
             # a rebuild token PR changes only states.json; its sessions are checked against jurisdictions.yml
-            "extract:actions/extract actions/substance/states.json actions/pipeline-manager/jurisdictions.yml"
+            "extract:actions/extract actions/substance/states.json actions/pipeline-manager/jurisdictions.yml schemas/govbot.originals_too_big.schema.json"
             # the builder reads extract's HTML/XML readers for fetched documents
             "substance:actions/substance schemas/govbot.substance.schema.json actions/extract/utils"
             # fleet-monitor also watches pipeline-manager: its render-snapshots.sh
@@ -176,7 +176,7 @@ jobs:
         working-directory: actions/extract
         run: |
           pip install requests pdfplumber beautifulsoup4 click pyyaml -r ../substance/requirements.txt
-          python3 -m unittest test_two_branch test_original_bytes test_files_branch test_extractor_header test_pdf_memory test_unavailable_list test_old_layout_refused
+          python3 -m unittest test_two_branch test_original_bytes test_files_branch test_extractor_header test_pdf_memory test_unavailable_list test_old_layout_refused test_too_big
 
   state-auditor-snapshots:
     runs-on: ubuntu-latest

@@ -1,0 +1,111 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/chihacknight/govbot/schemas/govbot.originals_too_big.schema.json",
+  "title": "govbot originals too big for git",
+  "description": "One line of a data repo's .windycivi/originals_too_big.jsonl: a file a jurisdiction published that is over 95 MiB, the limit govbot sets for refs/govbot/files to stay under GitHub's 100 MiB file limit. Written by actions/extract/utils/too_big.py. The list is only ever added to: one line per file (bill, url, sha256, path), and one more when a later run keeps a copy an earlier one couldn't. Its copy is kept, byte for byte, as a download on the repo's govbot-originals-too-big release (a prerelease, never 'latest'), a stopgap until a lasting store is chosen.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bill",
+    "version",
+    "url",
+    "path",
+    "media_type",
+    "bytes",
+    "sha256",
+    "limit_bytes",
+    "text_kept",
+    "found_by",
+    "seen_at",
+    "asset",
+    "kept_at",
+    "kept_sha256_verified"
+  ],
+  "properties": {
+    "bill": {
+      "type": "string",
+      "pattern": "^country:us/state:[^/]+/sessions/[^/]+/bills/[^/]+$",
+      "description": "The bill's folder in the repo."
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The version's or document's note. Null when the file's link isn't known (a file the guard or the seed found that no link of the bill's names)."
+    },
+    "url": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The jurisdiction's link the file was downloaded from. Null when not known, as for 'version'; then the file can't be fetched again by itself."
+    },
+    "path": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Where in refs/govbot/files the file would be (the bill's files/ folder). Null only on lines written before paths were recorded."
+    },
+    "media_type": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The link's media type; null when the link isn't known."
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "limit_bytes": {
+      "type": "integer",
+      "description": "The limit that applied: 99614720 (95 MiB)."
+    },
+    "text_kept": {
+      "type": "boolean",
+      "description": "Whether the text read from it is kept (a PDF's; an HTML or XML page this big isn't read)."
+    },
+    "found_by": {
+      "enum": [
+        "extract",
+        "files guard",
+        "seed"
+      ],
+      "description": "What found it: extract's own size check after the download, the guard in FilesView.record (a file another step wrote), or the pipeline manager's seed of a fresh repo from history."
+    },
+    "seen_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When this line was written (UTC)."
+    },
+    "asset": {
+      "type": "string",
+      "description": "The release asset's name: 16 hex digits of the sha256, a dash, the file's name."
+    },
+    "kept_at": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The kept copy's download link; null when the upload failed (tried again next run: see .windycivi/errors/originals_not_kept.json)."
+    },
+    "kept_sha256_verified": {
+      "type": "boolean",
+      "description": "GitHub's sha256 digest of the uploaded asset matches the file's (and its size). False while no copy is kept, and when GitHub gave no digest (then kept_verified_by is 'size')."
+    },
+    "kept_verified_by": {
+      "enum": [
+        "sha256",
+        "size",
+        null
+      ],
+      "description": "How the kept copy was checked: 'sha256' (GitHub's digest of the asset matches), or 'size' (GitHub gave no digest; the size matches). Null while no copy is kept. A version counts as held only once it is set."
+    }
+  }
+}

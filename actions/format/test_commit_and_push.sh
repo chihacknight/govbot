@@ -284,4 +284,49 @@ echo '{"motion": "run"}' >> "$R/$VLOG"
 run_script
 expect "new damage: exit 1, no old-damage note" "$rc $(grep -c 'already had markers on origin/main' "$D/out")" "1 0"
 
+echo ".windycivi/originals_too_big.jsonl, changed on both sides: both sides' lines, not ours alone"
+setup too-big-list
+line() {  # <bill> <sha char> <seen_at> [kept_at]
+  jq -nc --arg b "$BILL_DIR/$1" --arg u "https://example.org/$1.pdf" --arg s "$(printf "$2%.0s" $(seq 64))" \
+    --arg t "$3" --arg k "${4:-}" \
+    '{bill: $b, url: $u, sha256: $s, path: null, seen_at: $t, kept_at: (if $k == "" then null else $k end), kept_sha256_verified: ($k != "")}'
+}
+BILL_DIR="country:us/state:usa/sessions/119/bills"
+line hr1 a 2027-01-01T00:00:00Z > "$D/seed/.windycivi/originals_too_big.jsonl"
+seed_more "listed"
+{ line hr1 a 2027-01-01T00:00:00Z; line hr1 a 2027-01-02T00:00:00Z https://x/kept; line hr2 b 2027-01-03T00:00:00Z; } > "$O/.windycivi/originals_too_big.jsonl"
+other_push "extract listed and kept"
+line hr3 c 2027-01-04T00:00:00Z >> "$R/.windycivi/originals_too_big.jsonl"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "said so" "$(grep -c "Kept both sides' lines of .windycivi/originals_too_big.jsonl" "$D/out")" 1
+expect "one line per file, hr1 with its copy" "$(git -C "$ORIGIN" show main:.windycivi/originals_too_big.jsonl | jq -r '[(.bill | split("/") | last), (.kept_at // "none")] | join(" ")' | tr '\n' ,)" "hr1 https://x/kept,hr2 none,hr3 none,"
+expect "no commit with markers" "$(marker_commits)" 0
+setup too-big-list-bad-lines  # a conflict marker and a cut line on extract's side: pushed, the marker gone
+line hr1 a 2027-01-01T00:00:00Z > "$D/seed/.windycivi/originals_too_big.jsonl"
+seed_more "listed"
+{ echo '<<<<<<< HEAD'; printf '{"bill": "cut'; } >> "$O/.windycivi/originals_too_big.jsonl"; other_push "bad lines"
+line hr3 c 2027-01-04T00:00:00Z >> "$R/.windycivi/originals_too_big.jsonl"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "the good lines, then the cut line as it was" "$(git -C "$ORIGIN" show main:.windycivi/originals_too_big.jsonl | cut -c1-60 | tr '\n' '|')" \
+  "$(line hr1 a 2027-01-01T00:00:00Z | cut -c1-60)|$(line hr3 c 2027-01-04T00:00:00Z | cut -c1-60)|{\"bill\": \"cut|"
+# (the other clone's own commit has the marker, so marker_commits counts it; the run's doesn't, as just checked)
+
+echo ".windycivi/errors/originals_not_kept.json, changed on both sides: merged against the base"
+setup too-big-errors
+mkdir -p "$D/seed/.windycivi/errors"
+echo '{"hr1": {"tries": 1}, "hr2": {"tries": 1}}' > "$D/seed/.windycivi/errors/originals_not_kept.json"
+seed_more "errors"
+echo '{"hr2": {"tries": 1}, "hr3": {"tries": 1}}' > "$O/.windycivi/errors/originals_not_kept.json"; other_push "hr1 kept"
+echo '{"hr1": {"tries": 1}, "hr2": {"tries": 2}, "hr4": {"tries": 1}}' > "$R/.windycivi/errors/originals_not_kept.json"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script
+expect "exit 0" "$rc" 0
+expect "hr1 stays cleared, the rest of both sides" "$(git -C "$ORIGIN" show main:.windycivi/errors/originals_not_kept.json | jq -c 'map_values(.tries)')" '{"hr2":2,"hr3":1,"hr4":1}'
+
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi

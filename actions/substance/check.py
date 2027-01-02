@@ -124,6 +124,9 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
             o = d["original"]
             if o and not o.get("sha256"):
                 problem("original without a sha256", f"{where} {o.get('path')}")
+            elif o and o.get("branch") == "release":  # over git's limit: a copy on the repo's release, at 'url'
+                if not (o.get("url") or "").startswith("https://") or not o.get("path"):
+                    problem("original on the release without its link or asset name", where)
             elif o:
                 if not o["path"].startswith(f"{rel_base}/{b}/"):
                     problem("original outside the bill's folder", f"{where} {o['path']}")

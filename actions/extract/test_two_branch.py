@@ -355,6 +355,60 @@ class SaveScript(unittest.TestCase):
         self.assertIn("Extract: rebuild .extraction_unavailable.json after merging main",
                       git(self.repo.bare, "log", "-1", "--format=%s", "main"))
 
+    @staticmethod
+    def too_big_line(b, sha, seen, kept=None):
+        return json.dumps({"bill": f"{BILLS}/{b}", "version": "Introduced", "url": f"https://example.org/{b}.pdf",
+                           "path": f"{BILLS}/{b}/files/{b}.pdf", "media_type": "application/pdf", "bytes": 99614721,
+                           "sha256": sha * 64, "limit_bytes": 99614720, "text_kept": True, "found_by": "extract",
+                           "seen_at": seen, "asset": f"{sha * 16}-{b}.pdf", "kept_at": kept,
+                           "kept_sha256_verified": kept is not None}) + "\n"
+
+    def test_a_conflict_on_the_too_big_list_keeps_both_sides_lines(self):
+        # another run listed HB1's file and, later, kept HB2's copy; this run listed HB2's (no copy) and HB3's
+        kept = "https://github.com/o/r/releases/download/govbot-originals-too-big/x"
+        theirs = (self.too_big_line("HB2", "b", "2027-01-02T00:00:00Z") + self.too_big_line("HB1", "a", "2027-01-03T00:00:00Z")
+                  + self.too_big_line("HB2", "b", "2027-01-04T00:00:00Z", kept))
+        self.scraper_writes({".windycivi/originals_too_big.jsonl": theirs})
+        write(self.ws / ".windycivi" / "originals_too_big.jsonl",
+              self.too_big_line("HB2", "b", "2027-01-02T00:00:00Z") + self.too_big_line("HB3", "c", "2027-01-05T00:00:00Z"))
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("kept both sides' lines of .windycivi/originals_too_big.jsonl", r.stdout)
+        got = [json.loads(x) for x in self.repo.show("main", ".windycivi/originals_too_big.jsonl").splitlines()]
+        self.assertEqual([(e["bill"].rsplit("/", 1)[1], e["kept_at"]) for e in got],
+                         [("HB1", None), ("HB2", kept), ("HB3", None)])  # one line each, HB2's with its copy
+
+    def test_a_bad_line_on_either_side_of_the_too_big_list_doesnt_stop_the_save(self):
+        # review S2: the server's side has a conflict marker and a cut line; the save goes through, the marker goes,
+        # the cut line stays as it is (extract and the builder say it needs fixing)
+        self.scraper_writes({".windycivi/originals_too_big.jsonl":
+                             "<<<<<<< HEAD\n||||||| base\n" + self.too_big_line("HB1", "a", "2027-01-03T00:00:00Z")
+                             + '{"bill": "cut'})  # diff3's base marker too (review D4)
+        write(self.ws / ".windycivi" / "originals_too_big.jsonl", self.too_big_line("HB3", "c", "2027-01-05T00:00:00Z"))
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = self.repo.show("main", ".windycivi/originals_too_big.jsonl").decode().splitlines()
+        self.assertEqual([json.loads(x)["bill"].rsplit("/", 1)[1] for x in got[:2]], ["HB1", "HB3"])
+        self.assertEqual(got[2:], ['{"bill": "cut'])
+
+    def test_a_conflict_on_the_errors_file_keeps_both_sides_but_not_one_cleared(self):
+        path = ".windycivi/errors/originals_not_kept.json"
+        e = lambda tries: {"bill": "b", "tries": tries}
+        base = {"HB1": e(1), "HB2": e(1)}
+        other = self.repo.checkout("other")
+        write(other / path, json.dumps(base))
+        git(other, "add", "-A"); git(other, "commit", "-qm", "errors"); git(other, "push", "-q", "origin", "main")
+        git(self.ws, "pull", "-q", "--no-rebase", "origin", "main")
+        self.main = None
+        # the server: HB1 kept since (cleared), HB3 new; here: HB2 tried again, HB4 new
+        self.scraper_writes({path: json.dumps({"HB2": e(1), "HB3": e(1)})})
+        write(self.ws / path, json.dumps({"HB1": e(1), "HB2": e(2), "HB4": e(1)}))
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("merged both sides' entries of", r.stdout)
+        got = json.loads(self.repo.show("main", path))
+        self.assertEqual({k: v["tries"] for k, v in got.items()}, {"HB2": 2, "HB3": 1, "HB4": 1})
+
     def test_a_conflict_on_the_list_itself_is_resolved_by_rebuilding_it(self):
         other = self.repo.checkout("other")
         theirs = self.mark(other, "HB1", "2027-01-04T00:00:00Z")
@@ -554,6 +608,43 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((git(self.repo.bare, "rev-parse", "main"), git(self.repo.bare, "rev-parse", fb.REF)),
                          (main, files_tip))
         self.assertFalse(list((self.root / "scratch").rglob("*.*")), "scratch copies left behind")
+
+    def test_originals_over_the_limit_arent_kept_and_are_listed_on_main(self):
+        # a tiny limit stands in for 95 MiB: every version the site serves is over it; HB1's filed version on
+        # files (over it too) stays as it is
+        files_before = self.repo.tree(fb.REF)
+        rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150", GOVBOT_RELEASE_TOKEN="")
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertEqual(sorted(self.site.asked), ["/HB1.xml", "/HB2.xml"])
+        self.assertEqual(self.repo.tree(fb.REF), files_before)  # nothing added, nothing deleted
+        listed = [json.loads(x) for x in self.repo.show("main", ".windycivi/originals_too_big.jsonl").splitlines()]
+        self.assertEqual(sorted((e["bill"], e["url"], e["text_kept"]) for e in listed),
+                         [(f"{BILLS}/{b}", f"{self.site.url}/{b}.xml", False) for b in ("HB1", "HB2")])
+        self.assertEqual({e["bytes"] for e in listed}, {len(xml(f"{b} as introduced")) for b in ("HB1", "HB2")})
+        for b in ("HB1", "HB2"):
+            lines = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/{b}/substance.jsonl").decode().splitlines()]
+            [intro] = [l for l in lines if l["version"] == "Introduced" and l["source"] == "state_text"]
+            self.assertEqual(intro["status"], "tried_failed")
+            self.assertEqual(intro["caveats"][0]["code"], "too_big")
+            self.assertIn("this one's copy isn't kept yet", intro["caveats"][0]["says"])
+            self.assertIn("see .windycivi/originals_too_big.jsonl", intro["caveats"][0]["says"])
+        filed = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/HB1/substance.jsonl").decode().splitlines()]
+        self.assertEqual([l["status"] for l in filed if l["version"] == "Filed" and l["source"] == "state_text"], ["have"])
+        # no copy could be kept (no token here: GitHub's releases are faked in test_too_big): said, and recorded
+        # as not configured, not as a failed try
+        self.assertIn("::error::An original too big for git has no copy kept", out)
+        errors = json.loads(self.repo.show("main", ".windycivi/errors/originals_not_kept.json"))
+        self.assertEqual(sorted((e["url"], e["tries"], e["not_configured"]) for e in errors.values()),
+                         [(f"{self.site.url}/{b}.xml", 0, True) for b in ("HB1", "HB2")])
+        # so the next run takes both bills again and downloads them again; still no try counted; the list as it was
+        rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150", GOVBOT_RELEASE_TOKEN="")
+        self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
+        self.assertIn("original(s) too big for git with no copy kept yet - processing", out)
+        self.assertEqual(sorted(self.site.asked[2:]), ["/HB1.xml", "/HB2.xml"])
+        errors = json.loads(self.repo.show("main", ".windycivi/errors/originals_not_kept.json"))
+        self.assertEqual({e["tries"] for e in errors.values()}, {0})
+        self.assertEqual(len(self.repo.show("main", ".windycivi/originals_too_big.jsonl").splitlines()), 2)
+        self.assertEqual(self.repo.tree(fb.REF), files_before)
 
     def test_a_failing_builder_stops_extract_and_commits_nothing_of_its_bills(self):
         rc, out, last = self.extract(EXTRACT_BUILD_EVERY="1", SUBSTANCE_PYTHON=sys.executable + "-missing")
@@ -1142,6 +1233,105 @@ class EndToEnd(unittest.TestCase):
 # The same name in actions/substance/test_build.py: the builder's copy of the rule must agree.
 MP_LONG_URL = "https://cnmileg.net/documents/files/23rd%20update/TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3B%20and%20for%20other%20purposes).pdf"
 MP_CAPPED = "TLL%2024-3%20(SLB%2024-01%20D1%20To%20amend%20the%20Tinian%20Local%20Law%2021-09%20to%20provide%20for%20regulatorily%20compliant%20internt%20gaming%3B%20to%20authorize%20the%20establishment%20of%20the%20Tinian%20Stable%20Token%3_81c36096ad61.pdf"
+
+
+class GuardEndToEnd(unittest.TestCase):
+    """A file over the limit that extract's own size check didn't see (another step wrote it in the scratch folder):
+    the guard keeps it out of refs/govbot/files and takes it out of the scratch folder, so main's substance line never
+    points at an original the server lacks; it is listed with its version's link, and its copy kept on the release
+    (review of #733 at bfb875e, should-fix 1). In process, with the real builder and save.sh; GitHub faked."""
+
+    SITE = "https://example.org"
+
+    def setUp(self):
+        from unittest import mock
+        from utils import too_big
+        import test_too_big as ttb
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.repo = Repo(self.root, self.SITE)
+        self.ws = self.repo.checkout()
+        self.view_dir = self.root / "view.git"
+        self.tb, self.ttb = too_big, ttb
+        self.gh = ttb.FakeGitHub()
+        for p in (mock.patch.object(too_big, "LIMIT", 150),
+                  mock.patch.object(too_big, "keeper_for", side_effect=lambda ws: (ttb.keeper(self.gh), None)),
+                  mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(self.root / "summary.md")})):
+            p.start()
+            self.addCleanup(p.stop)
+        too_big._SPOOLED_NOW.clear()
+        self.addCleanup(too_big._SPOOLED_NOW.clear)
+        self.name = create_safe_filename(f"{self.SITE}/HB2.xml", "Introduced", "xml")
+        self.body = xml("HB2 as introduced, said at length " * 3).encode()
+        self.assertGreater(len(self.body), 150)
+
+    def run_extract(self, write_big=True):
+        """One run, as main.py drives TwoBranch: HB2's version written in scratch by "another step"; then the save."""
+        from utils import two_branch as tbm
+        import io
+        from contextlib import redirect_stdout, redirect_stderr
+        view = fb.FilesView.open(self.view_dir, self.repo.url, self.ws)
+        tb = tbm.TwoBranch(self.ws, view, self.root / "scratch", made_by=MADE_BY, save_script=SAVE,
+                           save_args=["--state", ST, "--view", str(self.view_dir)], build_every=1000,
+                           checkpoint_seconds=10 ** 9)
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            if write_big:
+                md = self.ws / BILLS / "HB2" / "metadata.json"
+                d = tb.files_dir(md)
+                write(d / self.name, self.body)
+                write(d / self.name.replace(".xml", "_extracted.txt"), "HB2 as introduced, in its own words.\n")
+                tb.done(md)
+            tb.finish()
+        r = save(self.ws, self.view_dir)
+        self.assertEqual(r.returncode, 0, out.getvalue() + r.stdout + r.stderr)
+        return out.getvalue()
+
+    def line(self):
+        lines = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/HB2/substance.jsonl").decode().splitlines()]
+        [intro] = [l for l in lines if l["version"] == "Introduced" and l["source"] == "state_text"]
+        return intro
+
+    def spooled(self):
+        return sorted(p.name for p in self.tb.spool_dir(self.ws).rglob("*") if p.is_file())
+
+    def test_the_guard_takes_it_out_and_the_line_points_at_the_kept_copy(self):
+        out = self.run_extract()
+        path = f"{BILLS}/HB2/files/{self.name}"
+        self.assertIn(f"::error::{path} is {len(self.body)} bytes", out)
+        files = self.repo.tree(fb.REF)
+        self.assertNotIn(path, files)
+        self.assertIn(path.replace(".xml", "_extracted.txt"), files)
+        [e] = [json.loads(x) for x in self.repo.show("main", self.tb.LIST).splitlines()]
+        self.assertEqual((e["url"], e["version"], e["path"], e["found_by"], e["text_kept"], e["kept_sha256_verified"]),
+                         (f"{self.SITE}/HB2.xml", "Introduced", path, "files guard", True, True))
+        intro = self.line()
+        self.assertEqual(intro["status"], "have")
+        self.assertEqual(intro["original"]["branch"], "release")
+        self.assertEqual((intro["original"]["url"], intro["original"]["sha256"]), (e["kept_at"], hashlib.sha256(self.body).hexdigest()))
+        self.assertIsNone(intro["link"])
+        self.assertIn("as a download on the repo's releases page", intro["caveats"][-1]["says"])
+        self.assertEqual(self.spooled(), [])  # kept: gone from the spool too
+        self.assertEqual(self.gh.assets[0]["size"], len(self.body))
+
+    def test_a_failed_upload_leaves_no_pointer_and_the_spool_tries_again_next_run(self):
+        self.gh.fail_upload = True
+        self.run_extract()
+        intro = self.line()
+        self.assertEqual((intro["status"], intro["original"], intro["link"]), ("have", None, f"{self.SITE}/HB2.xml"))
+        self.assertIn("this one's copy isn't kept yet (the upload failed", intro["caveats"][-1]["says"])
+        self.assertEqual(self.spooled(), [self.name])
+        self.assertNotIn(f"{BILLS}/HB2/files/{self.name}", self.repo.tree(fb.REF))
+        # the next run (nothing new written): the spool's file is uploaded, and HB2 built again, pointing at it
+        self.tb._SPOOLED_NOW.clear()
+        self.gh.fail_upload = False
+        self.run_extract(write_big=False)
+        self.assertEqual(self.spooled(), [])
+        self.assertEqual([e["kept_sha256_verified"] for e in map(json.loads, self.repo.show("main", self.tb.LIST).splitlines())],
+                         [False, True])
+        self.assertEqual(self.line()["original"]["branch"], "release")
+        self.assertNotIn(self.tb.ERRORS, self.repo.tree("main"))
 
 
 class FileNames(unittest.TestCase):

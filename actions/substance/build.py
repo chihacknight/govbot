@@ -107,9 +107,46 @@ CAVEATS = {
     "link_gone": "The state's server says the document is no longer at this link (see 'state_note').",
     "link_refused": "The state's server refused govbot's request (see 'state_note'); the document may still be there for a browser.",
     "http_error": "The state's server answered with an error (see 'state_note').",
-    "too_big": "The document is over 20 MB, so govbot didn't keep it.",
+    # Said with the limit that applied, and the size where known, by too_big_caveat (govbot extract's limit for
+    # refs/govbot/files) and TOO_BIG_FETCH (the 2026-12-08 archive fetch's); this is for a reason with neither.
+    "too_big": "The document is over a size limit govbot sets for keeping a copy (95 MiB in git, or 2 GiB, the most a download on the repo's releases page can be), so govbot didn't keep one.",
     "large_pdf": "The PDF is over govbot's limit for a full read (300 pages or 20 MB; 'count' is its pages, when known): its text was read page by page with one tool, and it was not checked for struck-through (deleted) words.",
 }
+
+TOO_BIG_FETCH = "The document is over 20 MB, so govbot didn't keep it."  # the 2026-12-08 archive fetch's limit
+
+
+def kept_copy(big):
+    """The entry's copy is kept on the repo's release, checked by GitHub's sha256 digest (or its size where GitHub
+    gave none): as extract's too_big.is_kept."""
+    return bool(big.get("kept_at")) and (big.get("kept_sha256_verified") is True or
+                                         big.get("kept_verified_by") in ("sha256", "size"))
+
+
+def too_big_caveat(big, text_kept):
+    """too_big for a version whose original govbot didn't keep in refs/govbot/files (over the limit govbot sets
+    under GitHub's file size limit; actions/extract/utils/too_big.py): its entry in the repo's TOO_BIG_LIST gives the
+    limit that applied, the size and where the copy is kept, if it is. Sizes in MiB, as GitHub's limit is."""
+    mb = lambda n: f"{n / 1024 / 1024:.1f}".removesuffix(".0")
+    over = (f"The original is over the {mb(big['limit_bytes'])} MiB limit govbot sets, to stay under GitHub's 100 MiB "
+            f"file limit (this one is {mb(big['bytes'])} MiB)")
+    if kept_copy(big):
+        says = (f"{over}, so govbot keeps it, byte for byte, as a download on the repo's releases page instead: "
+                f"{big['kept_at']} (see 'original').")
+    else:
+        says = (f"{over}. Govbot keeps files this big as a download on the repo's releases page; this one's copy "
+                "isn't kept yet (the upload failed, or isn't set up where this ran, and govbot tries again at the next "
+                f"run; see {TOO_BIG_LIST}), so until then the link is to the state's file.")
+    if text_kept:
+        says += " The text here was read from that file when govbot downloaded it."
+    return {"code": "too_big", "says": says}
+
+
+def kept_original(big, lk, others):
+    """The line's 'original' for a file kept on the repo's release: 'path' is the asset's name, 'url' its link."""
+    return {"branch": "release", "path": big["asset"], "url": big["kept_at"], "sha256": big["sha256"],
+            "bytes": big["bytes"], "media_type": lk.get("media_type"), "source_url": lk.get("url"), "other_formats": others}
+
 
 # What this program did not check, per kind of line (decision 2: a line only looks clean if we checked it).
 # Never empty for extracted text, so an empty 'caveats' can't be read as "nothing could be wrong".
@@ -247,6 +284,50 @@ def extract_step(kind, header):
     return {"by": "govbot extract", "tools": EXTRACTORS[kind],
             "tool_used": header.get("tool_used") or NOT_RECORDED, "version": header.get("version") or NOT_RECORDED}
 
+
+# Originals govbot didn't keep in refs/govbot/files for their size: the newest entry of the repo's list
+# (actions/extract/utils/too_big.py) per (bill folder, url) and per path in refs/govbot/files (the files guard's
+# and the seed's entries may have no link).
+TOO_BIG_LIST = ".windycivi/originals_too_big.jsonl"
+TOO_BIG, TOO_BIG_PATH = {}, {}
+if REPO and os.path.exists(f"{REPO}/{TOO_BIG_LIST}"):
+    for n, raw in enumerate(open(f"{REPO}/{TOO_BIG_LIST}", encoding="utf-8", errors="replace"), 1):
+        if raw.strip():
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                rec = None
+            if not isinstance(rec, dict):  # a conflict marker, a cut line: skipped, loudly, as extract does
+                print(f"::error::{TOO_BIG_LIST} line {n} isn't a JSON object: skipped; a person needs to fix it",
+                      file=sys.stderr)
+                continue
+            missing = [k for k in ("bill", "bytes", "sha256", "limit_bytes") + (("asset",) if rec.get("kept_at") else ())
+                       if rec.get(k) in (None, "")]
+            if missing or not isinstance(rec.get("bill"), str):  # an object, but not a line the list holds
+                print(f"::error::{TOO_BIG_LIST} line {n} has no {', '.join(missing) or 'bill'}: skipped; a person needs "
+                      "to fix it", file=sys.stderr)
+                continue
+            if rec.get("url"):
+                TOO_BIG[(rec["bill"], rec["url"])] = rec
+            if rec.get("path"):
+                TOO_BIG_PATH[rec["path"]] = rec
+
+
+def big_for(rel_dir, lk, fn, files):
+    """The list's entry for this version's original (link lk, file fn under the bill's files/), or None. A file
+    there with other bytes than the entry's is the one govbot keeps (it was fetched again under the limit); one
+    with the same bytes (the seed's source checkout) isn't in refs/govbot/files."""
+    e = TOO_BIG_PATH.get(f"{rel_dir}/files/{fn}") or TOO_BIG.get((rel_dir, lk.get("url")))
+    p = f"{files}/{fn}"
+    if e is None or not os.path.exists(p):
+        return e
+    if os.path.getsize(p) != e.get("bytes"):
+        return None
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return e if h.hexdigest() == e.get("sha256") else None
 
 # Fetched documents: the fetch's record per (bill folder, url), the last try winning, and govbot extract's
 # own HTML/XML functions (actions/extract/utils), so anyone can re-run the reading and get the same text.
@@ -568,7 +649,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 if kind_of(lk.get("media_type")) == pref:
                     fn = safe_filename(lk["url"], note, pref)
                     for sub in ("", "documents/"):
-                        if os.path.exists(f"{files}/{sub}{fn}") and os.path.exists(f"{files}/{sub}{text_name(fn, pref)}"):
+                        if (os.path.exists(f"{files}/{sub}{fn}") or big_for(rel_dir, lk, sub + fn, files)) and \
+                                os.path.exists(f"{files}/{sub}{text_name(fn, pref)}"):
                             found = (lk, pref, sub + fn, sub + text_name(fn, pref))
                             break
                     if found:
@@ -578,12 +660,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         if not found:
             lk = (v.get("links") or [{}])[0]
             held = None  # an original saved without its text: extraction was tried and failed (decision 2)
+            big_lk = big = None  # or one too big to keep, listed (too_big.py)
             for pref in ("xml", "html", "pdf"):
                 for lk2 in v.get("links") or []:
                     if kind_of(lk2.get("media_type")) == pref and not held:
                         fn = safe_filename(lk2["url"], note, pref)
                         for sub in ("", "documents/"):
-                            if not held and os.path.exists(f"{files}/{sub}{fn}"):
+                            if held or big_lk:
+                                continue
+                            b = big_for(rel_dir, lk2, sub + fn, files)  # listed: not in refs/govbot/files
+                            if b:
+                                big_lk, big = lk2, b
+                            elif os.path.exists(f"{files}/{sub}{fn}"):
                                 held = (lk2, pref, sub + fn)
             # the source follows the file held (a held PDF is pdf_text), else the first link
             s = rule["source"] if rule else (("pdf_text" if held[1] == "pdf" else "state_text") if held
@@ -604,6 +692,13 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                                    "media_type": lk2.get("media_type"), "source_url": lk2.get("url"), "other_formats": []},
                          where_to_get_it="the original (see 'original'), or the link"))
+            elif big:  # downloaded, too big for git storage, and no text kept
+                add(line(bill_key, s, rows[s], id=f"{s}:sha256:{big['sha256']}", status="tried_failed", label=note,
+                         version=note, by_settings=bool(rule), date=v.get("date") or None, read_from=kind_of(big_lk.get("media_type")),
+                         link=big_lk.get("url"), original=kept_original(big, big_lk, []) if kept_copy(big) else None, caveats=[too_big_caveat(big, False)] + (extract_reasons(unavailable) if unavailable else []),
+                         not_checked=["reason_per_bill"] if unavailable else [],
+                         state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})" if unavailable else None,
+                         where_to_get_it="the link"))
             elif unavailable:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", label=note, version=note,
                          by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), caveats=extract_reasons(unavailable),
@@ -619,11 +714,12 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             continue
         lk, kind, fn, tn = found
         s = rule["source"] if rule else ("pdf_text" if kind == "pdf" else "state_text")
-        ob = open(f"{files}/{fn}", "rb").read()
-        sha = hashlib.sha256(ob).hexdigest()
+        big = big_for(rel_dir, lk, fn, files)  # its text, not its original
+        ob = None if big else open(f"{files}/{fn}", "rb").read()
+        sha = big["sha256"] if big else hashlib.sha256(ob).hexdigest()
         header, text = read_extracted(f"{files}/{tn}")
         ph = cfg.get("placeholder_text", {}).get(kind)
-        if ph and re.search(ph["pattern"], text):  # the state's page showed a notice, not the text (decision 2)
+        if ph and not big and re.search(ph["pattern"], text):  # the state's page showed a notice, not the text (decision 2)
             pdf = next((x for x in v.get("links") or [] if kind_of(x.get("media_type")) == "pdf"), None)
             stats["placeholders"][s] += 1
             add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
@@ -649,15 +745,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             nc.insert(1, "deleted_words_check_unrecorded")
         others = [{"media_type": x.get("media_type"), "url": x.get("url")} for x in v.get("links") or [] if x is not lk]
         tn_note = cfg.get("text_notes", {}).get(kind)
+        if big:  # the text, without its original: the state's link, and why
+            cav.append(too_big_caveat(big, True))
         add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="have", label=note, version=note,
                  by_settings=bool(rule) or bool(cfg.get("text_caveats", {}).get(kind)) or bool(tn_note),
                  date=v.get("date") or None, read_from=kind, how="extracted", extractor=ext, text=text,
-                 original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
-                           "media_type": lk.get("media_type"), "source_url": lk.get("url"), "other_formats": others},
-                 caveats=cav, not_checked=nc, state_note=tn_note))
+                 original=(kept_original(big, lk, others) if kept_copy(big) else None) if big else {"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha,
+                                            "bytes": len(ob), "media_type": lk.get("media_type"),
+                                            "source_url": lk.get("url"), "other_formats": others},
+                 link=lk.get("url") if big and not kept_copy(big) else None, caveats=cav, not_checked=nc, state_note=tn_note))
         texts_for_cut.append((note, kind, text, cav, sha, nc, ext))
         for rule2 in cfg.get("items_from_original", []):
-            if kind != rule2["kind"]:
+            if kind != rule2["kind"] or ob is None:
                 continue
             got = sorted(set(m.decode("utf-8", "replace") for m in re.findall(rule2["regex"].encode(), ob)))
             if not got:
@@ -727,7 +826,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                      **{**common, "state_note": "; ".join(x for x in (common["state_note"], f"not fetched: {fetched.get('why') or 'site skipped'}") if x)},
                      where_to_get_it="the link"))
             return
-        code = {"js_placeholder": "placeholder_only", "too_big": "too_big", "error": "download_failed"}.get(fetched["outcome"])
+        code = {"js_placeholder": "placeholder_only", "too_big": {"code": "too_big", "says": TOO_BIG_FETCH},
+                "error": "download_failed"}.get(fetched["outcome"])
         if not code:  # http_<code>
             http = fetched["outcome"].split("_", 1)[1]
             code = "link_gone" if http in ("404", "410") else "link_refused" if http in ("401", "403") else "http_error"

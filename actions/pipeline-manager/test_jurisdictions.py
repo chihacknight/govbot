@@ -577,6 +577,51 @@ class Tool(unittest.TestCase):
                                   "pr-2025-2028", "ri-2026", "wi-2025"])
         self.assertTrue(all(p["seed_from"].startswith("govbot-history/") for p in pairs if p["seed_from"]))
 
+    def test_a_seeds_original_over_the_limit_is_listed_before_the_builder_and_never_recorded(self):
+        # review of #733 at bfb875e, should-fix 4: one between 95 and 100 MiB on the source's main
+        import json
+        from unittest import mock
+        tb = tool._too_big()
+        fb = tool._files_branch()
+        rel = "country:us/state:ma/sessions/194th"
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(tb, "LIMIT", 150), \
+                mock.patch.object(tb, "keeper_for", return_value=(None, "no token (GOVBOT_RELEASE_TOKEN isn't set)")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            src, dst = Path(tmp) / "src", Path(tmp) / "dst"
+            url = "https://malegislature.gov/Bills/194/HD1.pdf"
+            md = json.dumps({"identifier": "HD1", "versions": [
+                {"note": "Bill Text", "links": [{"url": url, "media_type": "application/pdf"}]}]})
+            for root in (src, dst):
+                (root / rel / "bills" / "HD1").mkdir(parents=True)
+                (root / rel / "bills" / "HD1" / "metadata.json").write_text(md)
+            files = src / rel / "bills" / "HD1" / "files"
+            files.mkdir()
+            (files / "HD1_Bill_Text.pdf").write_bytes(b"%PDF" + bytes(200))
+            (files / "HD1_Bill_Text_extracted.txt").write_text("AN ACT\n")
+            (files / "small.pdf").write_bytes(b"%PDF")
+            self.assertEqual(tool.seed_too_big(src, dst, rel), 1)
+            [e] = [json.loads(x) for x in (dst / tb.LIST).read_text().splitlines()]
+            self.assertEqual((e["bill"], e["path"], e["found_by"], e["bytes"], e["kept_at"]),
+                             (f"{rel}/bills/HD1", f"{rel}/bills/HD1/files/HD1_Bill_Text.pdf", "seed", 204, None))
+            try:  # the link is found when extract's own modules import here
+                sys.path.insert(0, str(tool.EXTRACT_UTILS.parent))
+                import utils.text_extraction  # noqa: F401
+                self.assertEqual((e["url"], e["version"], e["text_kept"]), (url, "Bill Text", True))
+            except ImportError:
+                pass
+            self.assertIn("::error::", out.getvalue())
+            self.assertTrue((dst / tb.ERRORS).exists())  # no copy kept: counted, said loudly
+            # seed_files' guard leaves it out: nothing of it is recorded for refs/govbot/files
+            subprocess.run(["git", "init", "-q", "--bare", str(Path(tmp) / "view.git")], check=True)
+            view = fb.FilesView(Path(tmp) / "view.git")
+            view.held = set()
+            with contextlib.redirect_stderr(io.StringIO()):
+                got = view.record(f"{rel}/bills/HD1", files, on_too_big=lambda *a: None)
+            self.assertEqual(sorted(got), [f"{rel}/bills/HD1/files/HD1_Bill_Text_extracted.txt",
+                                           f"{rel}/bills/HD1/files/small.pdf"])
+            self.assertTrue((files / "HD1_Bill_Text.pdf").exists())  # the source's file stays where it is
+
     def test_apply_needs_named_sessions(self):
         with self.assertRaises(SystemExit):
             tool.main(["apply"])

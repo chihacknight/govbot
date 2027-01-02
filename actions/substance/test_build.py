@@ -762,6 +762,176 @@ class ForExtract(unittest.TestCase):
         self.assertNotIn("large_pdf", got["HB2"])
         self.assertTrue(json.load(open(f"{self.tmp.name}/out/tx.checks.json"))["ok"])
 
+    def too_big_entry(self, bill, **kw):
+        """A line of the repo's list of originals govbot extract didn't keep (actions/extract/utils/too_big.py)."""
+        e = {"bill": f"{self.base}/{bill}", "version": "Introduced", "url": f"https://example.org/{bill}.pdf", "path": None,
+             "media_type": "application/pdf", "bytes": 136_524_288, "sha256": "ab" * 32, "limit_bytes": 95 * 1024 * 1024,
+             "text_kept": True, "found_by": "extract", "seen_at": "2027-01-02T12:00:00Z", **kw}
+        os.makedirs(f"{self.repo}/.windycivi", exist_ok=True)
+        with open(f"{self.repo}/.windycivi/originals_too_big.jsonl", "a") as f:
+            f.write(json.dumps(e) + "\n")
+
+    def lines(self, out, bill):
+        with open(f"{out}/tx/{TX_CHECKED}/{bill}/substance.jsonl") as f:
+            return [json.loads(x) for x in f]
+
+    def test_a_version_too_big_to_keep_says_so_with_the_limit_and_its_size(self):
+        before = f"{self.tmp.name}/before"
+        self.assertEqual(self.build(before).returncode, 0)
+        # HB1: extract kept the text, not the 130 MB original; HB2: neither (no text either)
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf")
+        self.too_big_entry("HB1")
+        for f in ("HB2_Introduced.pdf", "HB2_Introduced_extracted.txt"):
+            os.remove(f"{self.froot}/{self.base}/HB2/files/{f}")
+        self.too_big_entry("HB2", bytes=104_857_600, sha256="cd" * 32, text_kept=False)
+        out = f"{self.tmp.name}/out"
+        r = self.build(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{out}/tx.checks.json"))["ok"])
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb1["status"], hb1["how"], hb1["original"]), ("have", "extracted", None))
+        self.assertEqual((hb1["id"], hb1["link"]), (f"pdf_text:sha256:{'ab' * 32}", "https://example.org/HB1.pdf"))
+        self.assertIn("AN ACT relating to something", hb1["text"])
+        big = {c["code"]: c["says"] for c in hb1["caveats"]}
+        self.assertEqual(big["too_big"], (
+            "The original is over the 95 MiB limit govbot sets, to stay under GitHub's 100 MiB file limit (this one is "
+            "130.2 MiB). Govbot keeps files this big as a download on the repo's releases page; this one's copy isn't "
+            "kept yet (the upload failed, or isn't set up where this ran, and govbot tries again at the next run; see "
+            ".windycivi/originals_too_big.jsonl), so until then the link is to the state's file. The text here was read "
+            "from that file when govbot downloaded it."))
+        self.assertIn("from_pdf", big)
+        # the same line as before, but for the original
+        [was] = [l for l in self.lines(before, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual({k: v for k, v in hb1.items() if k not in ("id", "original", "link", "caveats")},
+                         {k: v for k, v in was.items() if k not in ("id", "original", "link", "caveats")})
+        [hb2] = [l for l in self.lines(out, "HB2") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb2["status"], hb2["original"], hb2["link"]), ("tried_failed", None, "https://example.org/HB2.pdf"))
+        self.assertEqual([c["code"] for c in hb2["caveats"]], ["too_big"])
+        self.assertIn("(this one is 100 MiB)", hb2["caveats"][0]["says"])
+        self.assertNotIn("The text here", hb2["caveats"][0]["says"])
+
+    def test_a_version_kept_on_the_release_points_at_its_copy(self):
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf")
+        self.too_big_entry("HB1")  # first night: the upload failed
+        url = "https://github.com/govbot-data/tx-892/releases/download/govbot-originals-too-big/abababababababab-HB1.pdf"
+        self.too_big_entry("HB1", asset="abababababababab-HB1.pdf", kept_at=url, kept_sha256_verified=True)
+        for f in ("HB2_Introduced.pdf", "HB2_Introduced_extracted.txt"):
+            os.remove(f"{self.froot}/{self.base}/HB2/files/{f}")
+        self.too_big_entry("HB2", text_kept=False, asset="abababababababab-HB2.pdf", kept_at=url.replace("HB1", "HB2"),
+                           kept_sha256_verified=True)
+        out = f"{self.tmp.name}/out"
+        r = self.build(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{out}/tx.checks.json"))["ok"])
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb1["status"], hb1["link"]), ("have", None))
+        self.assertEqual(hb1["original"], {"branch": "release", "path": "abababababababab-HB1.pdf", "url": url,
+                                           "sha256": "ab" * 32, "bytes": 136_524_288, "media_type": "application/pdf",
+                                           "source_url": "https://example.org/HB1.pdf", "other_formats": []})
+        big = {c["code"]: c["says"] for c in hb1["caveats"]}
+        self.assertEqual(big["too_big"], (
+            "The original is over the 95 MiB limit govbot sets, to stay under GitHub's 100 MiB file limit (this one is "
+            "130.2 MiB), so govbot keeps "
+            f"it, byte for byte, as a download on the repo's releases page instead: {url} (see 'original'). The text "
+            "here was read from that file when govbot downloaded it."))
+        [hb2] = [l for l in self.lines(out, "HB2") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb2["status"], hb2["original"]["branch"], hb2["original"]["url"]),
+                         ("tried_failed", "release", url.replace("HB1", "HB2")))
+        self.assertNotIn("The text here", hb2["caveats"][0]["says"])
+
+    def test_an_entry_with_no_link_is_found_by_its_path(self):
+        # the files guard's or the seed's entry for a file no link of the bill's names: matched by its path
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf")
+        self.too_big_entry("HB1", url=None, version=None, media_type=None, found_by="files guard",
+                           path=f"{self.base}/HB1/files/HB1_Introduced.pdf")
+        out = f"{self.tmp.name}/out"
+        r = self.build(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{out}/tx.checks.json"))["ok"])
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb1["status"], hb1["original"], hb1["link"]), ("have", None, "https://example.org/HB1.pdf"))
+        self.assertIn("too_big", [c["code"] for c in hb1["caveats"]])
+
+    def test_a_listed_file_still_in_the_files_root_is_not_pointed_at_unless_its_bytes_differ(self):
+        # the seed: the file is in the source checkout (the files root) but not in refs/govbot/files
+        path = f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf"
+        data = open(path, "rb").read()
+        self.too_big_entry("HB1", bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), found_by="seed",
+                           path=f"{self.base}/HB1/files/HB1_Introduced.pdf")
+        out = f"{self.tmp.name}/out"
+        self.assertEqual(self.build(out).returncode, 0)
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb1["original"], hb1["link"]), (None, "https://example.org/HB1.pdf"))
+        # a file there with other bytes (fetched again, under the limit) is the one govbot keeps
+        write(f"{self.repo}/.windycivi/originals_too_big.jsonl", "")
+        self.too_big_entry("HB1", bytes=len(data), sha256="ef" * 32, path=f"{self.base}/HB1/files/HB1_Introduced.pdf")
+        out2 = f"{self.tmp.name}/out2"
+        self.assertEqual(self.build(out2).returncode, 0)
+        [hb1] = [l for l in self.lines(out2, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual(hb1["original"]["branch"], "files")
+
+    def test_a_bad_line_in_the_list_is_skipped_loudly(self):
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf")
+        os.makedirs(f"{self.repo}/.windycivi", exist_ok=True)
+        write(f"{self.repo}/.windycivi/originals_too_big.jsonl", "<<<<<<< HEAD\n")
+        self.too_big_entry("HB1", kept_at="https://github.com/o/r/releases/download/t/a", kept_verified_by="size",
+                           asset="a")
+        with open(f"{self.repo}/.windycivi/originals_too_big.jsonl", "a") as f:
+            f.write('{"url": "https://example.org/HB2.pdf", "sha256": "x"}\n')  # an object, but no bill (review D2)
+            f.write(json.dumps({"bill": f"{self.base}/HB2", "url": "https://example.org/HB2.pdf", "bytes": 1,
+                                "sha256": "cd" * 32, "limit_bytes": 1, "kept_at": "https://x/y"}) + "\n")  # no asset
+            f.write('{"bill": "cut')
+        out = f"{self.tmp.name}/out"
+        r = self.build(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 1 isn't a JSON object", r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 3 has no bill, bytes, limit_bytes: skipped", r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 4 has no asset: skipped", r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 5 isn't a JSON object", r.stderr)
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual(hb1["original"]["branch"], "release")  # checked by size (no digest) counts as kept
+
+    def test_a_version_at_the_limit_or_not_listed_is_built_as_before(self):
+        before = f"{self.tmp.name}/before"
+        self.assertEqual(self.build(before).returncode, 0)
+        self.too_big_entry("HB9")  # another bill's entry changes nothing here
+        out = f"{self.tmp.name}/out"
+        self.assertEqual(self.build(out).returncode, 0)
+        for b in ("HB1", "HB2"):
+            self.assertEqual(open(f"{out}/tx/{TX_CHECKED}/{b}/substance.jsonl", "rb").read(),
+                             open(f"{before}/tx/{TX_CHECKED}/{b}/substance.jsonl", "rb").read())
+
+    def test_too_big_as_a_bill_reason_alone_says_no_limit_it_cant_name(self):
+        md_file = f"{self.repo}/{self.base}/HB2/metadata.json"
+        md = json.load(open(md_file))
+        md["_processing"] = {"text_extraction_unavailable": {"reason": "too_big", "checked_at": "2027-01-02T00:00:00Z"}}
+        write(md_file, json.dumps(md))
+        for f in ("HB2_Introduced.pdf", "HB2_Introduced_extracted.txt"):
+            os.remove(f"{self.froot}/{self.base}/HB2/files/{f}")
+        out = f"{self.tmp.name}/out"
+        self.assertEqual(self.build(out).returncode, 0)
+        [hb2] = [l for l in self.lines(out, "HB2") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual(hb2["caveats"], [{"code": "too_big", "says": "The document is over a size limit govbot sets "
+                                           "for keeping a copy (95 MiB in git, or 2 GiB, the most a download on the "
+                                           "repo's releases page can be), so govbot didn't keep one."}])
+
+    def test_a_fetched_document_over_the_fetchs_limit_says_20_mb(self):
+        bill = f"{self.repo}/{self.base}/HB1"
+        md = json.load(open(f"{bill}/metadata.json"))
+        md["documents"] = [{"note": "Fiscal Note (Introduced)", "date": "",
+                            "links": [{"url": "https://example.org/f.html", "media_type": "text/html"}]}]
+        write(f"{bill}/metadata.json", json.dumps(md))
+        fetch = f"{self.tmp.name}/fetched"
+        os.makedirs(f"{fetch}/blobs")
+        write(f"{fetch}/tx-892.jsonl", json.dumps({"bill_dir": f"{self.base}/HB1", "url": "https://example.org/f.html",
+                                                   "at": "2026-12-08T04:00:00Z", "http": 200, "outcome": "too_big"}) + "\n")
+        out = f"{self.tmp.name}/out"
+        r = self.build(out, "--documents", f"{fetch}/tx-892.jsonl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [doc] = [l for l in self.lines(out, "HB1") if l["link"] == "https://example.org/f.html"]
+        self.assertEqual(doc["status"], "tried_failed")
+        self.assertIn({"code": "too_big", "says": "The document is over 20 MB, so govbot didn't keep it."}, doc["caveats"])
+
     def test_a_missing_files_root_is_refused(self):
         # review finding 2: held texts would silently become "link only"
         r = subprocess.run([sys.executable, "-I", f"{HERE}/build.py", "tx", "--repo", self.repo, "--out",
