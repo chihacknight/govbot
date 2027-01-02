@@ -84,9 +84,13 @@ class GitHub:
     def raw(self, repo, path, ref=None, max_bytes=None):
         """A file's bytes as text, through the contents API's raw media type (files up to 100 MB; the JSON form stops
         at 1 MB). With max_bytes, a longer file is a ValueError, refused before or while it's read."""
+        return self.raw_bytes(repo, path, ref, max_bytes).decode()
+
+    def raw_bytes(self, repo, path, ref=None, max_bytes=None):
+        """raw, as the file's bytes (not decoded)."""
         q = f"?ref={ref}" if ref else ""
         return self._open(f"{API}/repos/{repo}/contents/{path}{q}", accept="application/vnd.github.raw",
-                          max_bytes=max_bytes)[2].decode()
+                          max_bytes=max_bytes)[2]
 
     def artifact_file(self, repo, artifact_id, name):
         """One file out of an artifact's zip. The API answers with a redirect to blob storage, which

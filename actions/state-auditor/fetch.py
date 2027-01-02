@@ -484,8 +484,10 @@ def read_set_aside(api, data, seen_sha=None):
     if meta.get("encoding") == "base64":
         body = base64.b64decode(meta.get("content") or "")
     else:  # over 1 MB the contents answer holds no content
-        body = api.raw(data, SET_ASIDE_FILE, None, MAX_SET_ASIDE_BYTES).encode("utf-8")
-    return {"sha": _blob_sha(body), "bytes": len(body), **set_aside_counts(body.decode("utf-8"))}
+        body = api.raw_bytes(data, SET_ASIDE_FILE, None, MAX_SET_ASIDE_BYTES)
+    # errors="replace": a line cut mid-letter is a line that isn't JSON, never the whole file unreadable (review #717);
+    # the sha is the original bytes'
+    return {"sha": _blob_sha(body), "bytes": len(body), **set_aside_counts(body.decode("utf-8", errors="replace"))}
 
 
 MAX_FILE_BYTES = 20 * 2**20  # one renames file or manifest; nj-222's renames file is 938 KB, nj-221's ~2 MB

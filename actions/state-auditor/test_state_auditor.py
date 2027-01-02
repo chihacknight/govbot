@@ -3349,7 +3349,8 @@ class SetAsideVotes(unittest.TestCase):
                      state=state)
 
     def read(self, text=None, seen=None, big=False, meta=None, raw_fails=False):
-        """fetch.read_set_aside with a stand-in API; the calls it made."""
+        """fetch.read_set_aside with a stand-in API; the calls it made. `text` may be bytes (a file that isn't
+        valid UTF-8)."""
         import base64
         import fetch
         from github_api import ApiError
@@ -3362,16 +3363,16 @@ class SetAsideVotes(unittest.TestCase):
                     return meta
                 if text is None:
                     raise ApiError(404, "Not Found")
-                body = text.encode()
+                body = text if isinstance(text, bytes) else text.encode()
                 m = {"type": "file", "sha": fetch._blob_sha(body), "size": len(body)}
                 return {**m, "encoding": "none", "content": ""} if big else \
                     {**m, "encoding": "base64", "content": base64.b64encode(body).decode()}
 
-            def raw(self, repo, path, ref=None, max_bytes=None):
+            def raw_bytes(self, repo, path, ref=None, max_bytes=None):
                 calls.append(f"raw {repo}:{path} max {max_bytes}")
                 if raw_fails:
                     raise ApiError(502, "Bad Gateway")
-                return text
+                return text if isinstance(text, bytes) else text.encode()
         return fetch.read_set_aside(Api(), "data/ia-2027-2028", seen), calls
 
     # ------------------------------------------------------------------ reading the file
@@ -3428,6 +3429,21 @@ class SetAsideVotes(unittest.TestCase):
         self.assertEqual(self.read(None)[0], None)
         got, _ = self.read("")
         self.assertEqual((got["sha"], got["lines"], got["runs"]), ("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", 0, []))
+
+    def test_a_line_cut_mid_letter_is_one_bad_line_not_an_unreadable_file(self):
+        import fetch
+        good = [json.dumps(dict(r, bill=r["bill"] + "-é"), ensure_ascii=False).encode() for r in SET_ASIDE_SAMPLE[:3]]
+        cut = good[1][:good[1].index("é".encode()) + 1]  # a write cut inside the two bytes of "é"
+        body = good[0] + b"\n" + cut + b"\n" + good[2] + b"\n"
+        with self.assertRaises(UnicodeDecodeError):
+            body.decode("utf-8")
+        for big in (False, True):  # in the contents answer, and read raw (over 1 MB)
+            got, _ = self.read(body, big=big)
+            self.assertEqual((got["lines"], got["problem_count"], [p[0] for p in got["problems"]]), (3, 1, [2]))
+            self.assertTrue(got["problems"][0][1].startswith("not JSON"))
+            self.assertEqual(got["runs"], [["took_placeholder", "before_session_and_first_action", 1], [None, None, 1],
+                                           ["filed", "before_session_and_first_action", 1]])
+            self.assertEqual((got["sha"], got["bytes"]), (fetch._blob_sha(body), len(body)))  # of the bytes as they are
 
     def test_a_read_that_fails_is_an_error(self):
         import fetch
