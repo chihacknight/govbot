@@ -43,8 +43,10 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      # PR runs only restore it; main saves it, so PRs don't fill the repo's 10 GB (windows.yml).
       - name: Cache cargo
-        uses: actions/cache@v4
+        id: cargo-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/bin/
@@ -63,6 +65,18 @@ jobs:
           mkdir -p "$HOME/.govbot/bin"
           cp target/release/govbot "$HOME/.govbot/bin/govbot"
           echo "$HOME/.govbot/bin" >> $GITHUB_PATH
+
+      - name: Save cargo cache (main only)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            actions/govbot/target/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Install VHS dependencies
         run: |

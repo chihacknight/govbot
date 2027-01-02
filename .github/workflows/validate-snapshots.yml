@@ -274,8 +274,10 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      # PR runs only restore it; main saves it, so PRs don't fill the repo's 10 GB (windows.yml).
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        id: cargo-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/bin/
@@ -301,6 +303,18 @@ jobs:
           cargo run -q --bin generate-locale-enum
           git diff --exit-code src/locale_generated.rs || {
             echo "::error::locale_generated.rs is stale: run 'just generate' in actions/govbot"; exit 1; }
+
+      - name: Save cargo cache (main only)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       # The MCP server's test that reads locale_generated.rs (folderLocale agrees with the CLI on every repo
       # folder). The rest of the MCP tests run in windows.yml, which a session PR doesn't start.

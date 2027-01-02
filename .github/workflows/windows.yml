@@ -3,10 +3,31 @@
 #
 # Checkout: some test data has ':' in its file names, which Windows can't hold, so
 # actions/checkout fails there. scripts/windows-checkout.sh checks out everything else.
+#
+# Cache: PR runs only restore the Rust caches (about 2 GB for the three jobs); main runs save
+# them. A PR's cache can't be read by any other PR, and GitHub keeps 10 GB for the whole repo,
+# so saving from PRs pushed out other workflows' caches (Fleet Logs' saved position).
 name: Windows
 
 on:
   workflow_dispatch:
+  # The same paths as pull_request: these runs save the caches that PR runs restore.
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/windows.yml"
+      - ".github/workflows/release-nightly.yml"
+      - "scripts/windows-vc-runtime.sh"
+      - "scripts/windows_sparse_dirs.py"
+      - "scripts/windows-checkout.sh"
+      - "actions/govbot/**"
+      - "actions/mcp/**"
+      - "apps/desktop/**"
+      - "!actions/govbot/**/*.md"
+      - "!actions/mcp/**/*.md"
+      - "!apps/desktop/**/*.md"
+      - "!apps/desktop/screenshots/**"
+      - "!actions/govbot/src/locale_generated.rs"
   pull_request:
     paths:
       - ".github/workflows/windows.yml"
@@ -30,7 +51,8 @@ permissions:
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  # A cancelled main run would save no cache for PRs to restore.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -47,6 +69,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: actions/govbot
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Tests (cargo test runs them on Windows)
         working-directory: actions/govbot
         run: cargo test --no-fail-fast
@@ -217,6 +240,7 @@ jobs:
           workspaces: |
             actions/govbot
             apps/desktop/src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
         with:
@@ -381,6 +405,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: actions/govbot
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build govbot
         working-directory: actions/govbot
         run: cargo build --bin govbot

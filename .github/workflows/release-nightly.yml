@@ -89,8 +89,10 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
+      # PR runs only restore it; main saves it, so PRs don't fill the repo's 10 GB (windows.yml).
       - name: Cache cargo registry
-        uses: actions/cache@v4
+        id: cargo-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/bin/
@@ -109,6 +111,18 @@ jobs:
           # Install target if not already installed
           rustup target add ${{ matrix.target }} || true
           cargo build --release --bin govbot --target ${{ matrix.target }}
+
+      - name: Save cargo cache (main only)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            actions/govbot/target/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       # Nothing else runs the release build before users download it.
       - name: The release build starts (Windows)
