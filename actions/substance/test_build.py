@@ -1002,5 +1002,61 @@ class BuiltRepoSettings(RepoCase):
         self.assertEqual((cites["status"], cites["where_to_get_it"].split(";")[0]), ("not_collected", "bill JSON sectionAffectedList[].secNo"))
 
 
+    def test_ma_pinslip_is_not_a_summary(self):
+        # MA's abstracts hold the clerk's pinslip (filing boilerplate): not read, so the summary is "not published"
+        self.one_bill("ma", "194th", title="An Act relative to health care transparency", abstracts=[{"note": "summary",
+                      "abstract": "By Mr. Cronin, a petition (accompanied by bill, Senate, No. 1500) of John J. Cronin for legislation relative to health care transparency.  Health Care Financing."}])
+        commit_all(self.repo)
+        ls = self.sorted_lines("ma", "194th")
+        self.assertEqual([(l["label"], l["text"]) for l in ls if l["source"] == "state_title"],
+                         [("title", "An Act relative to health care transparency")])
+        self.assertEqual([l["status"] for l in ls if l["source"] == "state_summary"], ["not_published"])
+
+    def test_ca_spaceless_subjects_left_out_analyses_sorted_and_the_menu_named(self):
+        d = self.one_bill("ca", "20252026", documents=["03/19/25- ASSEMBLY FLOOR ANALYSIS", "07/31/26- Senate Appropriations",
+                          "04/07/25- Senate Committee on Budget and Fiscal Review"], title="Budget Act of 2027.",
+                          subject=["BudgetActof2027"], abstracts=[{"note": "summary", "abstract": "This bill would make appropriations ..."}])
+        self.saved_version(d, "https://leginfo.legislature.ca.gov/faces/bills/AB100", "AB100", "text/html",
+                           "bill_content_AB100.html", "<html><body><a>skip to content</a><p>The people of the State of California do enact as follows:</p></body></html>",
+                           "Bill Text - AB-100 Budget Act of 2027. skip to content home accessibility FAQ feedback sitemap login ... " + "SECTION 1. words. " * 20)
+        commit_all(self.repo)
+        ls = self.sorted_lines("ca", "20252026")
+        by = lambda src: [l for l in ls if l["source"] == src]
+        docs = {"03/19/25- ASSEMBLY FLOOR ANALYSIS": "committee_report", "07/31/26- Senate Appropriations": "fiscal_note",
+                "04/07/25- Senate Committee on Budget and Fiscal Review": "committee_report"}
+        self.assertEqual({l["label"]: l["source"] for l in ls if l["label"] in docs}, docs)
+        self.assertEqual([(l["status"], l["items"]) for l in by("state_tags")], [("not_collected", None)])
+        self.assertEqual([(l["label"], l["status"]) for l in by("state_summary")], [("Legislative Counsel's Digest", "have")])
+        self.assertEqual([l["label"] for l in by("state_title")], ["subject heading"])
+        for src in ("sponsor_statement", "amendment_summary"):
+            self.assertEqual([l["status"] for l in by(src)], ["not_collected"], src)
+        text = by("state_text")[0]
+        self.assertIn("page_text_mixed_in", {c["code"] for c in text["caveats"]})
+        self.assertIn("skip to content", text["state_note"])
+
+    def test_oh_long_title_is_a_title_and_lsc_analyses_are_the_summary(self):
+        long = "To amend section 3314.03 of the Revised Code to regulate imitation meat and egg products."
+        ls = self.assert_sorted("oh", "136", versions=[("As Introduced", "pdf_text"), ("As Offered", "pdf_text")],
+            documents=[("Analysis: As Introduced", "state_summary"), ("Analysis: Final Analysis", "state_summary"),
+                       ("Fiscal Notes: As Introduced", "fiscal_note"), ("Additional Documents: Final Fiscal Note", "fiscal_note"),
+                       ("Additional Documents: Synopsis of House Committee Amendments", "amendment_summary"),
+                       ("Additional Documents: Sub Bill Comparative Synopsis", "amendment_summary"),
+                       ("Additional Documents: Occupational Regulation Report", None), ("Additional Documents: Veto Message", None)],
+            title="Regulate imitation meat and egg products", abstracts=[{"note": "long title", "abstract": long}],
+            other_titles=[{"note": "long title", "title": long}, {"note": "long title", "title": long}], subject=["Agriculture"])
+        self.assertEqual([(l["label"], l["text"]) for l in ls if l["source"] == "state_title"],
+                         [("short title", "Regulate imitation meat and egg products"), ("long title", long)])
+        self.assertNotIn(long, [l["text"] for l in ls if l["source"] == "state_summary"])
+
+    def test_tn_title_is_the_abstract_and_amendments_are_not_bill_text(self):
+        abstract = "Education - As introduced, increases the final overall high school grade point average ... - Amends TCA Title 49."
+        ls = self.assert_sorted("tn", "115", versions=[("Current Version", "pdf_text"), ("Amendment HA0302", "amendment_text"),
+            ("Amendment SA0015", "amendment_text")], documents=[("Fiscal Note", "fiscal_note"), ("Fiscal Memo for HA0302 (6084)", "fiscal_note")],
+            title=abstract, subject=["Education"])
+        self.assertEqual([(l["label"], l["text"]) for l in ls if l["source"] == "state_summary"], [("abstract", abstract)])
+        title = [l for l in ls if l["source"] == "state_title"]
+        self.assertEqual([l["status"] for l in title], ["not_collected"])
+        self.assertIn("Show Caption Text", title[0]["where_to_get_it"])
+
 if __name__ == "__main__":
     unittest.main()

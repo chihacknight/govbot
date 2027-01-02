@@ -948,6 +948,52 @@
    "xml": "Utah marks the words a bill deletes with ea=\"erase\" on an <amend> element, and new words with ea=\"amend\". govbot's check for deleted words doesn't look for these marks, so every XML version is marked as having deleted and new words run together ('deleted_words_unmarked'), even one that deletes none. Read the original to tell them apart."
   }
  },
+ "ma": {
+  "checked_on": "194th",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title"
+   }
+  },
+  "version_sources": [],
+  "document_sources": []
+ },
+ "oh": {
+  "checked_on": "136",
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "short title"
+   },
+   "other_titles": {
+    "source": "state_title",
+    "label": "long title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "Fiscal Note",
+    "source": "fiscal_note",
+    "label_note": "the Legislative Service Commission's fiscal note for a version of the bill"
+   },
+   {
+    "match": "Synopsis",
+    "source": "amendment_summary",
+    "label_note": "the Legislative Service Commission's synopsis of a committee's or the floor's amendments, or its comparison of a substitute bill with the version before"
+   },
+   {
+    "match": "Analysis",
+    "source": "state_summary",
+    "label_note": "the Legislative Service Commission's analysis of a version of the bill"
+   }
+  ]
+ },
  "az": {
   "rebuild": {
    "*": "",
@@ -955,9 +1001,42 @@
   }
  },
  "ca": {
+  "checked_on": "20252026",
   "rebuild": {
    "*": "",
-   "20272028": "2027-01-01-ca-map-text"
+   "20272028": "2027-01-02-ca-settings"
+  },
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "subject heading",
+    "note": "California's short subject heading; the long title ('An act to amend ...') is in OpenStates' extras.impact_clause, which govbot doesn't read."
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "Legislative Counsel's Digest"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "Appropriations$",
+    "source": "fiscal_note",
+    "label_note": "the Appropriations committee's analysis, which is California's fiscal estimate (it has no separate fiscal note)"
+   },
+   {
+    "match": ".",
+    "source": "committee_report",
+    "label_note": "a committee or floor analysis written by the Legislature's staff"
+   }
+  ],
+  "text_caveats": {
+   "html": [
+    "page_text_mixed_in"
+   ]
+  },
+  "text_notes": {
+   "html": "The text starts with leginfo.legislature.ca.gov's page heading and menus ('Bill Text - AB-100 ... skip to content home accessibility FAQ ... Quick Search ...') before the bill's own words."
   }
  },
  "de": {
@@ -991,10 +1070,35 @@
   }
  },
  "tn": {
+  "checked_on": "115",
   "rebuild": {
    "*": "",
-   "115": "2027-01-01-tn-map-text"
-  }
+   "115": "2027-01-02-tn-settings"
+  },
+  "fields": {
+   "title": {
+    "source": "state_summary",
+    "label": "abstract",
+    "note": "Tennessee's abstract (its heading, what the bill does as introduced, amended or enacted, then the laws it amends), which OpenStates files as the title. It isn't the caption (the bill's title), which govbot doesn't collect, and it isn't the longer Bill Summary on the bill's page, which OpenStates' scraper stopped finding."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "the abstract's heading"
+   }
+  },
+  "version_sources": [
+   {
+    "match": "^Amendment [HS]A\\d",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Fiscal (Note|Memo)",
+    "source": "fiscal_note",
+    "label_note": "the Fiscal Review Committee's fiscal note for the bill, or its fiscal memo for an amendment"
+   }
+  ]
  },
  "va": {
   "rebuild": {
