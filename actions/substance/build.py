@@ -301,6 +301,12 @@ if REPO and os.path.exists(f"{REPO}/{TOO_BIG_LIST}"):
                 print(f"::error::{TOO_BIG_LIST} line {n} isn't a JSON object: skipped; a person needs to fix it",
                       file=sys.stderr)
                 continue
+            missing = [k for k in ("bill", "bytes", "sha256", "limit_bytes") + (("asset",) if rec.get("kept_at") else ())
+                       if rec.get(k) in (None, "")]
+            if missing or not isinstance(rec.get("bill"), str):  # an object, but not a line the list holds
+                print(f"::error::{TOO_BIG_LIST} line {n} has no {', '.join(missing) or 'bill'}: skipped; a person needs "
+                      "to fix it", file=sys.stderr)
+                continue
             if rec.get("url"):
                 TOO_BIG[(rec["bill"], rec["url"])] = rec
             if rec.get("path"):

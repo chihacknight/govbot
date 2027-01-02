@@ -877,12 +877,17 @@ class ForExtract(unittest.TestCase):
         self.too_big_entry("HB1", kept_at="https://github.com/o/r/releases/download/t/a", kept_verified_by="size",
                            asset="a")
         with open(f"{self.repo}/.windycivi/originals_too_big.jsonl", "a") as f:
+            f.write('{"url": "https://example.org/HB2.pdf", "sha256": "x"}\n')  # an object, but no bill (review D2)
+            f.write(json.dumps({"bill": f"{self.base}/HB2", "url": "https://example.org/HB2.pdf", "bytes": 1,
+                                "sha256": "cd" * 32, "limit_bytes": 1, "kept_at": "https://x/y"}) + "\n")  # no asset
             f.write('{"bill": "cut')
         out = f"{self.tmp.name}/out"
         r = self.build(out)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn(".windycivi/originals_too_big.jsonl line 1 isn't a JSON object", r.stderr)
-        self.assertIn(".windycivi/originals_too_big.jsonl line 3 isn't a JSON object", r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 3 has no bill, bytes, limit_bytes: skipped", r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 4 has no asset: skipped", r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 5 isn't a JSON object", r.stderr)
         [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
         self.assertEqual(hb1["original"]["branch"], "release")  # checked by size (no digest) counts as kept
 

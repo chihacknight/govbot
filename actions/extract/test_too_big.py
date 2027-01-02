@@ -478,6 +478,21 @@ class ReadBody(unittest.TestCase):
         self.assertTrue(r.closed)
         self.assertLessEqual(r.read, 5000 + 64)
 
+    def test_congress_govs_fallbacks_dont_read_a_body_over_the_ceiling_again(self):
+        # review D3: download_with_retry stopped at the ceiling (no Content-Length); no other read is tried
+        def stopped(*a, **kw):
+            self.common._last_download_too_big = 3 * 1024 ** 3
+            return None
+        other = mock.Mock(get=mock.Mock(side_effect=AssertionError("read again")))
+        for url in ("https://www.congress.gov/bill/119th-congress/house-bill/1/text",
+                    "https://www.congress.gov/amendment/119th-congress/house-amendment/1"):
+            with mock.patch.object(te, "download_with_retry", side_effect=stopped) as dl, \
+                    mock.patch.object(te, "fetch_working_proxies"), mock.patch.object(te, "rotate_session", return_value=other), \
+                    redirect_stdout(io.StringIO()):
+                self.assertIsNone(te.download_congress_gov_content(url))
+            self.assertEqual(dl.call_count, 1)
+        other.get.assert_not_called()
+
     def test_download_with_retry_gives_up_at_once_and_says_why(self):
         r = Streamed(b"x", length=3 * 1024 ** 3)
         r.status_code = 200

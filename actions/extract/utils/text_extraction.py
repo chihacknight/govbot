@@ -111,6 +111,8 @@ def download_congress_gov_content(url: str) -> bytes:
             )
             if response:
                 return response.content
+            if get_last_download_too_big():
+                return None  # over the ceiling: no other way of reading the same document is tried
 
             print(f"   ⚠️ /text endpoint failed, trying original URL: {url}")
 
@@ -120,6 +122,8 @@ def download_congress_gov_content(url: str) -> bytes:
         )
         if response:
             return response.content
+        if get_last_download_too_big():
+            return None  # over the ceiling: the fallbacks below would read it again
 
         # If that fails, try a different approach with session warming
         print(f"   🔄 Trying session warming approach for {url}")

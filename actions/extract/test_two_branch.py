@@ -382,7 +382,8 @@ class SaveScript(unittest.TestCase):
         # review S2: the server's side has a conflict marker and a cut line; the save goes through, the marker goes,
         # the cut line stays as it is (extract and the builder say it needs fixing)
         self.scraper_writes({".windycivi/originals_too_big.jsonl":
-                             "<<<<<<< HEAD\n" + self.too_big_line("HB1", "a", "2027-01-03T00:00:00Z") + '{"bill": "cut'})
+                             "<<<<<<< HEAD\n||||||| base\n" + self.too_big_line("HB1", "a", "2027-01-03T00:00:00Z")
+                             + '{"bill": "cut'})  # diff3's base marker too (review D4)
         write(self.ws / ".windycivi" / "originals_too_big.jsonl", self.too_big_line("HB3", "c", "2027-01-05T00:00:00Z"))
         r = save(self.ws, self.view.git_dir)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
