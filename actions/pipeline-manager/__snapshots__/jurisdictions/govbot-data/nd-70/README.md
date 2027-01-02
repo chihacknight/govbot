@@ -124,7 +124,8 @@ nd-70/
 │   ├── bill_session_mapping.json    # Bill-to-session mappings
 │   ├── sessions.json                # Session metadata
 │   ├── latest_timestamp_seen.txt    # Last processed timestamp
-│   └── last-processed-sha           # Last scraper-repo commit this repo formatted
+│   ├── last-processed-sha           # Last scraper-repo commit this repo formatted
+│   └── last-processed-scrape.json   # That commit's time and whether it was a complete scrape
 └── data.json                        # DCAT dataset descriptor
 ```
 
