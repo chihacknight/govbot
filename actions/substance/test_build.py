@@ -4,7 +4,7 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 
     cd actions/substance && python3 test_build.py      (needs jsonschema)
 """
-import hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
+import csv, hashlib, json, os, re, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -401,6 +401,67 @@ class AnyRepo(RepoCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 1)
         self.assertEqual(r.stderr.strip(), f"tx: the repo holds 2 sessions (891, {TX_CHECKED}): give --session")
+
+    def test_no_where_to_get_it_prints_a_brace(self):
+        """Substance's reviews of #713 (TN, OH) and #721 (WA, DE): a best_source with {bill} in it is printed as it
+        is, since the builder fills no placeholders. Every jurisdiction's texts, rendered from the real states.json
+        and source_map.csv, hold no '{' or '}' but the ones known_braces.json lists, and each of those is still
+        printed word for word (a fixed or edited row leaves the list)."""
+        b = builder()
+        states = json.load(open(f"{HERE}/states.json"))
+        known = json.load(open(f"{HERE}/known_braces.json", encoding="utf-8"))
+        with open(f"{HERE}/source_map.csv", encoding="utf-8") as f:
+            all_rows = list(csv.DictReader(f))
+        jurisdictions = {r["state"] for r in all_rows} | {st for st in states if not st.startswith("_")}
+        self.assertEqual(set(known) - {"_about"} - jurisdictions, set())
+        for st in sorted(jurisdictions):
+            rows = {r["source"]: r for r in all_rows if r["state"] == st}
+            for s in b.SOURCES:
+                rows.setdefault(s, {"state": st, "source": s})
+            cfg = sessions.settings_from(states, st)
+            self.assertEqual(b.where_to_get_it_braces(st, rows, cfg), [], st)
+            printed = dict(b.where_to_get_it_braces(st, rows, cfg, known={}))
+            for s, text in known.get(st, {}).items():
+                self.assertEqual(printed.get(s), text, f"known_braces.json {st} {s}: no longer printed as listed "
+                                                       "(remove the entry, and any braces left in the row)")
+
+    def test_where_to_get_it_braces_on_made_up_rows(self):
+        b = builder()
+        tmpl = "https://example.org/bill?b={bill}"
+        rows = {s: {"state": "xx", "source": s} for s in b.SOURCES}
+        no = {"exists": "yes", "read_from": "html", "collected_now": "no", "best_source": tmpl}
+        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": no}, {}, known={}),
+                         [("fiscal_note", tmpl)])  # not_collected prints it
+        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": {**no, "best_source": "a stray }"}},
+                                                  {}, known={}), [("fiscal_note", "a stray }")])
+        yes = {**no, "collected_now": "yes"}  # none_for_this_bill: the best_source isn't printed
+        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": yes}, {}, known={}), [])
+        cut = {"cut_from_text": [{"source": "state_summary", "items_source": "state_statutes", "versions": ".",
+                                  "start": "a", "end": "b", "label": "x"}]}
+        got = b.where_to_get_it_braces("xx", {**rows, "state_summary": {**yes, "source": "state_summary"},
+                                              "state_statutes": {**yes, "source": "state_statutes"}}, cut, known={})
+        self.assertEqual(got, [("state_statutes", tmpl), ("state_summary", tmpl)])  # rule_found_nothing prints it
+        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": no}, {}, known={"fiscal_note": tmpl}), [])
+        self.assertEqual(b.where_to_get_it_braces("xx", {**rows, "fiscal_note": no}, {},
+                                                  known={"fiscal_note": tmpl + " (e.g. HB1)"}), [("fiscal_note", tmpl)])
+
+    def test_the_builder_refuses_a_brace_in_where_to_get_it(self):
+        make_bill(self.repo, "tx", TX_CHECKED, "HB1")
+        commit_all(self.repo)
+        here = f"{self.tmp.name}/map"
+        os.makedirs(here)
+        shutil.copy(f"{HERE}/known_braces.json", here)
+        with open(f"{HERE}/source_map.csv", encoding="utf-8") as f, open(f"{here}/source_map.csv", "w", encoding="utf-8") as g:
+            for row in f:  # tx fiscal notes not collected, to be had at a URL template
+                g.write("tx,fiscal_note,yes,fiscal_office,html,most,no,,https://example.org/fn?bill={bill},no,\n"
+                        if row.startswith("tx,fiscal_note,") else row)
+        code = ("import sys; sys.path.insert(0, %r); sys.argv = [%r, 'tx', '--repo', %r, '--out', %r]; import build; "
+                "build.HERE = %r; build.main()" % (HERE, f"{HERE}/build.py", self.repo, self.out, here))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("tx: source_map.csv best_source would print a literal '{' or '}' in where_to_get_it for "
+                      "fiscal_note", r.stderr)
+        self.assertFalse(os.path.exists(f"{self.out}/tx"))
 
     def test_a_session_other_than_the_one_checked(self):
         make_bill(self.repo, "tx", "891", "HB1")

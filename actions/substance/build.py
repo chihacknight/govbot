@@ -362,6 +362,28 @@ def status_line(bill, source, row, looked=False, by_settings=None):
                 where_to_get_it=(row.get("best_source") or None) if st in ("not_collected", "stopped", "unsure") else None)
 
 
+def where_to_get_it_braces(st, rows, cfg, known=None):
+    """[(source, text)]: the where_to_get_it texts the state's lines can print that hold a '{' or '}' (a URL
+    template's placeholder such as {bill}, or a stray brace), other than the ones known_braces.json lists. The
+    builder fills no placeholders: source_map.csv's best_source is printed as it is, on a status line that says
+    not_collected, stopped or unsure, and on a rule_found_nothing line (a source the settings search a pattern
+    for). The other where_to_get_it texts are the builder's own words. rows: the state's map rows by source;
+    known: known_braces.json's entry for the state (default: read from the file)."""
+    if known is None:
+        known = json.load(open(f"{HERE}/known_braces.json", encoding="utf-8")).get(st, {})
+    searched = ({r.get("source") for r in cfg.get("cut_from_text", []) + cfg.get("items_from_original", [])}
+                | {r.get("items_source") for r in cfg.get("cut_from_text", [])})
+    found = []
+    for s in SOURCES:
+        texts = [status_line(st, s, rows[s])["where_to_get_it"]]
+        if s in searched:
+            texts.append(rows[s].get("best_source") or None)
+        for t in dict.fromkeys(x for x in texts if x):
+            if ("{" in t or "}" in t) and known.get(s) != t:
+                found.append((s, t))
+    return found
+
+
 def ruled_says(says):
     """state_settings_unchecked's words on a line a none_for_bill_types rule decided: what the state publishes
     comes from the source map and that rule, not the map alone (Substance's review of #709)."""
@@ -1045,6 +1067,11 @@ def main():
     rows = {r["source"]: r for r in csv.DictReader(open(f"{HERE}/source_map.csv", encoding="utf-8")) if r["state"] == st}
     for s in SOURCES:  # a source the map has no row for: its status lines say "unsure"
         rows.setdefault(s, {"state": st, "source": s})
+    braces = where_to_get_it_braces(st, rows, cfg)
+    if braces:  # a reader would be sent to an address with {bill} in it
+        sys.exit(f"{st}: source_map.csv best_source would print a literal '{{' or '}}' in where_to_get_it for "
+                 f"{', '.join(s for s, _ in braces)} (the builder fills no placeholders): write the real address, "
+                 f"or plain words, e.g. {braces[0][1][:120]!r}")
     rel_base = sessions.bills_base(st, sess)
     bills_dir = f"{REPO}/{rel_base}"
     earlier = load_earlier(cfg, sess)
