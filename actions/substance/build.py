@@ -36,7 +36,7 @@ For govbot extract's run in CI (fresh repos, two-branch mode):
                   commit of the folder this program runs from.
 Needs jsonschema for the checks.
 """
-import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime
+import csv, hashlib, importlib.util, json, os, platform, re, subprocess, sys, collections, datetime, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import sessions
@@ -469,6 +469,61 @@ def missing_originals(bill_key, bill_dir, files):
                  f"(e.g. {gone[0]})")
 
 
+def link_name(lk):
+    """A link's own name: its note or text when OpenStates gives one, else its file name ('1195 HBR APP 25.htm')."""
+    name = (lk.get("note") or lk.get("text") or "").strip()
+    if name:
+        return name
+    path = urllib.parse.urlsplit(lk.get("url") or "").path
+    return urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1]) or (lk.get("url") or "")
+
+
+def split_line(l, label):
+    """A carried document line made before each_link split its document (label the note, the other links its
+    original's other_formats), as this link's own line; unchanged, made_by too, when it is that already. Links of
+    the document that had no line of their own get link_only lines: their fetched bytes need a run with --documents."""
+    o = l["original"]
+    if l["label"] == label and not (o or {}).get("other_formats"):
+        return l
+    return {**l, "label": label, "original": {**o, "other_formats": []} if o else o, "made_by": MADE_BY}
+
+
+def documents_by_rule(md, cfg, stats):
+    """[(document, its rule, the links its lines are made from, label, split)] for the bill's documents a rule sorts
+    (the rest are counted in stats). A document is one line, for its first link, the others being other formats of
+    it, unless its rule says each_link: then each of its different links (a link listed twice is one line, saying
+    "listed again") is a document of its own (split), with no other formats, labelled by the note and the link's
+    name: its file name, or where the file names are alike its query ('fileAttachmentId=656575', DE's), else its
+    whole link, so a label stays with its file whatever the order. WA's "Report" lists the analysis before the
+    hearing and each committee's report under one note. Each such link also gets its own also_inside line: the
+    section is in each file. A document with one link is read the same way either way."""
+    out = []
+    for d in md.get("documents") or []:
+        rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
+        if not rule or rule.get("skip"):
+            stats["documents_unmapped"][d.get("note", "")[:40]] += 1
+            continue
+        links = d.get("links") or [{}]
+        first = {}
+        for lk in links:  # each URL once, for the names
+            first.setdefault(lk.get("url"), lk)
+        unique = list(first.values())
+        if not (rule.get("each_link") and len(unique) > 1):
+            out.append((d, rule, links, d.get("note"), False))
+            continue
+        names = [link_name(lk) for lk in unique]
+        for alt in (lambda lk: urllib.parse.unquote(urllib.parse.urlsplit(lk.get("url") or "").query),
+                    lambda lk: lk.get("url") or ""):
+            if len(set(names)) == len(names) and all(names):
+                break
+            names = [alt(lk) for lk in unique]
+        name = dict(zip(first, names))
+        # a link listed twice is a part twice: its line says "listed again" (build_bill's add)
+        out.extend((d, rule, [lk], f"{d['note']} ({name[lk.get('url')]})" if d.get("note") else name[lk.get("url")], True)
+                   for lk in links)
+    return out
+
+
 def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     md = json.load(open(f"{bill_dir}/metadata.json"))
     files = f"{FILES_ROOT}/{rel_dir}/files" if FILES_ROOT else f"{bill_dir}/files"
@@ -741,19 +796,19 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     used_names = set()  # files/documents/ names in this bill, lower-cased (a clone on macOS ignores case)
     url_paths = {}  # a fetched document's url -> its path, so a document listed twice is one file
     sha_paths = {}  # ... and its sha256 -> its path, so two links to the same bytes are one file too
-    for di, d in enumerate(md.get("documents") or []):
-        rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
-        if not rule or rule.get("skip"):
-            stats["documents_unmapped"][d.get("note", "")[:40]] += 1
-            continue
+    for d, rule, links, label, split in documents_by_rule(md, cfg, stats):
         s = rule["source"]
-        common = dict(by_settings=True, label=d.get("note"), date=d.get("date") or None, state_note=rule.get("label_note"),
+        common = dict(by_settings=True, label=label, date=d.get("date") or None, state_note=rule.get("label_note"),
                       written_by=rule.get("written_by") or rows[s].get("written_by") or None)
-        links = d.get("links") or [{}]
         fetched = next((FETCHED[(rel_dir, x.get("url"))] for x in links if (rel_dir, x.get("url")) in FETCHED), None)
         held = None  # the document's original, when govbot holds it with its text
         again = next((x.get("url") for x in links if x.get("url") in carried_used), None)
         carried = None if again else next((x.get("url") for x in links if x.get("url") in carried_docs), None)
+        if split and not again and not carried and links[0].get("url"):
+            # a link whose bytes another link of this bill already has: the run that made the carried lines merged
+            # it into that line ("listed again ..., at <link>"), so it has no line of its own to carry
+            at = re.compile(rf"at {re.escape(links[0]['url'])}(;|$)")
+            again = next((u for u, ls in carried_used.items() if any(at.search(l["state_note"] or "") for l in ls)), None)
         if fetched:
             held = add_fetched(d, s, common, links, fetched)
         elif again:  # listed again: its carried lines are already in (the run that made them merged the listings
@@ -762,6 +817,9 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             held = next((l["original"] for l in carried_used[again] if l["status"] == "have"), None)
         elif carried:  # --carry-over: the fetch's lines for this document, as they are
             carried_used[carried] = carried_docs.pop(carried)
+            if split:  # made before each_link split the document: now this link's own line (its label, no other formats);
+                # only this rule's source's lines: the same file can be listed under another note too
+                carried_used[carried] = [split_line(l, label) if l["source"] == s else l for l in carried_used[carried]]
             for l in carried_used[carried]:
                 add(l)
             stats["carried_over"]["documents"] += len(carried_used[carried])
@@ -972,7 +1030,10 @@ def main():
         sess = sessions.pick(REPO, st, arg("--session"))
     except ValueError as e:
         sys.exit(f"{st}: {e}")
-    cfg = sessions.settings(st)
+    try:
+        cfg = sessions.settings(st)
+    except ValueError as e:
+        sys.exit(str(e))  # it names states.json and the state
     RUN_NOT_CHECKED[:] = sessions.run_not_checked(cfg, sess)
     try:
         NONE_FOR_TYPES.update({r["source"]: r for r in sessions.none_for_bill_types(st)})
