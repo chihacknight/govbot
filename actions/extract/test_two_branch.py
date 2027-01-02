@@ -110,6 +110,8 @@ class Site:
     def __init__(self):
         self.asked = []
         self.on_get = None  # called with each path before it's served (another writer acting meanwhile)
+        self.files = {}  # path -> bytes, served as application/octet-stream (as PR's server sends its Word files)
+        self.redirects = {}  # path -> path, answered 307 (PR's links redirect to the file)
         pages = {"/HB1.xml": xml("HB1 as introduced"), "/HB2.xml": xml("HB2 as introduced"),
                  "/HB1-v2.xml": xml("HB1 as amended"), "/HB2-v2.xml": xml("HB2 as amended")}
         site = self
@@ -119,6 +121,17 @@ class Site:
                 site.asked.append(self.path)
                 if site.on_get:
                     site.on_get(self.path)
+                if self.path in site.redirects:
+                    self.send_response(307)
+                    self.send_header("Location", site.redirects[self.path])
+                    self.end_headers()
+                    return
+                if self.path in site.files:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.end_headers()
+                    self.wfile.write(site.files[self.path])
+                    return
                 body = pages.get(self.path)
                 self.send_response(200 if body else 404)
                 self.send_header("Content-Type", "text/xml")
@@ -1137,40 +1150,57 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("HB2: Marked unavailable (dead link, checked 0d ago) - skipping", out)
         self.assertEqual(len(self.site.asked), asked)
 
-    def test_a_word_only_version_says_word_not_read_and_a_rebuild_says_it_on_the_line(self):
-        # PR posts most versions only as Word files, which extract doesn't read: the bill was marked
-        # "no_versions_found" and its lines read tried_failed. Now: nothing asked for, the reason is word_not_read,
-        # the line link_only with that caveat.
+    def test_a_docx_is_read_and_kept_and_a_doc_says_word_not_read(self):
+        # PR posts most versions only as Word files. A .docx is downloaded (PR's link redirects, and its server says
+        # application/octet-stream: the bytes tell), read with its struck/underlined words marked, and kept byte for
+        # byte in refs/govbot/files; a .doc isn't downloaded, and its line is link_only word_not_read.
+        from test_docx_reader import make_docx
+        body = make_docx([("p", ["Para enmendar al momento de ", ("radicar", {"strike": True}), " ",
+                                 ("presentar", {"u": "single"}), " la solicitud del proyecto de ley."]),
+                          ("p", ["Sección 2.- Esta Ley comenzará a regir inmediatamente después de su aprobación. " * 3])])
+        self.site.redirects["/go/HB2.docx"] = "/files/HB2.docx"
+        self.site.files["/files/HB2.docx"] = body
         md = self.ws / BILLS / "HB2" / "metadata.json"
         d = json.loads(md.read_text())
-        d["versions"] = [{"note": "Radicado", "date": "2027-01-10",
-                          "links": [{"url": f"{self.site.url}/HB2.docx", "media_type":
-                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}]}]
+        d["versions"] = [
+            {"note": "Radicado", "date": "2027-01-10",
+             "links": [{"url": f"{self.site.url}/HB2.doc", "media_type": "application/msword"}]},
+            {"note": "Entirillado", "date": "2027-01-11",
+             "links": [{"url": f"{self.site.url}/go/HB2.docx", "media_type":
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}]}]
         write(md, json.dumps(d, indent=2) + "\n")
         git(self.ws, "commit", "-qam", "HB2 posted as Word only")
         git(self.ws, "push", "-q", "origin", "main")
         out = self.ok(self.extract(**self.tokens()))
         self.assertIn("versions 'Radicado': word_not_read -- not downloaded", out)
-        self.assertNotIn("/HB2.docx", self.site.asked)
-        self.assertEqual(self.processing("HB2")["text_extraction_unavailable"]["reason"], "word_not_read")
+        self.assertNotIn("/HB2.doc", self.site.asked)
+        self.assertEqual([p for p in self.site.asked if "docx" in p], ["/go/HB2.docx", "/files/HB2.docx"])
+        self.assertNotIn("text_extraction_unavailable", self.processing("HB2"))  # a version was read
 
-        def word_line():
+        def word_lines():
             lines = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/HB2/substance.jsonl").splitlines()]
-            self.assertFalse([l for l in lines if l["status"] == "tried_failed"])
-            return [(l["source"], l["status"], [c["code"] for c in l["caveats"]]) for l in lines if l["label"] == "Radicado"]
-        self.assertEqual(word_line(), [("state_text", "link_only", ["word_not_read"])])
-        # A bill marked before this change (no_versions_found), rebuilt for a token: its line says word_not_read at
-        # once; its mark keeps the old reason until its own 15-day recheck (a rebuild never re-runs extract on it)
-        d = json.loads(md.read_text())  # the workspace is the run's: it holds what the run pushed
-        d["_processing"]["text_extraction_unavailable"]["reason"] = "no_versions_found"
-        write(md, json.dumps(d, indent=2) + "\n")
-        git(self.ws, "commit", "-qam", "HB2 marked the old way")
-        git(self.ws, "push", "-q", "origin", "main")
+            return {l["label"]: l for l in lines if l["label"] in ("Radicado", "Entirillado")}
+        got = word_lines()
+        doc, docx = got["Radicado"], got["Entirillado"]
+        self.assertEqual((doc["source"], doc["status"], [c["code"] for c in doc["caveats"]]),
+                         ("state_text", "link_only", ["word_not_read"]))
+        self.assertEqual((docx["source"], docx["status"], docx["read_from"], docx["how"]),
+                         ("state_text", "have", "word", "extracted"))
+        self.assertEqual([c["code"] for c in docx["caveats"]], ["from_word", "markup_marked_inline"])
+        self.assertIn("[struck: radicar] [underlined: presentar]", docx["text"])
+        self.assertEqual(docx["extractor"]["tool_used"], "python-docx")
+        o = docx["original"]
+        self.assertTrue(o["path"].endswith("/files/HB2_Entirillado.docx"), o["path"])
+        self.assertEqual((o["branch"], self.repo.show(fb.REF, o["path"])), ("files", body))  # byte for byte
+        self.assertIn(o["path"].replace(".docx", "_extracted.txt"), self.repo.tree(fb.REF))
+        # A rebuild token: the same lines, nothing downloaded again
+        asked = len(self.site.asked)
         out = self.ok(self.extract(**self.tokens(fl="t1")))
         self.assertIn("HB2: substance settings changed (fl:t1) - rebuilding its substance only", out)
-        self.assertEqual(word_line(), [("state_text", "link_only", ["word_not_read"])])
-        self.assertEqual(self.processing("HB2")["text_extraction_unavailable"]["reason"], "no_versions_found")
-        self.assertNotIn("/HB2.docx", self.site.asked)
+        again = word_lines()
+        for k in got:
+            self.assertEqual({**again[k], "made_by": None}, {**got[k], "made_by": None})
+        self.assertEqual(len(self.site.asked), asked)
 
 
 # MP SLB24-01's T.L.L. 24-03: the URL's last part alone is 265 bytes ([Errno 36] File name too long, 12-29/30).

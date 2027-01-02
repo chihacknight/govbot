@@ -468,15 +468,22 @@ class AnyRepo(RepoCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse([l for l in self.lines("il", "103rd", "HB1") if l["how"] == "earlier_scrape"])
 
-    # A version posted only as a Word file (PR: 12,739 of 23,705 versions in 2025-2028): govbot holds its link and
-    # says why, not "tried_failed / no_versions_found" (nothing was tried).
+    # A version posted only as a Word file (PR: 12,739 of 23,705 versions in 2025-2028). govbot extract reads the
+    # .docx ones (8,261) and saves their text like a PDF's; an old .doc (4,478) is link_only, saying why.
     DOC = {"url": "https://example.org/PC0595.doc", "media_type": "application/msword"}
     DOCX = {"url": "https://example.org/PC0595-inf.DOCX", "media_type": ""}  # a Word link known by its name only
+    DOCX_TEXT = ("Title: \nOfficial Title: \nSource: versions - Entirillado\nMedia Type: \n"
+                 "Extracted With: python-docx\nExtractor Version: python-docx 1.2.0, lxml 6.2.1, Python 3.11.9\n"
+                 "Visual Markup Detected: true -- marked inline in the text, not lost: 1 struck, 1 underlined span(s), "
+                 "written [struck: ...], [underlined: ...], [deleted: ...] (tracked deletion), [inserted: ...] (tracked "
+                 "insertion). The brackets are govbot's; see the saved original file.\n\n" + "=" * 80 + "\n\n"
+                 + "Para enmendar al momento de [struck: radicar] [underlined: presentar] la solicitud. " * 4 + "\n")
 
-    def word_bill(self, versions, reason=None, held=()):
-        """fl HB1 with these versions ({note: links}), marked unavailable for reason, the notes in held saved with text."""
-        make_bill(self.repo, "fl", "2027", "HB1", with_text=False)
-        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"
+    def word_bill(self, versions, reason=None, held=(), st="fl", sess="2027", docx_text=None):
+        """HB1 with these versions ({note: links}), marked unavailable for reason, the notes in held saved with text
+        (a PDF, or a .docx read by extract when the note's last link is Word)."""
+        make_bill(self.repo, st, sess, "HB1", with_text=False)
+        d = f"{self.repo}/country:us/state:{st}/sessions/{sess}/bills/HB1"
         md = json.load(open(f"{d}/metadata.json"))
         md["versions"] = [{"note": n, "date": "2027-01-10", "links": links} for n, links in versions.items()]
         if reason:
@@ -484,33 +491,79 @@ class AnyRepo(RepoCase):
         write(f"{d}/metadata.json", json.dumps(md))
         b = builder()
         for n in held:
-            fn = b.safe_filename(versions[n][-1]["url"], n, "pdf")
-            write(f"{d}/files/{fn}", PDF)
-            write(f"{d}/files/{b.text_name(fn, 'pdf')}", TEXT)
+            ext = "docx" if b.version_kind(versions[n][-1]) == "word" else "pdf"
+            fn = b.safe_filename(versions[n][-1]["url"], n, ext)
+            write(f"{d}/files/{fn}", b"PK\x03\x04 a made-up Word file" if ext == "docx" else PDF)
+            write(f"{d}/files/{b.text_name(fn, ext)}", (docx_text or self.DOCX_TEXT) if ext == "docx" else TEXT)
         commit_all(self.repo)
-        r = self.build("fl")
+        r = self.build(st)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
-        return {(l["source"], l["label"]): l for l in self.lines("fl", "2027", "HB1")}
+        self.assertTrue(json.load(open(f"{self.out}/{st}.checks.json"))["ok"])
+        return {(l["source"], l["label"]): l for l in self.lines(st, sess, "HB1")}
 
     def cav(self, l):
         return [c["code"] for c in l["caveats"]]
 
-    def test_a_word_only_version_is_link_only_with_a_caveat_saying_why(self):
+    def test_a_doc_only_version_is_link_only_with_a_caveat_saying_why(self):
         for reason in ("word_not_read", "no_versions_found", None):  # extract's new mark, its old one, none
             with self.subTest(reason=reason):
                 self.tearDown(); self.setUp()
-                got = self.word_bill({"Radicado": [self.DOC], "Informe": [self.DOCX]}, reason)
-                for note, link in (("Radicado", self.DOC), ("Informe", self.DOCX)):
-                    l = got[("state_text", note)]  # the state's text, not a PDF's
-                    self.assertEqual((l["status"], self.cav(l), self.codes(l) - {"state_settings_unchecked"}, l["link"]),
-                                     ("link_only", ["word_not_read"], {"content_not_read"}, link["url"]), l)
-                    self.assertIn("doesn't read Word files yet", l["caveats"][0]["says"])
-                    self.assertEqual((l["read_from"], l["original"], l["state_note"], l["where_to_get_it"]),
-                                     (None, None, None, "the link (a Word file)"))
+                got = self.word_bill({"Radicado": [self.DOC]}, reason)
+                l = got[("state_text", "Radicado")]  # the state's text, not a PDF's
+                self.assertEqual((l["status"], self.cav(l), self.codes(l) - {"state_settings_unchecked"}, l["link"]),
+                                 ("link_only", ["word_not_read"], {"content_not_read"}, self.DOC["url"]), l)
+                self.assertIn("old-format Word file (.doc), and govbot doesn't read those yet", l["caveats"][0]["says"])
+                self.assertEqual((l["read_from"], l["original"], l["state_note"], l["where_to_get_it"]),
+                                 (None, None, None, "the link (a Word file)"))
                 self.assertNotIn(("pdf_text", "Radicado"), got)
                 self.assertEqual(got[("pdf_text", None)]["status"], "none_for_this_bill")  # no PDF version
                 self.assertFalse([l for l in got.values() if l["status"] == "tried_failed"])
+
+    def test_a_docx_extract_read_is_the_states_text(self):
+        # PR: state_text is published as Word (source_map.csv); the text keeps its marks, and the caveats say how
+        got = self.word_bill({"Radicado": [self.DOC], "Entirillado": [self.DOCX]}, held=["Entirillado"],
+                             st="pr", sess="2025-2028")
+        l = got[("state_text", "Entirillado")]
+        self.assertEqual((l["status"], l["read_from"], l["how"], l["published_as"]), ("have", "word", "extracted", ["word"]))
+        self.assertEqual(self.cav(l), ["from_word", "markup_marked_inline"])
+        self.assertIn("[struck: radicar] [underlined: presentar]", l["text"])
+        self.assertTrue(l["text"].startswith("Para enmendar"))  # the header isn't in the text
+        self.assertEqual({k: l["extractor"][k] for k in ("by", "tools", "tool_used")},
+                         {"by": "govbot extract", "tools": "python-docx", "tool_used": "python-docx"})
+        self.assertEqual(self.codes(l) & {"tables_and_layout", "other_word_markup", "extractor_not_recorded",
+                                          "deleted_words_check_unrecorded"}, {"tables_and_layout", "other_word_markup"})
+        self.assertTrue(l["original"]["path"].endswith("/files/PC0595-inf_Entirillado.DOCX"), l["original"])
+        self.assertEqual(l["id"], f"state_text:sha256:{hashlib.sha256(b'PK' + bytes([3, 4]) + b' a made-up Word file').hexdigest()}")
+        self.assertEqual(self.cav(got[("state_text", "Radicado")]), ["word_not_read"])  # the .doc keeps its caveat
+        self.tearDown(); self.setUp()  # no marks in the Word file: nothing said about them
+        plain = self.DOCX_TEXT.replace(self.DOCX_TEXT[self.DOCX_TEXT.index("Visual Markup"):self.DOCX_TEXT.index("=" * 80)], "\n")
+        l = self.word_bill({"Entirillado": [self.DOCX]}, held=["Entirillado"], docx_text=plain)[("state_text", "Entirillado")]
+        self.assertEqual(self.cav(l), ["from_word"])
+
+    def test_a_docx_not_read_yet_says_so(self):
+        # marked before extract read Word (no_versions_found, or #725's word_not_read): nothing says this file failed
+        for reason in ("no_versions_found", "word_not_read"):
+            with self.subTest(reason=reason):
+                self.tearDown(); self.setUp()
+                l = self.word_bill({"Informe": [self.DOCX]}, reason)[("state_text", "Informe")]
+                self.assertEqual((l["status"], self.cav(l), l["link"], l["where_to_get_it"]),
+                                 ("link_only", [], self.DOCX["url"], "the link (a Word file)"))
+                self.assertTrue(l["state_note"].startswith(f"not read yet: govbot's extract step marked this bill's text "
+                                                           f"unavailable (reason '{reason}'"), l["state_note"])
+                self.assertIn("reason_per_bill", self.codes(l))
+        self.tearDown(); self.setUp()  # a reason that can be this file's: tried_failed, as for a PDF
+        l = self.word_bill({"Informe": [self.DOCX]}, "download_failed")[("state_text", "Informe")]
+        self.assertEqual((l["status"], self.cav(l)), ("tried_failed", ["download_failed"]))
+        self.tearDown(); self.setUp()  # not marked, not held: extract hasn't saved it (as for any version)
+        l = self.word_bill({"Informe": [self.DOCX]})[("state_text", "Informe")]
+        self.assertEqual((l["status"], self.cav(l), l["where_to_get_it"]),
+                         ("link_only", [], "the link; govbot's extract step hasn't saved this version"))
+
+    def test_a_version_with_a_docx_and_a_pdf_reads_the_pdf(self):
+        got = self.word_bill({"Radicado": [self.DOCX, pdf("https://example.org/PC0595.pdf")]}, held=["Radicado"])
+        l = got[("pdf_text", "Radicado")]
+        self.assertEqual((l["status"], l["read_from"]), ("have", "pdf"))
+        self.assertEqual([x["url"] for x in l["original"]["other_formats"]], [self.DOCX["url"]])
 
     def test_a_version_with_word_and_a_pdf_reads_the_pdf(self):
         got = self.word_bill({"Radicado": [self.DOC, pdf("https://example.org/PC0595.pdf")]}, held=["Radicado"])
