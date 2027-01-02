@@ -45,10 +45,21 @@ runs:
         git clone --depth 20 https://github.com/${{ inputs.scraper-repo }}.git scraper-data
 
         # Check if _data folder exists
+        # A repo never formatted (no last-processed-sha) whose scraper repo has no data yet is a new pair before
+        # its first scrape wrote anything (usa-120 before GovInfo lists the 120th): green, nothing to format.
+        # In a repo that has been formatted, missing data is still an error.
+        no_data() {
+          if [ ! -s "${{ github.workspace }}/.windycivi/last-processed-sha" ]; then
+            echo "ℹ️ $1 yet, and this repo has never been formatted: nothing to format."
+            echo "SCRAPER_NO_DATA=true" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "❌ $1"
+        }
         if [ -d "scraper-data/_data/${{ inputs.state }}" ]; then
           echo "✅ Found scraped data in _data/${{ inputs.state }}"
         else
-          echo "❌ No scraped data found in _data/${{ inputs.state }}"
+          no_data "No scraped data found in _data/${{ inputs.state }}"
           echo "   Available folders:"
           ls -la scraper-data/_data/ 2>/dev/null || echo "   (no _data folder found)"
           exit 1
@@ -75,7 +86,7 @@ runs:
         echo "📋 Files copied: $FILE_COUNT JSON files"
 
         if [ "$FILE_COUNT" -eq 0 ]; then
-          echo "❌ No JSON files found in scrape data"
+          no_data "No JSON files found in scrape data"
           exit 1
         fi
 
@@ -84,49 +95,14 @@ runs:
     - name: Check for new scraper data
       id: check-new-data
       shell: bash
-      run: |
-        set -euo pipefail
-        STATE="${{ inputs.state }}"
-
-        # Get the last commit SHA that touched _data/{state}/ in the scraper repo
-        SCRAPER_DATA_SHA=$(git -C scraper-data log -1 --format="%H" -- "_data/${STATE}/" 2>/dev/null || echo "")
-
-        if [ -z "$SCRAPER_DATA_SHA" ]; then
-          echo "⚠️ Could not determine scraper data SHA, proceeding anyway"
-          echo "data-is-new=true" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-
-        echo "🔍 Scraper data SHA: ${SCRAPER_DATA_SHA:0:8}"
-
-        # When that scrape was committed: stamped as first_seen on every action
-        # and vote this run logs (see actions/format/utils/log_jsonl.py).
-        SCRAPE_COMMITTED_AT=$(git -C scraper-data log -1 --format="%cI" "$SCRAPER_DATA_SHA")
-        echo "OSDF_FIRST_SEEN=${SCRAPE_COMMITTED_AT}" >> "$GITHUB_ENV"
-        echo "🕒 Scrape committed at ${SCRAPE_COMMITTED_AT}"
-
-        # Force update bypasses the staleness check
-        if [ "${{ inputs.force-update }}" = "true" ]; then
-          echo "⚡ Force update — skipping staleness check"
-          echo "SCRAPER_DATA_SHA=${SCRAPER_DATA_SHA}" >> "$GITHUB_ENV"
-          echo "data-is-new=true" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-
-        MARKER_FILE="${{ github.workspace }}/.windycivi/last-processed-sha"
-        LAST_PROCESSED_SHA=$(cat "$MARKER_FILE" 2>/dev/null || echo "")
-
-        if [ -n "$LAST_PROCESSED_SHA" ] && [ "$SCRAPER_DATA_SHA" = "$LAST_PROCESSED_SHA" ]; then
-          echo "ℹ️ Scraper data unchanged (${SCRAPER_DATA_SHA:0:8}) — nothing to format"
-          echo "## 📊 Format Summary for ${STATE}" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "ℹ️ **No new scraper data** — skipped (SHA unchanged)." >> "$GITHUB_STEP_SUMMARY"
-          echo "data-is-new=false" >> "$GITHUB_OUTPUT"
-        else
-          echo "✅ New scraper data (${SCRAPER_DATA_SHA:0:8})"
-          echo "SCRAPER_DATA_SHA=${SCRAPER_DATA_SHA}" >> "$GITHUB_ENV"
-          echo "data-is-new=true" >> "$GITHUB_OUTPUT"
-        fi
+      env:
+        STATE: ${{ inputs.state }}
+        FORCE_UPDATE: ${{ inputs.force-update }}
+        MARKER_FILE: ${{ github.workspace }}/.windycivi/last-processed-sha
+        SCRAPER_DIR: scraper-data
+      # check_new_data.sh: the newest scrape commit vs last-processed-sha; a repo's first load is held while the
+      # scrape is still running (an auto-save), a later auto-save load is formatted and marked partial.
+      run: bash "${{ github.action_path }}/check_new_data.sh"
 
     - name: Ensure jq present
       if: steps.check-new-data.outputs.data-is-new == 'true'

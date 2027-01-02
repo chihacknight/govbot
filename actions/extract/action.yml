@@ -149,13 +149,6 @@ runs:
 
         echo "📄 Extracting text from PDFs and XMLs for ${{ inputs.state }}"
 
-        # Check if the data directory exists in the calling repo (v2.0 structure)
-        if [ ! -d "${{ github.workspace }}/country:us" ]; then
-          echo "❌ Data directory not found: ${{ github.workspace }}/country:us"
-          echo "Make sure the data pipeline has been run first"
-          exit 1
-        fi
-
         # Configure git for periodic commits
         cd "${{ github.workspace }}"
         git config --local user.email "action@github.com"
@@ -176,6 +169,13 @@ runs:
         git pull origin main || {
           echo "⚠️ Pull failed, continuing with current checkout"
         }
+
+        # No bills yet: a new session's repo before its first format (fl-2025, 01-01, went red here and then in the
+        # save step). That's a normal state, not an error: one line, zero counts, and the save step skips. Checked
+        # after the pull, so a format that landed since the checkout is seen.
+        if bash "${{ github.action_path }}/scripts/no_bills.sh"; then
+          exit 0
+        fi
 
         # Change to action directory where main.py and Pipfile are colocated
         ACTION_DIR="${{ github.action_path }}"
@@ -300,7 +300,8 @@ runs:
     - name: Commit Changes (refs/govbot/files, then main)
       # Two-branch mode: the last save, also after a failed or timed-out extraction (always()), so nothing
       # saved since the last 30-minute checkpoint is lost. Pushes `files` first and main only if that worked.
-      if: always() && steps.layout.outputs.layout == 'two_branch'
+      # Not on a repo with no bills (the extract step's no-op): nothing to save, and no country:us/ to add.
+      if: always() && steps.layout.outputs.layout == 'two_branch' && steps.extract.outputs.no-bills != 'true'
       shell: bash
       working-directory: ${{ github.workspace }}
       env:
