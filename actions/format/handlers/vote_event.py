@@ -5,7 +5,8 @@ from utils.file_utils import (
     format_timestamp,
     validate_required_field,
 )
-from utils.log_jsonl import append_votes, vote_event_line
+from utils import set_aside
+from utils.log_jsonl import _find_vote, append_votes, vote_event_line
 from utils.timestamp_tracker import (
     update_latest_timestamp,
     to_dt_obj,
@@ -87,6 +88,9 @@ def file_votes(
     STATE_ABBR: str,
     findings: Optional[list] = None,
     relabelled: Optional[dict] = None,
+    starts: Optional[dict[str, str]] = None,
+    repo_root: Optional[Path] = None,
+    first_seen: Optional[str] = None,
 ) -> dict[str, int]:
     """Write each bill's votes (bill folder -> every line tonight's scrape holds
     for it) with append_votes, once per bill.
@@ -98,6 +102,10 @@ def file_votes(
     (postprocessors/cleanup_placeholders.py tracks it as an orphan). Returns counts
     for the run's summary: votes filed under a bill named differently, and votes
     left with a placeholder because two real bills matched.
+
+    With `starts` (session -> start date, utils/set_aside.py) and `repo_root`, a vote
+    new to a real bill that isn't the bill's (dated before the session's start and
+    before the bill's first action) is set aside instead of logged.
     """
     folders = BillFolders()
     by_target: dict[Path, list] = {}
@@ -115,6 +123,8 @@ def file_votes(
         by_target.setdefault(target, []).extend(lines)
 
     for bill_dir, lines in by_target.items():
+        if starts is not None and repo_root is not None and (bill_dir / "metadata.json").is_file():
+            lines = set_aside.filter_filed(repo_root, bill_dir, lines, starts, first_seen, _find_vote)
         if not (bill_dir / "metadata.json").is_file():
             (bill_dir / "files").mkdir(parents=True, exist_ok=True)
             placeholder_file = bill_dir / "placeholder.json"

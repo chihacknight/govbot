@@ -4,6 +4,7 @@ from pathlib import Path
 from collections.abc import Callable
 from handlers import bill, vote_event, event
 from utils.bill_guards import BillGuards
+from utils.set_aside import new_run, starts_of
 from utils.file_utils import record_error_file
 from utils.timestamp_tracker import write_latest_timestamp_file, LatestTimestamps
 
@@ -99,6 +100,10 @@ def process_and_save(
     pending_votes: dict[Path, list] = {}
     # Guards on tonight's bills (empty fields kept, scraper regressions flagged).
     guards = BillGuards(DATA_NOT_PROCESSED_FOLDER, STATE_ABBR, first_seen)
+    # Session start dates, from the scrape's jurisdiction file (utils/set_aside.py).
+    new_run()
+    jurisdictions = sorted(((f, d) for f, d in data if f.startswith("jurisdiction_")), key=lambda fd: fd[0])
+    starts = starts_of(jurisdictions[0][1] if jurisdictions else None)
     guards.scrape_actions = bill.scrape_action_keys(
         STATE_ABBR,
         [(f, d) for f, d in data if skip_reason(d, SESSION_MAPPING, expected_session) is None],
@@ -156,7 +161,8 @@ def process_and_save(
             event_count += 1
         elif result == "vote_event":
             vote_event_count += 1
-    vote_event.file_votes(pending_votes, STATE_ABBR, findings=guards.vote_keys, relabelled=guards.relabelled)
+    vote_event.file_votes(pending_votes, STATE_ABBR, findings=guards.vote_keys, relabelled=guards.relabelled,
+                          starts=starts, repo_root=DATA_PROCESSED_FOLDER, first_seen=first_seen)
     guards.finish()
     write_latest_timestamp_file(output_folder, latest_timestamps)
     print("\n✅ File processing complete.")

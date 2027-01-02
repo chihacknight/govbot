@@ -37,7 +37,8 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │   │   ├── text_extraction_errors/          # Text extraction failures
 │   │   ├── event_archive/                   # Events waiting for their bill, or naming none
 │   │   ├── event_failed/                    # Tonight's events that found their bill but weren't saved
-│   │   └── orphaned_placeholders_tracking.json
+│   │   ├── orphaned_placeholders_tracking.json
+│   │   └── placeholder_votes_set_aside.jsonl  # Votes dated before their session and bill: not the bill's (only if any)
 │   ├── vote_key_renames.jsonl               # Likely vote-key renames, kept until relabelled (only if any)
 │   ├── relabels/                            # One manifest per one-time vote-key relabel (only if any)
 │   ├── vote_key_returns.jsonl               # Relabelled old keys that came back, kept until settled (only if any)
@@ -741,6 +742,36 @@ Monitors bills that have vote/event data but no bill metadata (data quality issu
 ```
 
 Located in the `.windycivi/errors/` folder alongside other data quality issues and processing errors.
+
+### Votes set aside
+
+```
+.windycivi/errors/placeholder_votes_set_aside.jsonl
+```
+
+A vote dated before its session's start (the scrape's jurisdiction file) and before its bill's first action, or
+on a bill with no actions, isn't the bill's: it's a vote of another bill with the same number. IA's votes scraper
+read the 2026 journals and filed 746 such votes under 2027-2028. Such a vote is kept out of the bill's
+`vote_event_logs.jsonl` and recorded here instead, one line each, append-only (`utils/set_aside.py`):
+
+| Field | |
+|---|---|
+| `bill` | the bill folder, from the repo's root |
+| `route` | `filed` (a vote new to a real bill, tonight), `took_placeholder` (a real bill arrived in a placeholder folder: its lines from earlier nights), `folded` (a placeholder folder folded into the bill spelled differently) |
+| `from` | the placeholder folder (`folded` only) |
+| `reason` | `before_session_and_first_action` or `before_session_no_actions` |
+| `vote_date`, `session_start`, `first_action` | YYYY-MM-DD; `first_action` is null when the bill has none |
+| `night` | the run's `first_seen` stamp |
+| `line` | the vote log line, byte for byte, as a string |
+
+- A vote already set aside for the bill (same `dedupe_key` and substance) isn't recorded again; a corrected
+  version is, once. A vote the bill's log already has is left to the log rules.
+- The check uses what the bill has when the vote is filed. A vote set aside that comes back after its bill gains an
+  earlier action, so that it now passes, is filed as new that night. Its line here stays.
+- A session with no start date sets nothing aside; the run log says so once.
+- Known limit: a wrong vote dated inside the session passes.
+- Surveyed 2027-01-02 on every data repo: 0 of the 98,742 votes on real bills and 0 of usa-119's 157 folded votes
+  fail the rule.
 
 ### Schema
 
