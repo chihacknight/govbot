@@ -18,6 +18,11 @@ replayed. Shape:
                                      "returns": n,
                                      "settled": n} | null
                                     (see open_returns; null: no vote_key_returns.jsonl, or a file couldn't be read),
+                "set_aside": {"sha", "bytes", "lines": n, "runs": [[route, reason, n], ...] (file order; a line
+                              that doesn't read is [null, null, n]), "problems": [[line number, what, position,
+                              hash], ...] (at most 100), "problem_count": n} | {"sha", "bytes", "unchanged": true} (the file the last audit
+                              read, not read again) | null (see read_set_aside; null: no set-aside file, or a read
+                              that failed, named in errors),
                 "errors": ["what couldn't be read: why", ...]}]}
 
     run = {"id", "event", "status", "conclusion", "created_at", "html_url", "started_at", "completed_at",
@@ -36,7 +41,9 @@ replayed. Shape:
 
 Only the scraper repos' public files and run history are read; nothing is written anywhere.
 """
+import base64
 import datetime as dt
+import hashlib
 from collections import Counter, defaultdict
 import functools
 import importlib.util
@@ -396,6 +403,93 @@ def open_returns(returns_text, manifests):
             "settled": len(returns) - sum(len(v) for v in keys.values())}
 
 
+# Votes format set aside as not their bill's (#714, actions/format/utils/set_aside.py): dated before their session's
+# start and before the bill's first action, or the bill has none (IA's 746 votes from the 2026 journals, filed under
+# 2027-2028). One JSON line per vote log line, appended to and never rewritten: "bill", "route" (ROUTES there), "from"
+# (folded only), "reason", "vote_date", "session_start", "first_action", "night" (the scrape commit's time, with its
+# offset; the auditor doesn't use it) and "line" (the log line, byte for byte). At <data repo root>/.windycivi/errors/
+# (confirmed with format fixes, 2027-01-02). A repo without the file has set nothing aside: normal, nothing to say.
+SET_ASIDE_FILE = ".windycivi/errors/placeholder_votes_set_aside.jsonl"
+SET_ASIDE_READ = "set-aside votes"  # how a read of it that failed starts its error line (judge keeps the item)
+SET_ASIDE_ROUTES = ("took_placeholder", "folded", "filed")
+# first_action is null for both no-action reasons; no_action_dates: the bill has actions, none with a usable date
+SET_ASIDE_REASONS = ("before_session_and_first_action", "before_session_no_actions", "before_session_no_action_dates")
+MAX_SET_ASIDE_BYTES = 100 * 2**20  # the contents API's own limit; IA's 746 lines are 8.2 MB (a line holds the vote)
+MAX_SET_ASIDE_PROBLEMS = 100  # lines that don't read, named one by one (all are counted)
+
+
+def set_aside_counts(text):
+    """{"lines", "runs", "problems", "problem_count"} of the set-aside file's text. A line counts when it's a JSON
+    object with "bill" and "line" as strings and a route and reason format writes (SET_ASIDE_ROUTES, _REASONS); any
+    other line is a problem: [its line number in the file (blank lines count for the number, not as lines), what,
+    its position among the lines (from 0), a hash of the line], the first MAX_SET_ASIDE_PROBLEMS of them (all are
+    counted). Lines end at "\n" only, as in _jsonl (a vote may hold U+2028). "runs" counts consecutive lines of one
+    (route, reason) in file order, so the judge can tell the lines added since its last read (the file only grows);
+    the hash tells a known bad line from a new one in a file that shrank."""
+    runs, problems, count, lines = [], [], 0, 0
+    for n, raw in enumerate(text.split("\n"), 1):
+        if not raw.strip():
+            continue
+        lines += 1
+        try:
+            e = json.loads(raw)
+        except (ValueError, RecursionError) as err:
+            e, what = None, f"not JSON ({_cap(str(err), 80)})"
+        else:
+            what = None
+        if what is None and not isinstance(e, dict):
+            what = "not a JSON object"
+        elif what is None:
+            missing = [f for f in ("bill", "line") if not isinstance(e.get(f), str) or not e[f]]
+            if missing:
+                what = f"no {', '.join(missing)}"
+            elif e.get("route") not in SET_ASIDE_ROUTES:
+                what = f"unknown route {_cap(e.get('route'))}"
+            elif e.get("reason") not in SET_ASIDE_REASONS:
+                what = f"unknown reason {_cap(e.get('reason'))}"
+        key = [None, None] if what else [e["route"], e["reason"]]
+        if what:
+            count += 1
+            if len(problems) < MAX_SET_ASIDE_PROBLEMS:
+                problems.append([n, what, lines - 1, hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]])
+        if runs and runs[-1][:2] == key:
+            runs[-1][2] += 1
+        else:
+            runs.append(key + [1])
+    return {"lines": lines, "runs": runs, "problems": problems, "problem_count": count}
+
+
+def _blob_sha(body):
+    """Git's blob sha of the bytes: what the contents API names the file's version by."""
+    return hashlib.sha1(b"blob %d\0" % len(body) + body).hexdigest()
+
+
+def read_set_aside(api, data, seen_sha=None):
+    """The data repo's set-aside file (set_aside_counts, with its blob sha and size), None when it has none (a 404),
+    or {"sha", "bytes", "unchanged": true} when its sha is `seen_sha`, the one the last audit read: 1 call, nothing
+    downloaded. The file only grows, and only on a night format sets a vote aside, so most nights it's that one call.
+    Changed, it's read whole (over MAX_SET_ASIDE_BYTES: a ValueError, not read): the contents answer itself up to
+    1 MB, else 1 more call. The sha kept is the one of the bytes read, so a file that changed between the two calls
+    is read again the next night."""
+    meta = _maybe(api.get, f"repos/{data}/contents/{SET_ASIDE_FILE}")
+    if meta is None:
+        return None
+    if not isinstance(meta, dict) or meta.get("type") != "file" or not isinstance(meta.get("sha"), str):
+        raise ValueError(f"{SET_ASIDE_FILE} isn't a file")
+    size = meta.get("size")
+    if meta["sha"] == seen_sha:
+        return {"sha": seen_sha, "bytes": size, "unchanged": True}
+    if isinstance(size, int) and size > MAX_SET_ASIDE_BYTES:
+        raise ValueError(f"{SET_ASIDE_FILE} is {size:,} bytes (over {MAX_SET_ASIDE_BYTES:,}): not read")
+    if meta.get("encoding") == "base64":
+        body = base64.b64decode(meta.get("content") or "")
+    else:  # over 1 MB the contents answer holds no content
+        body = api.raw_bytes(data, SET_ASIDE_FILE, None, MAX_SET_ASIDE_BYTES)
+    # errors="replace": a line cut mid-letter is a line that isn't JSON, never the whole file unreadable (review #717);
+    # the sha is the original bytes'
+    return {"sha": _blob_sha(body), "bytes": len(body), **set_aside_counts(body.decode("utf-8", errors="replace"))}
+
+
 MAX_FILE_BYTES = 20 * 2**20  # one renames file or manifest; nj-222's renames file is 938 KB, nj-221's ~2 MB
 MAX_REPO_BYTES = 50 * 2**20  # the renames file and every manifest of one repo
 
@@ -536,10 +630,12 @@ def _data_bills_before(api, data, state, session, before, summary_before=None):
     return sum(1 for e in tree["tree"] if e["type"] == "tree")
 
 
-def fetch_repo(api, repo, now, since, known_ids):
-    """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
+def fetch_repo(api, repo, now, since, known_ids, set_aside_sha=None):
+    """One scraper repo (and its data repo). Every read that fails is named in repo['errors']. `set_aside_sha`: the
+    set-aside file's sha the last audit read (judge.set_aside_seen), not downloaded again while it's the same."""
     r = dict(repo, not_created=False, cron_live=None, workflow_state=None, runs=[], warning_history=None,
-             new_bills_seen=None, format_runs=None, vote_key_renames=None, vote_key_returns=None, errors=[])
+             new_bills_seen=None, format_runs=None, vote_key_renames=None, vote_key_returns=None, set_aside=None,
+             errors=[])
     scr, data = repo["scraper"], repo["data"]
 
     def attempt(what, fn):
@@ -630,6 +726,8 @@ def fetch_repo(api, repo, now, since, known_ids):
     if got is not None:
         r["vote_key_returns"], ignored = got
         misnamed(ignored)
+    # No set-aside file (a 404) is normal; a read that failed is named in errors and the repo's item is kept as it was.
+    r["set_aside"] = attempt(SET_ASIDE_READ, lambda: read_set_aside(api, data, set_aside_sha))
     fsince = _iso(now - dt.timedelta(days=3))[:10]
     fruns = attempt("format runs", lambda: api.get_pages(
         f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))
@@ -736,9 +834,11 @@ def find_renames(api, previous, listed):
     return renamed, errors
 
 
-def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, only=None, previous=()):
+def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, only=None, previous=(),
+                set_aside_seen=None):
     """All facts for one audit. `known_ids_by_repo`: run ids already judged (from state.json). `previous`: the
-    scraper repos the last audits checked (judge.previous_repos), to find the ones renamed since."""
+    scraper repos the last audits checked (judge.previous_repos), to find the ones renamed since. `set_aside_seen`:
+    {data repo: the set-aside file's sha the last audit read} (judge.set_aside_seen)."""
     facts = {"now": _iso(now), "jurisdictions_error": None, "repos": [], "renamed": {}, "rename_errors": {}}
     try:
         if jurisdictions_text is None:
@@ -754,7 +854,8 @@ def fetch_facts(api, now, since, known_ids_by_repo, jurisdictions_text=None, onl
     for repo in repos:
         if only and repo["scraper"] not in only:
             continue
-        r = fetch_repo(api, repo, now, since, set(known.get(repo["scraper"], [])))
+        r = fetch_repo(api, repo, now, since, set(known.get(repo["scraper"], [])),
+                       (set_aside_seen or {}).get(repo["data"]))
         if (repo.get("patch") or {}).get("stage") in patch_fetched():
             r["patch_facts"] = fetch_patch(api, repo)
         facts["repos"].append(r)

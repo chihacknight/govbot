@@ -15,6 +15,21 @@ def _list(names):
 NOT_CHECKED = "not checked (jurisdictions.yml unreadable)"
 
 
+def _set_aside_text(s):
+    """One data repo's set-aside votes: tonight's new lines, then all, each per route/reason."""
+    def per(counts):
+        return ", ".join(f"{n:,} {x}" for x, n in counts.items())
+    n_new, n_all = sum(s["new"].values()), sum(s["total"].values())
+    text = f"{s['name']}: " + (f"{n_new:,} new ({per(s['new'])}), " if n_new else "none new, ")
+    text += f"{n_all:,} in all" + (f" ({per(s['total'])})" if s["total"] and s["total"] != s["new"] else "")
+    if s.get("new_problems"):
+        text += f", {s['new_problems']:,} new that don't read (Needs you)"
+    if s.get("known_problems"):
+        since = f" (known since {s['known_since']})" if s.get("known_since") else " (known)"
+        text += f", {s['known_problems']:,} line{'' if s['known_problems'] == 1 else 's'} that don't read{since}"
+    return text + (f"; {s['note']}" if s.get("note") else "")
+
+
 def daily_log(rep):
     """Every section whose input failed says "not checked", never a quiet result."""
     jur = rep["jurisdictions_error"]
@@ -126,6 +141,9 @@ def daily_log(rep):
     if jur:
         bills = [NOT_CHECKED]
     out.append("**New bills (recorded by format):** " + ("; ".join(bills) if bills else "nothing to report"))
+    if rep.get("set_aside") and not jur:
+        out.append("**Votes set aside by format** (not their bill's: dated before the session's start and the bill's "
+                   "first action, or it has none): " + "; ".join(_set_aside_text(s) for s in rep["set_aside"]) + ".")
 
     unread = (f" Not checked (run or job history unreadable): {_list(rep['proxy_not_checked'])}."
               if rep["proxy_not_checked"] else "")

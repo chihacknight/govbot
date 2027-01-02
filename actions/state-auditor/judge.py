@@ -24,8 +24,8 @@ from collections import Counter, defaultdict
 
 import cause as cause_mod
 import settings as settings_mod
-from fetch import (RELABELS_DIR, RENAMES_FILE, RENAMES_READ, RETURNS_FILE, RETURNS_READ, _cap as _code,
-                   patch_fetched)
+from fetch import (RELABELS_DIR, RENAMES_FILE, RENAMES_READ, RETURNS_FILE, RETURNS_READ, SET_ASIDE_FILE,
+                   SET_ASIDE_READ, SET_ASIDE_REASONS, SET_ASIDE_ROUTES, _cap as _code, patch_fetched)
 
 LIMIT_LINE = ("Limit: these checks catch what *we* lose (runs, updates, bills), not what the OpenStates "
               "scraper never collects. A quiet line means \"no problem this auditor can detect\", never \"verified\".")
@@ -443,6 +443,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
               "renamed": [],
               # Patched scrapers (our fix, until upstream releases it) and the ones staying local: the weekly section.
               "patched": [], "local": []}
+    # Votes format set aside as not their bill's (#714): one entry per data repo that has the file.
+    report["set_aside"] = []
 
     repos = facts.get("repos") or []
     jur_error = facts.get("jurisdictions_error")
@@ -828,6 +830,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
     _vote_key_renames(repos, items, unreadable, candidate, report)
     _vote_key_returns(repos, items, unreadable, candidate, report)
+    prev_set_aside = state.get("set_aside") or {}
+    set_aside = prev_set_aside if jur_error else _set_aside(repos, items, unreadable, candidate, report, prev_set_aside)
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
@@ -1020,6 +1024,8 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
         new_state["weekly_at"] = weekly_at
     if backups:
         new_state["backup_days"] = backups
+    if set_aside:
+        new_state["set_aside"] = dict(sorted(set_aside.items()))
     # The list this run checked. Unreadable jurisdictions.yml: the last list, kept; with none saved yet, no
     # list at all, so the next run saves one instead of naming every repo as added (review #467, 2).
     kept_list = prev_listed if jur_error else listed
@@ -1218,6 +1224,102 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
             candidate(keys[1], repo=key, name=name, kind="vote_key_person", since=since, count=p,
                       what=f"{name}: {_plural(p, 'likely vote-key rename')} for a person to decide ({why}){done}",
                       evidence=evidence, check=f"in {r['data']}, {decide}")
+
+
+def set_aside_seen(state):
+    """{data repo: the set-aside file's sha the last audit read}: fetch doesn't download it again while it's the same."""
+    return {d: e["sha"] for d, e in ((state or {}).get("set_aside") or {}).items()
+            if isinstance(e, dict) and isinstance(e.get("sha"), str)}
+
+
+def _set_aside(repos, items, unreadable, candidate, report, prev):
+    """The daily-log entry for each data repo with a set-aside file (fetch.read_set_aside): the lines added since the
+    last audit read it, and all its lines, per (route, reason). The file only grows, so the new lines are the ones
+    past the count read last (a file with fewer lines than that is said, and none counted as new). Needs you only for
+    NEW lines (past the last count; in a file that shrank, a bad line not known before) that don't read as format
+    writes them, or name a route or reason it doesn't: `set_aside_votes:`, one item per repo, naming those lines; it
+    clears at the next audit without new ones. Bad lines from before are "known since <day>" in the daily log (their
+    line numbers, hashes and first day in state.json). A file unchanged since the last read is its saved counts,
+    nothing new. A read that failed keeps the item and the saved counts as they were. Returns {data repo: what
+    state.json keeps}."""
+    out = {}
+    for r in repos:
+        key, name, data = r["scraper"], r["name"], r["data"]
+        k = f"set_aside_votes:{key}"
+        old = prev.get(data) if isinstance(prev.get(data), dict) else None
+        failed = any(e.startswith(SET_ASIDE_READ) for e in r.get("errors") or [])  # named in "Couldn't read"
+        sa = r.get("set_aside")
+        if key in unreadable or failed or (sa and sa.get("unchanged") and not old):
+            if sa and sa.get("unchanged") and not old and not failed and key not in unreadable:
+                report["unreadable"].append(f"{name}: {SET_ASIDE_READ}: {SET_ASIDE_FILE} wasn't read (the same as a "
+                                            f"read this state.json doesn't hold)")
+            if old:
+                out[data] = old
+            if k in items:
+                candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
+            continue
+        if sa is None:  # no file: nothing set aside, nothing to say; one that was there and went is said once
+            if old:
+                report["set_aside"].append({"name": name, "data": data, "new": {}, "total": {}, "lines": 0,
+                                            "new_problems": 0, "known_problems": 0, "known_since": None,
+                                            "note": f"{SET_ASIDE_FILE} is gone (it had {old['lines']:,} lines, and "
+                                                    f"format only appends to it)"})
+            continue
+        new, note, new_bad = Counter(), None, []
+        if sa.get("unchanged"):
+            entry, n_new_bad = old, 0
+        else:
+            total, seen, pos = Counter(), old["lines"] if old else 0, 0
+            shrank = old is not None and sa["lines"] < seen
+            if shrank:
+                note = (f"it has fewer lines than the last read ({sa['lines']:,}, was {seen:,}), though format only "
+                        f"appends to it: none counted as new")
+            n_new_bad = 0
+            for route, reason, n in sa.get("runs") or []:
+                past = 0 if shrank else max(0, pos + n - max(pos, seen))  # of these n, the ones past the last count
+                if route is not None:
+                    total[f"{route}/{reason}"] += n
+                    new[f"{route}/{reason}"] += past
+                else:
+                    n_new_bad += past
+                pos += n
+            known_before = {h: since for _, _, h, since in (old or {}).get("known") or []}
+            problems = sa.get("problems") or []
+            if shrank:  # rewritten shorter: a bad line is new only when it isn't one known before
+                new_bad = [x for x in problems if x[3] not in known_before]
+                n_new_bad = len(new_bad)
+            else:
+                new_bad = [x for x in problems if x[2] >= seen]
+            fresh = {x[3] for x in new_bad}
+            entry = {"sha": sa["sha"], "lines": sa["lines"], "total": dict(sorted(total.items())),
+                     "problem_count": sa.get("problem_count") or 0,
+                     # every bad line (up to fetch's 100): its line number, what, hash and the audit day first seen
+                     "known": [[n, what, h, report["day"] if h in fresh else known_before.get(h, report["day"])]
+                               for n, what, _, h in problems]}
+        out[data] = entry
+        known_days = [since for _, _, h, since in entry.get("known") or [] if h not in {x[3] for x in new_bad}]
+        report["set_aside"].append({"name": name, "data": data, "new": {x: n for x, n in sorted(new.items()) if n},
+                                    "total": entry["total"], "lines": entry["lines"], "new_problems": n_new_bad,
+                                    "known_problems": max(0, entry["problem_count"] - n_new_bad),
+                                    "known_since": min(known_days) if known_days else None, "note": note})
+        # Needs you only for bad lines new this audit: an old one stays in the file (nobody edits a data file), so an
+        # item for it could never clear; it's "known" in the daily log instead (Needs-you is only what needs fixing now)
+        if n_new_bad:
+            shown = new_bad[:5]  # named; the rest counted
+            more = f"; and {n_new_bad - len(shown):,} more" if n_new_bad > len(shown) else ""
+            where = f"#L{shown[0][0]}" if shown else ""
+            candidate(k, repo=key, name=name, kind="set_aside_votes", since=report["now"], count=n_new_bad,
+                      what=f"{name}: {_plural(n_new_bad, 'new line')} of {data}'s {SET_ASIDE_FILE} "
+                           f"{'does' if n_new_bad == 1 else 'do'}n't read as format writes "
+                           f"{'it' if n_new_bad == 1 else 'them'}"
+                           + (": " + "; ".join(f"line {n}: {what}" for n, what, _, _ in shown) if shown else "") + more,
+                      evidence=f"https://github.com/{data}/blob/HEAD/{SET_ASIDE_FILE}{where}",
+                      check=f"each named line: format (#714) writes one JSON object per set-aside vote, with `bill`, "
+                            f"`line`, a route ({', '.join(SET_ASIDE_ROUTES)}) and a reason "
+                            f"({', '.join(SET_ASIDE_REASONS)}). A cut-off line is a write that was interrupted; a new "
+                            f"route or reason means format changed and the auditor needs it too. It clears at the next "
+                            f"audit with no new such line; the line stays in the daily log as known")
+    return out
 
 
 # A return's vote (format: against the new key's newest line) in plain words, in this order
