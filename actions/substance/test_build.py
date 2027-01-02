@@ -478,6 +478,43 @@ class AnyRepo(RepoCase):
         fn = [l for l in self.lines("tx", TX_CHECKED, "HB1") if l["source"] == "fiscal_note"]
         self.assertEqual([l["where_to_get_it"] for l in fn], ["https://example.org/fn?bill={bill}"])
 
+    def test_a_document_no_rule_matches_is_flagged_with_its_bills(self):
+        """With settings, a document whose note no document rule matches has no line, and its source can say
+        none_for_this_bill: check.py flags it by note, naming the bills. A rule that skips is a match; a state
+        with no settings isn't flagged (its documents make its status lines 'unsure'); versions always get a line."""
+        made_up(self.repo, "tx", TX_CHECKED, "HB1", documents=("Fiscal Note (Introduced)", "Bill Stage Summary", "Bill Stage Summary"))
+        made_up(self.repo, "tx", TX_CHECKED, "HB2", documents=("Bill Stage Summary",),
+                versions=["Introduced", "Some Stage Nobody Named"])
+        made_up(self.repo, "tx", TX_CHECKED, "HB3", documents=("Analysis (Introduced)",))
+        made_up(self.repo, "tx", TX_CHECKED, "AM1030246", documents=("AM1030246",))  # IL's appointments: one shape
+        made_up(self.repo, "tx", TX_CHECKED, "AM1030332", documents=("AM1030332",))
+        made_up(self.repo, "fl", "2025", "HB1", documents=("Anything",))
+        commit_all(self.repo)
+        r = self.build("tx")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # a flag, not a failure
+        c = json.load(open(f"{self.out}/tx.checks.json"))
+        self.assertTrue(c["ok"])
+        self.assertEqual(c["documents_no_rule"], {"AM#": {"count": 2, "notes": ["AM1030246", "AM1030332"], "bills": 2,
+                                                          "first": ["AM1030246", "AM1030332"]},
+                                                  "Bill Stage Summary": {"count": 3, "notes": ["Bill Stage Summary"], "bills": 2, "first": ["HB1", "HB2"]}})
+        self.assertIn("tx: 3 documents with the note 'Bill Stage Summary' in 2 bills (e.g. HB1, HB2) match no document "
+                      "rule in states.json: they have no line", c["flags"])
+        self.assertIn("tx: 2 documents with the note 'AM1030246' and 1 more like it in 2 bills (e.g. AM1030246, AM1030332) "
+                      "match no document rule in states.json: they have no line", c["flags"])
+        self.assertIn("FLAG: tx: 3 documents with the note 'Bill Stage Summary'", r.stdout)
+        hb2 = self.lines("tx", TX_CHECKED, "HB2")
+        self.assertEqual(len([l for l in hb2 if l["source"] in ("state_text", "pdf_text") and l["version"]]), 2)
+        skip = {"document_sources": [{"match": "^Bill Stage", "skip": True}]}
+        import check
+        self.assertEqual(check.documents_no_rule(skip, f"{self.repo}/country:us/state:tx/sessions/{TX_CHECKED}/bills",
+                                                 ["HB1", "HB2", "HB3"]),
+                         {"Analysis (Introduced)": {"count": 1, "notes": ["Analysis (Introduced)"], "bills": ["HB3"]},
+                          "Fiscal Note (Introduced)": {"count": 1, "notes": ["Fiscal Note (Introduced)"], "bills": ["HB1"]}})
+        self.assertEqual(check.documents_no_rule({}, f"{self.repo}/country:us/state:tx/sessions/{TX_CHECKED}/bills", ["HB1"]), {})
+        r = self.build("fl", out=f"{self.tmp.name}/fl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.load(open(f"{self.tmp.name}/fl/fl.checks.json"))["documents_no_rule"], {})
+
     def test_a_session_other_than_the_one_checked(self):
         make_bill(self.repo, "tx", "891", "HB1")
         commit_all(self.repo)

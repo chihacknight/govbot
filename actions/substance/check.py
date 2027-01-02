@@ -27,7 +27,12 @@ What is checked:
 - an abstract whose note no setting names (stats.json abstracts_unmapped) is flagged: it has no line;
 - a source_map.csv text the lines print with a literal '{' or '}' (stats.json printed_braces: an unfilled
   placeholder such as {bill}) is flagged. test_build.py refuses one in CI; a run only flags it, since the data
-  is right and only the pointer is poor.
+  is right and only the pointer is poor;
+- with settings, a document whose note matches no document rule (states.json document_sources; a rule that skips
+  is a match) is flagged, by note (digits ignored, so IL's 'AM1030246', 'AM1030332' ... are one), with its bills:
+  it has no line, so its source can say none_for_this_bill while the document is there (a new kind of document mid-session). A flag, not a failure: every line written is still
+  right, and stopping extract would hold back every other bill's lines. Versions need no such check: one no
+  rule names is read as the bill's text, so it always has a line.
 
 usage: python3 check.py <st> --repo <data repo> --out <dir> [--rehash-sample N]
        (run with the venv that has jsonschema; exits 1 when a check fails)
@@ -247,6 +252,15 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
     for x in (stats or {}).get("printed_braces") or []:
         flags.append(f"{st} {x['source']}: the source map's {x['field']} prints a literal brace (the builder fills no "
                      f"placeholders): {x['text'][:120]!r}")
+    no_rule = documents_no_rule(cfg, f"{repo}/{rel_base}", sorted(on_disk))
+    for shape, e in list(no_rule.items())[:NO_RULE_FLAGS]:
+        notes = repr(e["notes"][0]) + (f" and {len(e['notes']) - 1} more like it" if len(e["notes"]) > 1 else "")
+        flags.append(f"{st}: {e['count']} document{'s' if e['count'] != 1 else ''} with the note {notes} in "
+                     f"{len(e['bills'])} bill{'s' if len(e['bills']) != 1 else ''} (e.g. {', '.join(e['bills'][:3])}) "
+                     f"match no document rule in states.json: they have no line")
+    if len(no_rule) > NO_RULE_FLAGS:
+        flags.append(f"{st}: {len(no_rule) - NO_RULE_FLAGS} more document notes match no document rule "
+                     f"(see documents_no_rule)")
     n_problems = sum(len(x) for x in problems.values())
     return {
         "state": st, "session": sess,
@@ -268,8 +282,39 @@ def run(st, repo, out, built=None, rehash_sample=None, session=None, files_root=
                                       "examples": sorted(r["bills"])[:5]} for r in reps[:50]],
                            "expected": [{"pattern": p, **e} for p, e in expected.items()]},
         "tried_failed_reasons": {s: dict(c.most_common()) for s, c in sorted(tf_reasons.items())},
+        "documents_no_rule": {shape: {"count": e["count"], "notes": e["notes"][:5], "bills": len(e["bills"]),
+                                      "first": e["bills"][:20]} for shape, e in no_rule.items()},
         "flags": flags,
     }
+
+
+NO_RULE_FLAGS = 5  # notes flagged one by one; the rest in one flag, all of them in documents_no_rule
+
+
+def documents_no_rule(cfg, bills_dir, bills):
+    """{the note with its digits as '#': {count, notes, bills}} of the documents in these bills' metadata.json whose
+    note matches no document rule, most documents first; {} for a state with no settings (its documents make its
+    status lines 'unsure'). Matched as build.py matches them (first_match: re.search on the note)."""
+    if not cfg:
+        return {}
+    rules = cfg.get("document_sources", [])
+    found = collections.defaultdict(lambda: {"count": 0, "notes": [], "bills": []})
+    for b in bills:
+        p = f"{bills_dir}/{b}/metadata.json"
+        if not os.path.exists(p):
+            continue
+        with open(p, encoding="utf-8") as f:
+            docs = json.load(f).get("documents") or []
+        for d in docs:
+            note = d.get("note", "")
+            if not any(re.search(r["match"], note or "") for r in rules):
+                e = found[re.sub(r"\d+", "#", note)]
+                e["count"] += 1
+                if note not in e["notes"]:
+                    e["notes"].append(note)
+                if b not in e["bills"]:
+                    e["bills"].append(b)
+    return dict(sorted(found.items(), key=lambda x: (-x[1]["count"], x[0])))
 
 
 def summary(r):
