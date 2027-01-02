@@ -3528,12 +3528,49 @@ class FormatRed(unittest.TestCase):
         r = fetch.fetch_repo(api("failure"), repo("OH", []), NOW, "2026-12-09T00:00:00Z", {1})
         self.assertEqual((r["extract_run"]["id"], r["extract_error"]), (90, {"run": 90, **NO_BILLS_ERR}))
         self.assertEqual([c for c in calls if "extract" in c or "/runs/90/" in c or "check-runs" in c],
-                         ["repos/data/oh/actions/workflows/extract-text.yml/runs?status=completed&per_page=1",
+                         ["repos/data/oh/actions/workflows/extract-text.yml/runs?status=completed&per_page=10",
                           "repos/data/oh/actions/runs/90/jobs", "repos/data/oh/check-runs/91/annotations"])
         calls.clear()
         r = fetch.fetch_repo(api("success"), repo("OH", []), NOW, "2026-12-09T00:00:00Z", {1})
         self.assertEqual((r["extract_run"]["conclusion"], r["extract_error"]), ("success", None))
         self.assertEqual(len([c for c in calls if "extract" in c or "jobs" in c or "check-runs" in c]), 1)
+
+    def test_no_bills_kept_past_a_newer_skipped_or_cancelled_extract_run(self):
+        import fetch
+
+        def api(newer):
+            class Api:
+                def get(self, path):
+                    if "extract-text.yml/runs" in path:
+                        return {"workflow_runs": [
+                            {"id": 92, "created_at": "2026-12-11T07:00:00Z", "conclusion": newer,
+                             "html_url": "https://example/extract/92"},
+                            {"id": 90, "created_at": "2026-12-10T07:00:00Z", "conclusion": "failure",
+                             "html_url": "https://example/extract/90"}]}
+                    if path.endswith("/runs/90/jobs"):
+                        return {"jobs": [{"id": 91, "conclusion": "failure"}]}
+                    if path.endswith("/check-runs/91/annotations"):
+                        return [{"annotation_level": "failure", **NO_BILLS_ERR}]
+                    raise fetch.ApiError(404, "Not Found")
+
+                def get_pages(self, path, key, max_pages=5):
+                    return []
+
+                def raw(self, repo, path, ref=None, max_bytes=None):
+                    raise fetch.ApiError(404, "Not Found")
+            return Api()
+        runs = [frun(1, "2026-12-10T06:00:00Z", "success")]
+        base = repo("OH", daily(1, 4, lambda _: fresh()), format_runs=runs)
+        s, rep = self.night(dict(base, **self.extract(err=NO_BILLS_ERR, i=90)), 10)
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["no_bills"])
+        for newer in ("skipped", "cancelled"):
+            r = fetch.fetch_repo(api(newer), repo("OH", []), NOW, "2026-12-09T00:00:00Z", {1})
+            self.assertEqual((r["extract_run"]["id"], r["extract_error"]), (90, {"run": 90, **NO_BILLS_ERR}), newer)
+            ex = {k: r[k] for k in ("extract_run", "extract_error")}
+            s2, rep2 = self.night(dict(base, **ex), 11, s)
+            self.assertEqual((list(s2["items"]), rep2["cleared_today"], rep2["new_items"]),
+                             (["no_bills:org/oh-scraper"], [], []), newer)
+            self.assertEqual(s2["items"]["no_bills:org/oh-scraper"]["evidence"], "https://example/extract/90")
 
     def test_an_annotation_is_capped_and_inert(self):
         long = "`@someone` [x](https://example) " + "y" * 200
