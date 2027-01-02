@@ -884,18 +884,25 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
 
     # 6. One line per source: the evidence lines, or a status line saying why there are none.
     out = []
-    kinds = set(md.get("classification") or [])
+    kinds = md.get("classification") or []
+    kinds = {kinds} if isinstance(kinds, str) else set(kinds)  # OpenStates gives a list; a lone string is one type
+    ruled = set()  # sources a none_for_bill_types rule decided: unsorted_fields leaves them as the rule says
     for s in SOURCES:
         rule = NONE_FOR_TYPES.get(s)
         if have_src[s]:
             out.extend(have_src[s])
         elif rule and kinds & set(rule["classification"]):
             # The state publishes none for this type of bill (states.json none_for_bill_types): not "not collected",
-            # which would send a reader to look for it. Said with the map's coverage, like any status line.
+            # which would send a reader to look for it. Said with the map's coverage, like any status line. It comes
+            # before the text sources' own branches below, so a rule should never name state_text or pdf_text.
             l = status_line(bill_key, s, rows[s], looked=s in looked)
             l["status"], l["where_to_get_it"] = "none_for_this_bill", None
-            l["state_note"] = f"{rule['note'].strip()} {l['state_note']}" if l["state_note"] else rule["note"].strip()
+            note = rule["note"].strip()
+            if not note.endswith((".", "!", "?")):
+                note += "."
+            l["state_note"] = f"{note} {l['state_note']}" if l["state_note"] else note
             out.append(l)
+            ruled.add(s)
         elif s == "pdf_text" and not unread_versions and any(l["status"] == "have" for l in have_src["state_text"]):
             out.append(line(bill_key, s, rows[s], id=f"{s}:status", status="not_needed",
                             state_note="Each version's text was read from a machine-readable copy (see the state_text lines); the PDF links are in their original.other_formats."))
@@ -917,13 +924,15 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         else:
             out.append(status_line(bill_key, s, rows[s], looked=s in looked))
     if not cfg:
-        unsorted_fields(md, out)
+        unsorted_fields(md, out, ruled)
     return out
 
 
-def unsorted_fields(md, out):
+def unsorted_fields(md, out, ruled=()):
     """No settings: a status line saying the bill has none of a source, or that govbot doesn't collect it, is
-    false when a field the builder doesn't read without settings is filled and could hold it. Unsure instead."""
+    false when a field the builder doesn't read without settings is filled and could hold it. Unsure instead.
+    Except a source in ruled: a none_for_bill_types rule says the state publishes none for this type of bill, so
+    a filled field can't be it (an IA resolution's fiscal note is no EXPLANATION)."""
     why = collections.defaultdict(list)
     for fname, srcs in sessions.UNSORTED_FIELDS.items():
         val = md.get(fname) or []
@@ -935,7 +944,8 @@ def unsorted_fields(md, out):
             why[src].append(f"the bill's '{fname}' field has {len(val)} entr{'y' if len(val) == 1 else 'ies'}"
                             + (f" ({eg})" if eg else ""))
     for l in out:
-        if l["id"] == f"{l['source']}:status" and l["source"] in why and l["status"] in ("none_for_this_bill", "not_collected"):
+        if (l["id"] == f"{l['source']}:status" and l["source"] in why and l["source"] not in ruled
+                and l["status"] in ("none_for_this_bill", "not_collected")):
             l["status"] = "unsure"
             l["state_note"] = ("; ".join(why[l["source"]]) + ". With no settings for this state they weren't sorted "
                                "into sources, so this may be among them.")
@@ -954,7 +964,7 @@ def main():
     try:
         NONE_FOR_TYPES.update({r["source"]: r for r in sessions.none_for_bill_types(st)})
     except ValueError as e:
-        sys.exit(f"{st}: {e}")
+        sys.exit(str(e))  # it names states.json and the state
     unknown = sorted(set(NONE_FOR_TYPES) - set(SOURCES))
     if unknown:
         sys.exit(f"{st}: states.json none_for_bill_types names a source that isn't one: {', '.join(unknown)}")

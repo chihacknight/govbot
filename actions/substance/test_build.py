@@ -253,7 +253,7 @@ class AnyRepo(RepoCase):
         self.assertEqual(sessions.settings_from(states, "ia"), {})  # still no settings: fields read by their names
         self.assertEqual(sessions.none_for_bill_types_from(states, "ia"), [rule])
         kinds = {"HR1": ["resolution"], "SCR101": ["concurrent resolution"], "HJR1": ["joint resolution"], "HF1": ["bill"],
-                 "HR2": ["resolution"]}
+                 "HR2": ["resolution"], "HR3": ["resolution"], "HR4": "resolution"}
         for b, k in kinds.items():
             make_bill(self.repo, "ia", "2025-2026", b)
             d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/{b}"
@@ -261,9 +261,11 @@ class AnyRepo(RepoCase):
             md["classification"] = k
             if b == "HR2":  # a resolution that does have a summary keeps it
                 md["abstracts"] = [{"abstract": "Honors someone.", "note": ""}]
+            if b == "HR3":  # review of #709, 2: with no settings, a filled documents field made it "unsure"
+                md["documents"] = [{"note": "Fiscal note 01/10/2027", "links": [{"url": "https://example.org/f.pdf"}]}]
             write(f"{d}/metadata.json", json.dumps(md))
         commit_all(self.repo)
-        r = self.build("ia")
+        r = self.build_with_states("ia", {"ia": {}})  # no rule, whatever the real states.json says (review of #709, 1)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         before = {b: self.lines("ia", "2025-2026", b) for b in kinds}
         shutil.rmtree(self.out)
@@ -271,13 +273,14 @@ class AnyRepo(RepoCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         after = {b: self.lines("ia", "2025-2026", b) for b in kinds}
         summary = lambda ls: [l for l in ls if l["source"] == "state_summary"]
-        for b in ("HR1", "SCR101"):
+        for b in ("HR1", "SCR101", "HR3", "HR4"):  # HR4's classification is a lone string
             (l,) = summary(after[b])
             self.assertEqual((l["status"], l["where_to_get_it"]), ("none_for_this_bill", None))
             self.assertTrue(l["state_note"].startswith(rule["note"] + " Published for: every bill but"), l["state_note"])
             (was,) = summary(before[b])
-            self.assertEqual(was["status"], "not_collected")
-            self.assertIn("EXPLANATION", was["where_to_get_it"])
+            self.assertEqual(was["status"], "unsure" if b == "HR3" else "not_collected")
+            if b != "HR3":
+                self.assertIn("EXPLANATION", was["where_to_get_it"])
             # every other line is the same as with no rule
             self.assertEqual([x for x in after[b] if x["source"] != "state_summary"],
                              [x for x in before[b] if x["source"] != "state_summary"])
@@ -307,7 +310,24 @@ class AnyRepo(RepoCase):
         self.assertIn("names a source that isn't one: summary", r.stderr)
         r = self.build_with_states("ia", {"ia": {"none_for_bill_types": [{**two, "classification": "resolution"}]}})
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("ia: states.json ia: a none_for_bill_types rule is", r.stderr)
+        self.assertIn("states.json ia: a none_for_bill_types rule is", r.stderr)
+        self.assertNotIn("ia: states.json ia:", r.stderr)
+
+    def test_every_none_for_bill_types_rule_in_states_json_builds(self):
+        # review of #709, 1: a bad rule in the real file would stop the builder (and extract) every night
+        states = json.load(open(f"{HERE}/states.json"))
+        ruled = [st for st in states if not st.startswith("_") and states[st].get("none_for_bill_types")]
+        for st in states:
+            if not st.startswith("_"):
+                sessions.none_for_bill_types_from(states, st)  # raises on a rule it can't read
+        for st in ruled:
+            make_bill(self.repo, st, "2025-2026", "HR1")
+        if not ruled:
+            return
+        commit_all(self.repo)
+        for st in ruled:
+            r = self.build(st)
+            self.assertEqual(r.returncode, 0, st + ": " + r.stdout + r.stderr)
 
     def test_summary_label_with_note_keeps_the_label_and_adds_the_note(self):
         """Sartaj's #634 nit: usa's summary was labelled only by its note, the version's stage ("Introduced in
