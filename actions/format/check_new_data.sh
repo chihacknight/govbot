@@ -68,15 +68,18 @@ at_edge() {
 # refused nights that change only .windycivi/, vi-36's quiet nights). Fetch 200 more commits and look again; still
 # the edge (a repo quiet for 220+ commits, which is small), fetch the whole history once. If a fetch fails we can't
 # tell which scrape this data is from: treated as partial below (shallow-edge).
+# Every fetch here is --filter=blob:none (the clone becomes a partial clone): these looks need only commits and
+# trees, and the data was copied out of the clone in the clone step, so no old blob is ever read (a quiet
+# usa-119-scraper's whole history is ~3.6 GB of blobs).
 EDGE=no
 data_sha() { git -C "$SCRAPER_DIR" log -1 --format="%H" -- "_data/${STATE}/" 2>/dev/null || echo "$SCRAPER_DATA_SHA"; }
 if at_edge "$SCRAPER_DATA_SHA"; then
   echo "🔍 ${SCRAPER_DATA_SHA:0:8} is at the clone's shallow edge: fetching 200 more commits to find the last one that touched _data/${STATE}/"
-  if git -C "$SCRAPER_DIR" fetch -q --deepen=200 origin 2>/dev/null; then
+  if git -C "$SCRAPER_DIR" fetch -q --filter=blob:none --deepen=200 origin 2>/dev/null; then
     SCRAPER_DATA_SHA=$(data_sha)
     if at_edge "$SCRAPER_DATA_SHA"; then
       echo "🔍 Still at the edge after 200 more: fetching the whole history"
-      if git -C "$SCRAPER_DIR" fetch -q --unshallow origin 2>/dev/null; then
+      if git -C "$SCRAPER_DIR" fetch -q --filter=blob:none --unshallow origin 2>/dev/null; then
         SCRAPER_DATA_SHA=$(data_sha)
       else
         echo "⚠️ Couldn't fetch the whole scraper history"
@@ -133,7 +136,7 @@ waiting_since() {
       return 0
     fi
     echo "🔍 Fetching the last $(( HOLD_HOURS + 2 )) h of scraper history, to see how long the first load has waited"
-    if ! git -C "$SCRAPER_DIR" fetch -q --shallow-since="$(( HOLD_HOURS + 2 )) hours ago" origin 2>/dev/null; then
+    if ! git -C "$SCRAPER_DIR" fetch -q --filter=blob:none --shallow-since="$(( HOLD_HOURS + 2 )) hours ago" origin 2>/dev/null; then
       echo "⚠️ Couldn't fetch older scraper history: the wait below counts only what the clone holds, and may be under-counted"
       return 0
     fi

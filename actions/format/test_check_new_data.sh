@@ -214,13 +214,24 @@ expect "  and a later load goes ahead marked partial" "$RC $GO $(has "$GE" "SCRA
 
 echo "still at the edge after 200 more (a repo quiet for 230 commits): fetches the whole history once"
 S="$TMP/scenG"; newrepo "$S"
+dc "$S" $((NOWR - 310 * H)) "$FINAL" a.json >/dev/null  # an older a.json: a blob only the history holds
 GD=$(dc "$S" $((NOWR - 300 * H)) "$FINAL" a.json)
 quiet "$S" 230 $((NOWR - 230 * H))
+git -C "$S" config uploadpack.allowFilter true  # as GitHub: the blob filter is honoured
 git clone -q --depth 20 "file://$S" "$TMP/scenG-clone" 2>/dev/null; S="$TMP/scenG-clone"
 run "$GD"
 expect "finds the real data commit: unchanged (not a nightly partial re-format)" \
   "$RC $GO $(has "$OUT" "fetching the whole history") $(has "$OUT" "Scraper data SHA: ${GD:0:8}")" "0 data-is-new=false yes yes"
 expect "the clone is whole now" "$(git -C "$S" rev-parse --is-shallow-repository)" false
+expect "and a partial clone: the old a.json wasn't fetched (listed as missing, without fetching it)" \
+  "$(git -C "$S" config remote.origin.promisor) $(git -C "$S" rev-list --objects --missing=print "$GD~1" | grep -c '^?')" "true 1"
+
+echo "the deepen works, the whole-history fetch fails: partial (shallow-edge), like a failed deepen"
+UP="$TMP/upload-pack-once"; printf '#!/bin/sh\n[ -e "%s.used" ] && exit 1\ntouch "%s.used"\nexec git-upload-pack "$@"\n' "$UP" "$UP" > "$UP"; chmod +x "$UP"
+rm -rf "$S"; git clone -q --depth 20 "file://$TMP/scenG" "$S" 2>/dev/null; git -C "$S" config remote.origin.uploadpack "$UP"
+run "$GD"
+expect "one fetch, then the failure said, then partial" \
+  "$RC $GO $(has "$OUT" "Couldn't fetch the whole scraper history") $(has "$GE" "SCRAPE_WHY=shallow-edge")" "0 data-is-new=true yes yes"
 
 echo "a first load at the edge, 48 h or more old, the fetch failing: red, and the advice is force-update, not a scrape"
 S="$TMP/scenH"; newrepo "$S"
