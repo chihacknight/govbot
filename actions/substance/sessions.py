@@ -14,11 +14,41 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Keys in a state's entry that are extract's, not the builder's: a rebuild token alone is no settings.
 EXTRACT_KEYS = ("rebuild",)
+# Keys that say what the state publishes, like source_map.csv, not how its fields are sorted: alone they are no
+# settings either (the state's fields are still read by their names), and they apply with settings or without.
+MAP_KEYS = ("none_for_bill_types",)
 
 
 def settings_from(states, st):
-    """The state's settings in a states.json's contents, without extract's keys; {} when that leaves none."""
-    return {k: v for k, v in (states.get(st) or {}).items() if k not in EXTRACT_KEYS}
+    """The state's settings in a states.json's contents, without extract's keys or the map's; {} when that leaves none."""
+    return {k: v for k, v in (states.get(st) or {}).items() if k not in EXTRACT_KEYS + MAP_KEYS}
+
+
+def none_for_bill_types_from(states, st):
+    """The state's none_for_bill_types rules, checked: [{source, classification: [..], note}]. A bill whose
+    OpenStates classification includes one of a rule's gets none_for_this_bill for that source when it has no
+    evidence line for it: the state publishes none for that type of bill (IA's simple and concurrent resolutions
+    have no EXPLANATION). Raises ValueError on a rule that isn't of that shape."""
+    rules = (states.get(st) or {}).get("none_for_bill_types", [])
+    if not isinstance(rules, list):
+        raise ValueError(f"states.json {st}: none_for_bill_types is a list of rules, not {rules!r}")
+    for r in rules:
+        ok = (isinstance(r, dict) and set(r) == {"source", "classification", "note"} and isinstance(r["source"], str)
+              and isinstance(r["classification"], list) and r["classification"]
+              and all(isinstance(c, str) and c for c in r["classification"])
+              and isinstance(r["note"], str) and r["note"].strip())
+        if not ok:
+            raise ValueError(f"states.json {st}: a none_for_bill_types rule is {{\"source\", \"classification\": "
+                             f"[one or more], \"note\"}}, not {r!r}")
+    seen = [r["source"] for r in rules]
+    if len(seen) != len(set(seen)):
+        raise ValueError(f"states.json {st}: none_for_bill_types has two rules for one source; join their classifications")
+    return rules
+
+
+def none_for_bill_types(st):
+    """The state's none_for_bill_types rules from states.json ([] when it has none)."""
+    return none_for_bill_types_from(json.load(open(f"{HERE}/states.json")), st)
 
 
 def settings(st):

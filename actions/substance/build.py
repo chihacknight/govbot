@@ -321,6 +321,8 @@ def line(bill, source, row, by_settings=False, **kw):
 
 # What this run's settings leave unchecked, on every line (sessions.run_not_checked): set by main().
 RUN_NOT_CHECKED = []
+# The state's none_for_bill_types rules, {source: rule} (sessions.none_for_bill_types): set by main().
+NONE_FOR_TYPES = {}
 
 
 def status_line(bill, source, row, looked=False, by_settings=None):
@@ -882,9 +884,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
 
     # 6. One line per source: the evidence lines, or a status line saying why there are none.
     out = []
+    kinds = set(md.get("classification") or [])
     for s in SOURCES:
+        rule = NONE_FOR_TYPES.get(s)
         if have_src[s]:
             out.extend(have_src[s])
+        elif rule and kinds & set(rule["classification"]):
+            # The state publishes none for this type of bill (states.json none_for_bill_types): not "not collected",
+            # which would send a reader to look for it. Said with the map's coverage, like any status line.
+            l = status_line(bill_key, s, rows[s], looked=s in looked)
+            l["status"], l["where_to_get_it"] = "none_for_this_bill", None
+            l["state_note"] = f"{rule['note'].strip()} {l['state_note']}" if l["state_note"] else rule["note"].strip()
+            out.append(l)
         elif s == "pdf_text" and not unread_versions and any(l["status"] == "have" for l in have_src["state_text"]):
             out.append(line(bill_key, s, rows[s], id=f"{s}:status", status="not_needed",
                             state_note="Each version's text was read from a machine-readable copy (see the state_text lines); the PDF links are in their original.other_formats."))
@@ -940,6 +951,13 @@ def main():
         sys.exit(f"{st}: {e}")
     cfg = sessions.settings(st)
     RUN_NOT_CHECKED[:] = sessions.run_not_checked(cfg, sess)
+    try:
+        NONE_FOR_TYPES.update({r["source"]: r for r in sessions.none_for_bill_types(st)})
+    except ValueError as e:
+        sys.exit(f"{st}: {e}")
+    unknown = sorted(set(NONE_FOR_TYPES) - set(SOURCES))
+    if unknown:
+        sys.exit(f"{st}: states.json none_for_bill_types names a source that isn't one: {', '.join(unknown)}")
     rows = {r["source"]: r for r in csv.DictReader(open(f"{HERE}/source_map.csv", encoding="utf-8")) if r["state"] == st}
     for s in SOURCES:  # a source the map has no row for: its status lines say "unsure"
         rows.setdefault(s, {"state": st, "source": s})
