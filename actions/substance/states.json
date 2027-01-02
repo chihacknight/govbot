@@ -286,6 +286,7 @@
   ]
  },
  "nj": {
+  "rebuild": {"*": "", "222": "2027-01-02-builder-catch-up"},
   "checked_on": "222",
   "fields": {
    "title": {
@@ -975,8 +976,13 @@
  "ia": {
   "rebuild": {
    "*": "",
-   "2027-2028": "2027-01-01-ia-map-text-2"
-  }
+   "2025-2026": "2027-01-02-ia-resolutions",
+   "2027-2028": "2027-01-02-ia-resolutions"
+  },
+  "none_for_bill_types": [
+   {"source": "state_summary", "classification": ["resolution", "concurrent resolution"],
+    "note": "Iowa's simple and concurrent resolutions carry no EXPLANATION (none of the 91 in 2025-2026 had one)."}
+  ]
  },
  "in": {
   "rebuild": {
@@ -1007,5 +1013,11 @@
    "*": "",
    "2027-2028": "2027-01-01-wa-map-text"
   }
+ },
+ "pa": {
+  "rebuild": {"*": "", "2025-2026": "2027-01-02-builder-catch-up"}
+ },
+ "ri": {
+  "rebuild": {"*": "", "2026": "2027-01-02-builder-catch-up"}
  }
 }
