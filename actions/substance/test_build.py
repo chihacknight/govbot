@@ -554,6 +554,12 @@ class AnyRepo(RepoCase):
         self.tearDown(); self.setUp()  # a reason that can be this file's: tried_failed, as for a PDF
         l = self.word_bill({"Informe": [self.DOCX]}, "download_failed")[("state_text", "Informe")]
         self.assertEqual((l["status"], self.cav(l)), ("tried_failed", ["download_failed"]))
+        for reason in ("word_old_format", "word_encrypted"):  # extract downloaded it and says why it can't read it
+            with self.subTest(reason=reason):
+                self.tearDown(); self.setUp()
+                l = self.word_bill({"Informe": [self.DOCX]}, reason)[("state_text", "Informe")]
+                self.assertEqual((l["status"], self.cav(l)), ("tried_failed", [reason]))
+                self.assertNotIn("Govbot's extract step gave the reason", l["caveats"][0]["says"])  # its own words
         self.tearDown(); self.setUp()  # not marked, not held: extract hasn't saved it (as for any version)
         l = self.word_bill({"Informe": [self.DOCX]})[("state_text", "Informe")]
         self.assertEqual((l["status"], self.cav(l), l["where_to_get_it"]),
@@ -591,6 +597,14 @@ class AnyRepo(RepoCase):
                              "format_not_read")
         l = got[("state_text", "Radicado")]
         self.assertEqual((l["status"], self.cav(l), l["where_to_get_it"]), ("link_only", ["format_not_read"], "the link"))
+
+    def test_an_xml_only_version_extract_doesnt_download_says_format_not_read(self):
+        # application/xml: this program would read it, extract doesn't download it and names it format_not_read
+        got = self.word_bill({"Radicado": [{"url": "https://example.org/PC0595.xml", "media_type": "application/xml"}]},
+                             "format_not_read")
+        l = got[("state_text", "Radicado")]
+        self.assertEqual((l["status"], self.cav(l), l["link"]), ("link_only", ["format_not_read"], "https://example.org/PC0595.xml"))
+        self.assertIn("isn't labelled XML, HTML or PDF", l["caveats"][0]["says"])
 
     def test_a_version_with_no_links_is_as_before(self):
         got = self.word_bill({"Radicado": []}, "no_versions_found")

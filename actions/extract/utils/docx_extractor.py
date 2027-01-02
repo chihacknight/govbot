@@ -11,16 +11,19 @@ the reader writes marked runs inline, in brackets that are govbot's, not the sta
 
 A run with more than one names them all, in that order ("[deleted, struck: ...]"). The marks name the formatting,
 not its meaning: underline means "added" in a marked-up reprint, but elsewhere it can be plain emphasis, and the
-reader can't tell which. Tracked changes do mean deleted / inserted. Underline that comes only from a hyperlink is
-the link's look and isn't marked.
+reader can't tell which. Tracked changes do mean deleted / inserted. The Hyperlink style's underline is the link's
+look and isn't marked; an underline set on a link's own words is.
 
-What is read: the body's paragraphs and tables in document order, with text boxes after the paragraph that holds
-them. A table is one line per row, its cells split by " | ". Not read: headers, footers, footnotes, endnotes,
-comments and images. Strike and underline are taken from the run's own formatting, else its character style, else
-its paragraph's style, else the document's defaults (the first that says).
+What is read: the body's paragraphs and tables in document order (rows and cells inside content controls too), with
+text boxes after the paragraph that holds them. A table is one line per row, its cells split by " | ". Not read:
+headers, footers, footnotes, endnotes, comments, images, footnote reference marks, symbol-font characters (w:sym)
+and embedded chunks (w:altChunk); hidden text (w:vanish) is read like any other. Strike and underline are taken from
+the run's own formatting, else its character style, else its paragraph's style, else the document's defaults (the
+first that says; OOXML's "toggle" rules between style levels aren't followed).
 
 The server may send any content type (PR's sends application/octet-stream after a redirect), so what a file is comes
-from its first bytes (sniff_word), not its label.
+from its first bytes (sniff_word), not its label. A macro-enabled document or a template (.docm, .dotx, .dotm) behind
+a .docx link has the same body and is read the same way.
 """
 
 import io
@@ -31,9 +34,23 @@ from typing import Optional
 OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # old binary Office files, .doc among them
 ZIP_MAGIC = b"PK\x03\x04"
 MARK_ORDER = ("deleted", "inserted", "struck", "underlined")
-# The body's XML unpacked, at most (PR's are about 0.1 MB): a larger one isn't read, so a file that unpacks to
-# gigabytes can't take the runner's memory (the PDF path has its own limits, pdf_extractor.MAX_FULL_READ_BYTES)
-MAX_BODY_XML_BYTES = 100_000_000
+# All the file's parts unpacked, at most (PR's come to about 0.5 MB): python-docx parses every part the document
+# links to (headers, styles, footnotes, ...) and loads images, so a larger file isn't read. zipfile checks each part's
+# size and CRC as it unpacks it, so a file can't claim less than it holds. (The PDF path has its own limits,
+# pdf_extractor.MAX_FULL_READ_BYTES.)
+MAX_UNPACKED_BYTES = 100_000_000
+
+# The main part's content type: a .docx, and the kinds whose body is the same XML (read as a .docx)
+DOCX_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+SAME_BODY_MAIN = {
+    "application/vnd.ms-word.document.macroEnabled.main+xml": "docm",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml": "dotx",
+    "application/vnd.ms-word.template.macroEnabledTemplate.main+xml": "dotm",
+}
+
+# Why a Word file behind a .docx link isn't read (the bill's reason, in metadata.json; the substance builder says it)
+REASON_OLD_FORMAT = "word_old_format"  # an old binary Word file (.doc)
+REASON_ENCRYPTED = "word_encrypted"  # a password-protected Word file
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -45,15 +62,16 @@ def _q(tag: str) -> str:
 
 
 def sniff_word(content: bytes) -> Optional[str]:
-    """'docx' for a ZIP holding word/document.xml, 'doc' for old binary Word (OLE2, first bytes D0 CF 11 E0),
-    else None (e.g. an HTML error page sent for the link)."""
+    """'docx' for a ZIP holding word/document.xml; for an OLE2 file (first bytes D0 CF 11 E0) 'encrypted' when it
+    holds a password-protected Word file (an "EncryptedPackage" stream), else 'doc' (old binary Word); None for
+    anything else (an HTML error page sent for the link, a ZIP that isn't Word or can't be opened)."""
     if content[:8] == OLE2_MAGIC:
-        return "doc"
+        return "encrypted" if "EncryptedPackage".encode("utf-16-le") in content else "doc"
     if content[:4] == ZIP_MAGIC:
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as z:
                 return "docx" if "word/document.xml" in z.namelist() else None
-        except zipfile.BadZipFile:
+        except Exception:  # BadZipFile, and a damaged directory's NotImplementedError, UnicodeDecodeError, ...
             return None
     return None
 
@@ -77,9 +95,13 @@ class _Styles:
     def __init__(self, document):
         self.by_id = {}
         self.default_para = None
+        self.link_styles = set()  # the Hyperlink character styles (by id or name): their underline is the link's look
         root = document.styles.element
         for st in root.findall(_q("w:style")):
             sid = st.get(_q("w:styleId"))
+            name = _val(st, "w:name") or ""
+            if {(sid or "").lower(), name.lower()} & {"hyperlink", "followedhyperlink"}:
+                self.link_styles.add(sid)
             based = st.find(_q("w:basedOn"))
             self.by_id[sid] = (st.find(_q("w:rPr")), based.get(_q("w:val")) if based is not None else None)
             if st.get(_q("w:type")) == "paragraph" and (st.get(_q("w:default")) or "").lower() in ("1", "true", "on"):
@@ -128,9 +150,9 @@ class _Reader:
 
     def table(self, tbl):
         rows = []
-        for tr in tbl.findall(_q("w:tr")):
+        for tr in _through(tbl, _q("w:tr")):
             cells = []
-            for tc in tr.findall(_q("w:tc")):
+            for tc in _through(tr, _q("w:tc")):
                 cells.append(" ".join(x for x in (l.strip() for l in self.blocks(tc)) if x))
             rows.append(" | ".join(cells))
         return rows
@@ -166,9 +188,11 @@ class _Reader:
         rpr = r.find(_q("w:rPr"))
         rstyle = _val(rpr, "w:rStyle")
 
-        def resolved(tag):
-            for got in (_flag(rpr, tag), self.styles.flag(rstyle, tag), self.styles.flag(pstyle, tag),
-                        _flag(self.styles.defaults, tag)):
+        def resolved(tag, styles=True):
+            chain = [_flag(rpr, tag)]
+            if styles:
+                chain += [self.styles.flag(rstyle, tag), self.styles.flag(pstyle, tag), _flag(self.styles.defaults, tag)]
+            for got in chain:
                 if got is not None:
                     return got
             return False
@@ -176,7 +200,9 @@ class _Reader:
         marks = set(tracked)
         if resolved("w:strike") or resolved("w:dstrike"):
             marks.add("struck")
-        if resolved("w:u") and not in_link:
+        # A link's underline is its look: inside a hyperlink, or from the Hyperlink style (a field-code link), only an
+        # underline set on the words themselves is marked
+        if resolved("w:u", styles=not in_link and rstyle not in self.styles.link_styles):
             marks.add("underlined")
         parts = []
         for c in r:
@@ -209,19 +235,20 @@ class _Reader:
         return out
 
     def _render(self, segs):
-        merged = []
+        merged = []  # [pieces, marks]: pieces joined once at the end (joining as we go is quadratic)
         for text, marks in segs:  # neighbouring runs with the same marks are one span...
             if merged and merged[-1][1] == marks:
-                merged[-1] = (merged[-1][0] + text, marks)
+                merged[-1][0].append(text)
             elif (len(merged) >= 2 and marks and merged[-2][1] == marks and not merged[-1][1]
-                  and not merged[-1][0].strip() and "\n" not in merged[-1][0]):
+                  and not "".join(merged[-1][0]).strip() and "\n" not in "".join(merged[-1][0])):
                 # ...also across plain spaces between them ("[struck: podrá exigir]", not two spans)
                 gap = merged.pop()[0]
-                merged[-1] = (merged[-1][0] + gap + text, marks)
+                merged[-1][0].extend(gap + [text])
             else:
-                merged.append((text, marks))
+                merged.append([[text], marks])
         out = []
-        for text, marks in merged:
+        for pieces, marks in merged:
+            text = "".join(pieces)
             core = text.strip()
             if not marks or not core:
                 out.append(text)
@@ -233,13 +260,46 @@ class _Reader:
         return "".join(out)
 
 
+def _through(el, tag):
+    """el's children with this tag, also those inside content controls (w:sdt/w:sdtContent) and w:customXml."""
+    for child in el:
+        if child.tag == tag:
+            yield child
+        elif child.tag == _q("w:sdt"):
+            content = child.find(_q("w:sdtContent"))
+            if content is not None:
+                yield from _through(content, tag)
+        elif child.tag == _q("w:customXml"):
+            yield from _through(child, tag)
+
+
+def _as_docx(content: bytes):
+    """(bytes python-docx opens, the kind it was): a .docm/.dotx/.dotm has its main part's content type set to a
+    .docx's, in memory only (the saved original is the file as sent); anything else is left as it is."""
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
+        types = z.read("[Content_Types].xml").decode("utf-8")
+        main, kind = next(((t, k) for t, k in SAME_BODY_MAIN.items() if t in types), (None, "docx"))
+        if main is None:
+            return content, kind
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as w:
+            for info in z.infolist():
+                data = z.read(info)
+                if info.filename == "[Content_Types].xml":
+                    data = types.replace(main, DOCX_MAIN).encode("utf-8")
+                w.writestr(info, data)
+        return out.getvalue(), kind
+
+
 def read_docx(content: bytes) -> dict:
-    """{'text': str, 'marks': Counter of marked spans by kind} for a .docx, or {'error': why}."""
+    """{'text': str, 'marks': Counter of marked spans by kind, 'kind': 'docx'/'docm'/'dotx'/'dotm'} for a Word
+    file, or {'error': why}."""
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as z:
-            size = z.getinfo("word/document.xml").file_size
-        if size > MAX_BODY_XML_BYTES:
-            return {"error": f"the Word file's body unpacks to {size} bytes, over govbot's limit ({MAX_BODY_XML_BYTES})"}
+            size = sum(i.file_size for i in z.infolist())
+        if size > MAX_UNPACKED_BYTES:
+            return {"error": f"the Word file unpacks to {size} bytes, over govbot's limit ({MAX_UNPACKED_BYTES})"}
+        content, kind = _as_docx(content)
         import docx  # python-docx
         document = docx.Document(io.BytesIO(content))
         reader = _Reader(document)
@@ -254,7 +314,7 @@ def read_docx(content: bytes) -> dict:
         elif not blank and out:  # runs of empty paragraphs are one blank line
             out.append("")
             blank = True
-    return {"text": "\n".join(out).strip("\n"), "marks": reader.marks}
+    return {"text": "\n".join(out).strip("\n"), "marks": reader.marks, "kind": kind}
 
 
 def markup_header_line(marks: Counter) -> str:
@@ -267,21 +327,29 @@ def markup_header_line(marks: Counter) -> str:
 
 
 def extract_docx(url: str, download_with_retry_func) -> Optional[dict]:
-    """Download a Word version and read it when it is a .docx. None when the download failed; else
-    {'raw_bytes', 'format' ('docx', 'doc' or None: see sniff_word), 'text', 'marks', 'error'}. 'text' is None
-    unless a .docx was read; 'error' says why a .docx couldn't be."""
+    """Download a Word version and read it when it is a .docx (or the same body as a .docm/.dotx/.dotm). None when
+    the download failed; else {'raw_bytes', 'format' (see sniff_word), 'kind', 'text', 'marks', 'reason', 'error'}.
+    'text' is None unless it was read; then 'reason' is the bill's reason code (REASON_OLD_FORMAT, REASON_ENCRYPTED,
+    or 'parsing_failed' with 'error' saying why)."""
     response = download_with_retry_func(url, max_retries=3, delay=1.0)
     if not response:
         return None
     raw = response.content
     fmt = sniff_word(raw)
-    got = {"raw_bytes": raw, "format": fmt, "text": None, "marks": Counter(), "error": None}
-    if fmt == "docx":
+    got = {"raw_bytes": raw, "format": fmt, "kind": None, "text": None, "marks": Counter(), "reason": None,
+           "error": None}
+    if fmt == "doc":
+        got["reason"] = REASON_OLD_FORMAT
+    elif fmt == "encrypted":
+        got["reason"] = REASON_ENCRYPTED
+    elif fmt is None:
+        got["reason"], got["error"] = "parsing_failed", f"not a Word .docx file (first bytes {raw[:8].hex(' ')})"
+    else:
         read = read_docx(raw)
         if "error" in read:
-            got["error"] = read["error"]
+            got["reason"], got["error"] = "parsing_failed", read["error"]
         elif not read["text"].strip():
-            got["error"] = "the Word file has no text in its body"
+            got["reason"], got["error"] = "parsing_failed", "the Word file has no text in its body"
         else:
-            got["text"], got["marks"] = read["text"], read["marks"]
+            got["text"], got["marks"], got["kind"] = read["text"], read["marks"], read["kind"]
     return got

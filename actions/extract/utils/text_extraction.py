@@ -251,7 +251,7 @@ def version_candidates(links):
 
 def unread_format(links) -> Optional[str]:
     """Why extract reads none of one versions[] entry's links, when it has links but none of a type extract
-    downloads (XML, HTML, PDF or Word .docx; text/plain is listed but never downloaded): 'word_not_read' when one
+    downloads (labelled XML, HTML or PDF, or a Word .docx; text/plain is listed but never downloaded): 'word_not_read' when one
     is an old Word file (msword, or a link ending .doc), else 'format_not_read'. None when it has no link, or one
     extract downloads. This is the bill's reason when nothing else was tried ("no_versions_found"
     said no version existed: PR posts most versions only as Word). The substance builder has the same rule
@@ -468,30 +468,29 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         content_failure_reasons.add("download_failed")
                         continue
 
-                    if kind == "docx" and docx_result["format"] == "doc":
-                        # An old binary Word file (OLE2) behind a .docx link: not read yet, like a .doc link, and
-                        # not saved (a later reader converts .doc; until then the link is the state's copy)
-                        print(f"   ⏭️  Old Word format (.doc) behind a .docx link: not read yet: {url}")
-                        content_failure_reasons.add("word_not_read")
+                    if kind == "docx" and docx_result["text"] is None:
+                        # Not read, and not saved: an old binary Word file (.doc) or a password-protected one
+                        # behind a .docx link (word_old_format / word_encrypted: a later reader converts .doc;
+                        # until then the link is the state's copy), or not a Word file it can read (parsing_failed)
+                        reason = docx_result["reason"]
+                        print(f"   ❌ Word file not read ({reason}): {docx_result['error'] or 'see the reason'}: {url}")
+                        if reason == "parsing_failed":
+                            record_failed_bill(
+                                bill_id=bill_id,
+                                error_type="parsing",
+                                error_message=docx_result["error"],
+                                url=url,
+                                metadata_file=str(metadata_file),
+                                additional_info={
+                                    "media_type": media_type,
+                                    "item_note": item_note,
+                                },
+                            )
+                        content_failure_reasons.add(reason)
                         continue
 
-                    if kind == "docx" and docx_result["text"] is None:
-                        why = docx_result["error"] or (
-                            f"not a Word .docx file (first bytes {content[:8].hex(' ')})")
-                        print(f"   ❌ Word file not read: {why}: {url}")
-                        record_failed_bill(
-                            bill_id=bill_id,
-                            error_type="parsing",
-                            error_message=why,
-                            url=url,
-                            metadata_file=str(metadata_file),
-                            additional_info={
-                                "media_type": media_type,
-                                "item_note": item_note,
-                            },
-                        )
-                        content_failure_reasons.add("parsing_failed")
-                        continue
+                    if kind == "docx" and docx_result["kind"] != "docx":
+                        print(f"   ℹ️  A Word {docx_result['kind']} file behind a .docx link: read as a .docx (same body)")
 
                     if kind == "pdf" and not extracted_text:
                         # Downloaded a genuine PDF, but no library could pull

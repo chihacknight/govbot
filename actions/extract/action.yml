@@ -1,5 +1,5 @@
 name: "Text Extraction Action"
-description: "Extracts text from PDFs and XMLs in processed bill data"
+description: "Extracts text from the XML, HTML, PDF and Word (.docx) versions in processed bill data"
 
 inputs:
   state:

@@ -83,7 +83,7 @@ TEXT_SOURCES = {"state_text", "pdf_text", "amendment_text"}
 
 CAVEATS = {
     "from_pdf": "Read from a PDF by govbot's extract step (pdfplumber, or PyPDF2 or PyMuPDF if that found no text). Page headers, line numbers and hyphenation can be mixed into the words, tables can be scrambled, and formatting (bold, struck-through) is lost. Check the original before quoting it.",
-    "from_word": "Read from a Word file (.docx) by govbot's extract step (python-docx): the body's paragraphs and tables in document order, text boxes included. Headers, footers, footnotes, endnotes, comments and images are left out; a table is one line per row, its cells split by ' | '. Check the original before quoting it.",
+    "from_word": "Read from a Word file (.docx) by govbot's extract step (python-docx): the body's paragraphs and tables in document order, text boxes included. Headers, footers, footnotes, endnotes, comments and images are left out, and so are footnote reference marks, symbol-font characters and embedded chunks; hidden text is read like any other. A table is one line per row, its cells split by ' | '. Check the original before quoting it.",
     "markup_marked_inline": "The original marks some words by formatting or as tracked changes, and this text keeps them, in brackets that are govbot's, not the state's: [struck: ...] struck-through, [underlined: ...] underlined, [deleted: ...] and [inserted: ...] tracked changes. In a marked-up reprint struck-through words are ones the bill deletes and underlined words ones it adds; elsewhere underline can be plain emphasis.",
     "deleted_words_unmarked": "The original marks words the bill deletes (struck through) and adds (underlined). This plain text keeps the deleted words with no marking, so deleted and new words look the same. Read the original to tell them apart.",
     "words_run_together": "Many words run together because the spaces were lost when the text was read from the PDF (e.g. 'Thisbillprohibits'). Searching for a phrase may miss it.",
@@ -106,7 +106,10 @@ CAVEATS = {
     # A version posted only in a type govbot doesn't read yet (status link_only: nothing was tried). Extract
     # records the same codes as the bill's reason; this program says them on the version's own line.
     "word_not_read": "The state posts this version only as an old-format Word file (.doc), and govbot doesn't read those yet (it reads .docx). The link is to the Word file.",
-    "format_not_read": "The state posts this version only in a format govbot doesn't read yet (not XML, HTML or PDF; see 'link').",
+    "format_not_read": "The state posts this version only in a format govbot doesn't read yet: its link isn't labelled XML, HTML or PDF and isn't a Word .docx file (see 'link').",
+    # A Word file behind a .docx link that govbot's extract step downloaded and couldn't read (status tried_failed).
+    "word_old_format": "The link names a Word .docx file, but the file the state's server sent is an old-format Word file (.doc), which govbot doesn't read yet.",
+    "word_encrypted": "The Word file is password-protected (encrypted), so govbot can't read its text.",
     "original_held_no_text": "Govbot holds the original (see 'original') but no text read from it: reading it failed or was never finished.",
     # Documents fetched for the archive repos after their sessions (decision 8, the 2026-12-08 fetch).
     "fetched_later": "Fetched by govbot from the state's link after the session (see 'original.fetched_at'). The state may have changed or replaced the document since the bill was acted on.",
@@ -218,9 +221,17 @@ def version_kind(link):
     return "word" if (link.get("url") or "").lower().split("?")[0].split("#")[0].endswith(".docx") else None
 
 
+def extract_downloads(link):
+    """A link govbot's extract step downloads (actions/extract/utils/text_extraction.py version_candidates, less
+    text/plain): labelled text/xml, text/html or application/pdf, or a Word .docx."""
+    m = (link.get("media_type") or "").lower()
+    return any(t in m for t in ("text/xml", "text/html", "application/pdf")) or version_kind(link) == "word"
+
+
 def unread_format(links):
-    """'word_not_read' when a version's links are all of kinds this program doesn't read (not xml, html, pdf,
-    .docx) and one is an old Word file (msword, or a link ending .doc); 'format_not_read' when none is Word; None
+    """'word_not_read' when a version's links are all of kinds this program doesn't read (not labelled xml, html or
+    pdf, and not a .docx) and one is an old Word file (msword, or a link ending .doc); 'format_not_read' when none is
+    Word; None
     when it has no link or one it reads. govbot's extract step has the same rule (actions/extract/utils/
     text_extraction.py unread_format): it downloads nothing for such a version."""
     links = [x for x in links or [] if x.get("url")]
@@ -638,8 +649,16 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                             if not held and os.path.exists(f"{files}/{sub}{fn}"):
                                 held = (lk2, pref, sub + fn)
             unread = None if held else unread_format(v.get("links"))  # posted only as Word (or another kind not read)
+            if (not held and not unread and unavailable and "format_not_read" in (unavailable.get("reason") or "").split("+")
+                    and not any(extract_downloads(x) for x in v.get("links") or [])):
+                # a kind this program reads but extract doesn't download (application/xml alone): extract named
+                # it format_not_read, and the line says so rather than nothing
+                unread = "format_not_read"
             # the source follows the file held (a held PDF is pdf_text), else the first link; a version posted only
-            # in a format not read (PR's Word files) is the state's text, not a PDF's
+            # in a format not read (PR's Word files) is the state's text, not a PDF's. Word is always state_text: right
+            # wherever the source map lists state_text as Word (PR, NC, SC, WV, CT); a jurisdiction whose map says it
+            # has no state_text would get published_as [] here. None has a Word-only version today (11 repos checked,
+            # 2027-01-02): look at the map before one does.
             s = rule["source"] if rule else (("pdf_text" if held[1] == "pdf" else "state_text") if held
                                              else "state_text" if unread
                                              else ("state_text" if version_kind(lk) in ("xml", "html", "word") else "pdf_text"))
@@ -671,7 +690,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          where_to_get_it="the original (see 'original'), or the link"))
             elif unread:
                 # nothing was tried: govbot holds the state's link, and the caveat says why it holds only that
-                lk = next(x for x in v["links"] if unread_format([x]) == unread)  # the Word file, when there is one
+                # the Word file, when there is one (else the first link: an application/xml one extract named)
+                lk = next((x for x in v["links"] if unread_format([x]) == unread), v["links"][0])
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=note, version=note,
                          by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), caveats=[unread],
                          not_checked=["content_not_read"],
@@ -699,7 +719,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          where_to_get_it="the link; govbot's extract step hasn't saved this version"))
             continue
         lk, kind, fn, tn = found
-        s = rule["source"] if rule else ("pdf_text" if kind == "pdf" else "state_text")
+        s = rule["source"] if rule else ("pdf_text" if kind == "pdf" else "state_text")  # Word too: see the note above
         ob = open(f"{files}/{fn}", "rb").read()
         sha = hashlib.sha256(ob).hexdigest()
         header, text = read_extracted(f"{files}/{tn}")

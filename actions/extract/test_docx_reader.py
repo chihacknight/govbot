@@ -27,12 +27,38 @@ DOCX_BY_NAME = {"url": "https://sutra.oslpr.org/SutraFiles/anejos/PC0595-inf.DOC
 PDF = {"url": "https://example.org/PC0595.pdf", "media_type": "application/pdf"}
 HTML = {"url": "https://example.org/PC0595.htm", "media_type": "text/html"}
 OLE2 = D.OLE2_MAGIC + b"\x00" * 504  # the start of an old binary Word file
+# a password-protected .docx is an OLE2 file holding these streams (the names in its directory are UTF-16)
+ENCRYPTED = D.OLE2_MAGIC + b"\x00" * 504 + "EncryptionInfo".encode("utf-16-le") + "EncryptedPackage".encode("utf-16-le")
 
 
-def make_docx(blocks, char_style=None):
+def damaged(body):
+    """body with its first central-directory entry claiming zip version 13.0: zipfile raises NotImplementedError
+    (as 69 of 6,000 fuzzed files did in review), not BadZipFile."""
+    b = bytearray(body)
+    b[b.find(b"PK\x01\x02") + 6] = 130
+    return bytes(b)
+
+
+def with_part(body, name, data, main_type=None):
+    """A copy of a .docx with one more part, and its main part's content type changed when main_type is given."""
+    src, out = zipfile.ZipFile(io.BytesIO(body)), io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for info in src.infolist():
+            part = src.read(info)
+            if main_type and info.filename == "[Content_Types].xml":
+                part = part.replace(D.DOCX_MAIN.encode(), main_type.encode())
+            z.writestr(info, part)
+        if name:
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def make_docx(blocks, char_style=None, wrap_in_sdt=None):
     """A .docx made here. blocks: ("p", [runs]) or ("table", [[cell text, ...], ...]); a run is a text or
     (text, {"strike", "dstrike", "u": "single"/"none", "strike_off", "ins", "del", "link", "style"}).
-    char_style: (name, {"strike": True} / {"u": "single"}) adds a character style."""
+    char_style: (name, {"strike": True} / {"u": "single"}) adds a character style.
+    wrap_in_sdt: (table index, "row" or "cell"): put that table's second row, or its first row's second cell, in a
+    content control (w:sdt/w:sdtContent)."""
     import docx
     from docx.enum.style import WD_STYLE_TYPE
     from docx.oxml import OxmlElement
@@ -79,6 +105,13 @@ def make_docx(blocks, char_style=None):
                     outer.set(qn("w:author"), "Clerk")
                 r._r.addprevious(outer)
                 outer.append(r._r)
+    if wrap_in_sdt:
+        tbl = document.tables[wrap_in_sdt[0]]._tbl
+        target = tbl.findall(qn("w:tr"))[1] if wrap_in_sdt[1] == "row" else tbl.findall(qn("w:tr"))[0].findall(qn("w:tc"))[1]
+        sdt, content = OxmlElement("w:sdt"), OxmlElement("w:sdtContent")
+        sdt.append(content)
+        target.addprevious(sdt)
+        content.append(target)
     buf = io.BytesIO()
     document.save(buf)
     return buf.getvalue()
@@ -90,6 +123,10 @@ class Sniff(unittest.TestCase):
 
     def test_old_word_by_its_bytes(self):
         self.assertEqual(D.sniff_word(OLE2), "doc")
+        self.assertEqual(D.sniff_word(ENCRYPTED), "encrypted")  # a password-protected Word file
+
+    def test_a_damaged_zip_is_neither_and_doesnt_raise(self):
+        self.assertIsNone(D.sniff_word(damaged(make_docx([("p", ["Ley"])]))))
 
     def test_anything_else_is_neither(self):
         other_zip = io.BytesIO()
@@ -132,8 +169,37 @@ class Read(unittest.TestCase):
         self.assertEqual(text, "la [struck: ley]")
 
     def test_a_hyperlinks_underline_isnt_marked(self):
-        text, marks = self.text([("p", ["Véase ", ("www.oslpr.org", {"link": True, "u": "single"})])])
+        text, marks = self.text([("p", ["Véase ", ("www.oslpr.org", {"link": True, "style": "Hyperlink"})])],
+                                char_style=("Hyperlink", {"u": "single"}))
         self.assertEqual((text, marks), ("Véase www.oslpr.org", {}))
+        # a field-code link: the Hyperlink style with no w:hyperlink around it
+        text, _ = self.text([("p", ["Véase ", ("www.oslpr.org", {"style": "Hyperlink"})])],
+                            char_style=("Hyperlink", {"u": "single"}))
+        self.assertEqual(text, "Véase www.oslpr.org")
+
+    def test_underline_set_on_a_links_own_words_is_marked(self):
+        text, _ = self.text([("p", ["Véase ", ("www.oslpr.org", {"link": True, "u": "single"})])])
+        self.assertEqual(text, "Véase [underlined: www.oslpr.org]")
+
+    def test_rows_and_cells_in_a_content_control_are_read(self):
+        rows = [["A1", "B1"], ["A2", "B2"]]
+        for where in ("row", "cell"):
+            text, _ = self.text([("table", rows)], wrap_in_sdt=(0, where))
+            self.assertEqual(text, "A1 | B1\nA2 | B2", where)
+
+    def test_a_docm_or_template_is_read_like_a_docx(self):
+        body = make_docx([("p", ["la ", ("ley", {"strike": True})])])
+        for main, kind in D.SAME_BODY_MAIN.items():
+            got = D.read_docx(with_part(body, None, None, main_type=main))
+            self.assertEqual((got.get("text"), got.get("kind")), ("la [struck: ley]", kind), got)
+        self.assertEqual(D.read_docx(body)["kind"], "docx")
+
+    def test_many_runs_in_one_paragraph_are_quick(self):
+        import time
+        start = time.monotonic()
+        text, marks = self.text([("p", [("x", {"strike": True})] * 20000)])
+        self.assertEqual((text, marks), ("[struck: " + "x" * 20000 + "]", {"struck": 1}))
+        self.assertLess(time.monotonic() - start, 30)
 
     def test_tracked_changes_are_marked_deleted_and_inserted(self):
         text, marks = self.text([("p", ["el ", ("término", {"del": True}), " ", ("plazo", {"ins": True}), " ",
@@ -144,9 +210,14 @@ class Read(unittest.TestCase):
     def test_a_broken_file_is_an_error_not_a_crash(self):
         self.assertIn("error", D.read_docx(b"PK\x03\x04broken"))
 
-    def test_a_body_over_the_limit_isnt_read(self):
-        with mock.patch.object(D, "MAX_BODY_XML_BYTES", 100):
-            self.assertIn("over govbot's limit", D.read_docx(make_docx([("p", ["Ley " * 50])]))["error"])
+    def test_a_file_that_unpacks_over_the_limit_isnt_read(self):
+        body = make_docx([("p", ["Ley"])])
+        total = sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(body)).infolist())
+        with mock.patch.object(D, "MAX_UNPACKED_BYTES", total + 100):
+            self.assertIn("text", D.read_docx(body))
+            # a big part other than the body counts too (python-docx parses headers, footnotes, ...)
+            big = with_part(body, "word/header9.xml", b"<w:hdr/>" + b" " * 1000)
+            self.assertIn("over govbot's limit", D.read_docx(big)["error"])
 
 
 class Header(unittest.TestCase):
@@ -226,9 +297,30 @@ class ExtractWord(unittest.TestCase):
         self.assertEqual(self.run_bill({"Radicado": [DOC]}, {}), (False, "word_not_read"))
         self.assertEqual(self.asked, [])
 
-    def test_old_word_bytes_behind_a_docx_link_are_word_not_read_and_not_saved(self):
-        self.assertEqual(self.run_bill({"Radicado": [DOCX]}, {DOCX["url"]: OLE2}), (False, "word_not_read"))
+    def test_old_word_bytes_behind_a_docx_link_say_so_and_arent_saved(self):
+        self.assertEqual(self.run_bill({"Radicado": [DOCX]}, {DOCX["url"]: OLE2}), (False, "word_old_format"))
         self.assertEqual(list((self.dir / "files").iterdir()), [])
+
+    def test_a_password_protected_word_file_says_so_and_isnt_saved(self):
+        self.assertEqual(self.run_bill({"Radicado": [DOCX]}, {DOCX["url"]: ENCRYPTED}), (False, "word_encrypted"))
+        self.assertEqual(list((self.dir / "files").iterdir()), [])
+
+    def test_a_damaged_file_fails_only_its_own_version(self):
+        urls = [f"https://sutra.oslpr.org/SutraFilesGen/1/PC0028-{n}.docx" for n in ("a", "b", "c")]
+        site = {urls[0]: make_docx([("p", ["Texto uno"])]), urls[1]: damaged(make_docx([("p", ["Texto dos"])])),
+                urls[2]: make_docx([("p", ["Texto tres"])])}
+        got = self.run_bill({n: [{"url": u, "media_type": DOCX_TYPE}] for n, u in zip(("Uno", "Dos", "Tres"), urls)}, site)
+        self.assertEqual(got, (True, None))
+        self.assertEqual(self.asked, urls)  # the third version was still fetched
+        self.assertEqual(len(list((self.dir / "files").glob("*_extracted.txt"))), 2)
+        self.assertEqual(self.run_bill({"Dos": [{"url": urls[1], "media_type": DOCX_TYPE}]}, site),
+                         (False, "parsing_failed"))
+
+    def test_a_docm_behind_a_docx_link_is_read(self):
+        body = with_part(make_docx([("p", ["Texto del proyecto"])]), None, None,
+                         main_type="application/vnd.ms-word.document.macroEnabled.main+xml")
+        self.assertEqual(self.run_bill({"Radicado": [DOCX]}, {DOCX["url"]: body}), (True, None))
+        self.assertEqual((self.dir / "files" / "PC0028-ee_Radicado.docx").read_bytes(), body)  # kept as sent
 
     def test_a_file_that_isnt_word_is_parsing_failed(self):
         self.assertEqual(self.run_bill({"Radicado": [DOCX]}, {DOCX["url"]: b"<html>Error</html>"}),
