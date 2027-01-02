@@ -14,8 +14,8 @@
 # - Originals never go on main: a staged bills/*/files/ path stops the save before the commit, and anything
 #   under bills/*/files/ that main would gain from us stops it before the push.
 # - main's conflicts: the scraper's metadata.json with extract's keys put back (text_extraction_latest_update,
-#   text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable and
-#   substance_rebuild and substance_rebuild_failed,
+#   text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable,
+#   text_extraction_version_failures, substance_rebuild and substance_rebuild_failed,
 #   top-level _processing); ours for
 #   substance.jsonl and .windycivi/; .extraction_unavailable.json rebuilt from the merged marks (it's rebuilt after
 #   every merge, conflict or not). Any other conflict, including a file deleted on one side (a bill removed
@@ -46,7 +46,7 @@ fi
 
 ORIGINALS=':(glob)country:us/**/bills/*/files/**'
 MERGE_MESSAGE="🔄 Auto-merge: kept scraper data + extraction metadata + substance"
-EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable, substance_rebuild, substance_rebuild_failed}'
+EXTRACT_KEYS='{text_extraction_latest_update, text_extraction_from_logs_update, text_extraction_from_content_update, text_extraction_unavailable, text_extraction_version_failures, substance_rebuild, substance_rebuild_failed}'
 
 MARK="$(git rev-parse --git-dir)/govbot-save-merge"  # the commit a merge save.sh started was merging in
 JQ_OUT="$(git rev-parse --git-dir)/govbot-save-metadata.json"  # resolve's jq writes here, outside the tree
@@ -108,7 +108,7 @@ resolve() {
         if [ "$ours" != "{}" ]; then  # extract's keys are ours as a whole: one we removed stays removed
           # A jq that fails (the server's file doesn't parse, or is empty: -e) stops the save: the stamp is never
           # lost silently. Its output goes in .git, never in the tree, so no half-written file can be staged.
-          if ! jq -e --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .substance_rebuild, .substance_rebuild_failed)) + $ours)' "$f" > "$JQ_OUT"; then
+          if ! jq -e --argjson ours "$ours" '._processing = (((._processing // {}) | del(.text_extraction_latest_update, .text_extraction_from_logs_update, .text_extraction_from_content_update, .text_extraction_unavailable, .text_extraction_version_failures, .substance_rebuild, .substance_rebuild_failed)) + $ours)' "$f" > "$JQ_OUT"; then
             rm -f "$JQ_OUT"
             unresolved "couldn't put extract's stamp back in $f: jq failed"
           fi

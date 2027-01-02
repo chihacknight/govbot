@@ -118,6 +118,16 @@ class UnavailableList(unittest.TestCase):
         self.assertEqual(U.write(self.repo), (2, False))
         self.assertEqual([e["bill_id"] for e in self.listed()], ["HB24-1", "HB24-3"])
 
+    def test_stamps_with_an_offset_compare_with_z_stamps(self):
+        self.bill("HB24-1", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00+00:00"},
+                  good="2026-12-28T02:00:00Z")  # marked after the good run: current
+        self.bill("HB24-2", {"reason": "dead_link", "checked_at": "2026-12-27T20:00:00-06:00"},
+                  good="2026-12-28T02:00:00Z")  # 02:00Z: the same moment, not later: current
+        self.bill("HB24-3", {"reason": "dead_link", "checked_at": "2026-12-27T19:00:00-06:00"},
+                  good="2026-12-28T02:00:00Z")  # an hour before the good run: stale
+        self.assertEqual(U.write(self.repo), (2, False))
+        self.assertEqual([e["bill_id"] for e in self.listed()], ["HB24-1", "HB24-2"])
+
     def test_a_stamp_that_isnt_a_string_doesnt_stop_the_rebuild(self):
         self.bill("HB24-1", {"reason": "dead_link", "checked_at": 5})  # hand-edited data
         self.bill("HB24-2", {"reason": "dead_link", "checked_at": "2026-12-31T01:00:00Z"}, good=["2027-01-01"])

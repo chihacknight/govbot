@@ -406,6 +406,17 @@ def load_earlier(cfg, sess):
     return out
 
 
+def stamp_time(t):
+    """One of extract's stamps as a naive UTC datetime ("Z", an offset such as "+00:00" or "-06:00", or none: taken as
+    UTC), or None when it can't be read. Same as actions/extract/utils/text_extraction.py _utc_naive, so a stamp
+    written with an offset compares with one written with "Z" instead of failing the bill's build."""
+    try:
+        d = datetime.datetime.fromisoformat(t[:-1] + "+00:00" if t.endswith("Z") else t)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return d if d.tzinfo is None else (d - d.utcoffset()).replace(tzinfo=None)
+
+
 def current_unavailable(proc):
     """(extract's 'unavailable' record if it is current, else None; the record if it is stale, else None).
     Extract writes text_extraction_unavailable when a run gets no text and text_extraction_latest_update when
@@ -413,15 +424,36 @@ def current_unavailable(proc):
     rec = proc.get("text_extraction_unavailable")
     if not rec:
         return None, None
-    def when(t):
-        try:
-            return datetime.datetime.fromisoformat((t or "").rstrip("Z"))
-        except ValueError:
-            return None
-    good, checked = when(proc.get("text_extraction_latest_update")), when(rec.get("checked_at"))
+    good, checked = stamp_time(proc.get("text_extraction_latest_update")), stamp_time(rec.get("checked_at"))
     if good and (not checked or good > checked):
         return None, rec
     return rec, None
+
+
+def current_version_failures(proc):
+    """{url: record} of extract's text_extraction_version_failures: links of versions that got no text on the
+    bill's last successful run, while another version did. Same rule as current_unavailable: a record checked
+    before the last good run is out of date (extract writes both at once and replaces the record every good run,
+    so that is only ever hand-edited data). A value that isn't a record is left out."""
+    recs = proc.get("text_extraction_version_failures")
+    if not isinstance(recs, dict) or not recs:
+        return {}
+    good = stamp_time(proc.get("text_extraction_latest_update"))
+    def current(r):
+        checked = stamp_time(r.get("checked_at"))
+        return not good or (checked is not None and checked >= good)
+    return {u: r for u, r in recs.items() if isinstance(r, dict) and current(r)}
+
+
+def version_failed(failed, links):
+    """(reason codes as caveats, checked_at, the first link recorded) for the links of one version extract recorded
+    as failed; None if none."""
+    tried = [x for x in links or [] if x.get("url") in failed]
+    if not tried:
+        return None
+    recs = [failed[x["url"]] for x in tried]
+    codes = list(dict.fromkeys(r.get("reason") or "" for r in recs))
+    return extract_reasons({"reason": "+".join(codes)}), max(str(r.get("checked_at") or "") for r in recs), tried[0]
 
 
 def extract_reasons(rec):
@@ -479,6 +511,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     searched = collections.defaultdict(list)  # source -> what a fixed pattern searched and didn't find (decision 2)
     fields = sessions.fields(cfg)
     unavailable, stale = current_unavailable(md.get("_processing") or {})
+    failed_links = current_version_failures(md.get("_processing") or {})
 
     def add(l):
         # The same id twice (e.g. one document listed twice in a bill): one line, saying it was listed again.
@@ -592,15 +625,19 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             unread_versions += s == "state_text"
             if s == "state_text" and pdf:  # no text read for this version: its PDF is not 'not needed'
                 unread_pdfs.append((note, v.get("date"), pdf, "no text of this version was read (see the state_text line)"))
+            # extract recorded this version's links as tried and failed while another version got text (per link, so
+            # not 'reason_per_bill'); a bill marked unavailable has no such record
+            vfail = None if unavailable else version_failed(failed_links, v.get("links"))
+            vfail_note = f"govbot's extract step tried this version and got no text (checked {vfail[1]})" if vfail else None
             if held:
                 lk2, kind, fn = held
                 ob = open(f"{files}/{fn}", "rb").read()
                 sha = hashlib.sha256(ob).hexdigest()
                 add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
                          by_settings=bool(rule), date=v.get("date") or None, read_from=kind, link=lk2.get("url"),
-                         caveats=["original_held_no_text"] + (extract_reasons(unavailable) if unavailable else []),
+                         caveats=["original_held_no_text"] + (extract_reasons(unavailable) if unavailable else vfail[0] if vfail else []),
                          not_checked=["reason_per_bill"] if unavailable else [],
-                         state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})" if unavailable else None,
+                         state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})" if unavailable else vfail_note,
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                                    "media_type": lk2.get("media_type"), "source_url": lk2.get("url"), "other_formats": []},
                          where_to_get_it="the original (see 'original'), or the link"))
@@ -610,6 +647,10 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          not_checked=["reason_per_bill"],
                          state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})",
                          where_to_get_it="the link"))
+            elif vfail:
+                add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", label=note, version=note,
+                         by_settings=bool(rule), date=v.get("date") or None, link=vfail[2].get("url"), caveats=vfail[0],
+                         state_note=vfail_note, where_to_get_it="the link"))
             else:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=note, version=note,
                          by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), not_checked=["content_not_read"],

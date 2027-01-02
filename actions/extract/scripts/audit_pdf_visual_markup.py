@@ -118,7 +118,7 @@ def pick_pdf_versions(metadata: dict) -> list:
     pdf_versions = []
     for v in metadata.get("versions", []):
         for link in v.get("links", []):
-            if "pdf" in link.get("media_type", "").lower():
+            if "pdf" in (link.get("media_type") or "").lower():
                 pdf_versions.append((v.get("note", "") or v.get("date", ""), link["url"]))
                 break
     if len(pdf_versions) <= 2:

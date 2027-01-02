@@ -109,7 +109,7 @@ expect "::error:: names the log" "$(grep -c "^::error::  $VLOG\$" "$D/out")" 1
 
 echo "a metadata.json (and .windycivi/) conflict still resolves as before"
 setup meta
-echo '{"title": "v1", "_processing": {"logs_latest_update": "s1", "text_extraction_latest_update": "E1"}}' > "$O/$BILL/metadata.json"
+echo '{"title": "v1", "_processing": {"logs_latest_update": "s1", "text_extraction_latest_update": "E1", "text_extraction_version_failures": {"https://x.org/a.pdf": {"version": "A", "reason": "download_failed", "checked_at": "E1"}}}}' > "$O/$BILL/metadata.json"
 echo other-sha > "$O/.windycivi/last-processed-sha"
 echo '{"title": "hr2 extracted"}' > "$O/$BILL2/metadata.json"
 other_push extraction
@@ -122,10 +122,24 @@ expect "the auto-merge commit" "$(git -C "$ORIGIN" log -1 --format=%s main)" "ðŸ
 expect "our data, our logs stamp, extraction's stamp" \
   "$(git -C "$ORIGIN" show "main:$BILL/metadata.json" | jq -c '[.title, ._processing.logs_latest_update, ._processing.text_extraction_latest_update]')" \
   '["v2","s2","E1"]'
+expect "extraction's version failures kept" \
+  "$(git -C "$ORIGIN" show "main:$BILL/metadata.json" | jq -c '._processing.text_extraction_version_failures | keys')" \
+  '["https://x.org/a.pdf"]'
 expect ".windycivi/ keeps ours" "$(git -C "$ORIGIN" show main:.windycivi/last-processed-sha)" run-sha
 expect "the other side's other change kept" "$(git -C "$ORIGIN" show "main:$BILL2/metadata.json")" '{"title": "hr2 extracted"}'
 expect "the run's vote line kept" "$(git -C "$ORIGIN" show "main:$VLOG" | tail -1)" '{"motion": "run"}'
 expect "no commit with markers" "$(marker_commits)" 0
+
+echo "a version-failures record extraction cleared stays cleared"
+setup cleared
+echo '{"title": "v1", "_processing": {"logs_latest_update": "s1", "text_extraction_latest_update": "E2"}}' > "$O/$BILL/metadata.json"
+other_push extraction
+echo '{"title": "v2", "_processing": {"logs_latest_update": "s2", "text_extraction_latest_update": "E1", "text_extraction_version_failures": {"https://x.org/a.pdf": {"version": "A", "reason": "download_failed", "checked_at": "E1"}}}}' > "$R/$BILL/metadata.json"
+run_script SCRAPER_DATA_SHA=run-sha
+expect "exit 0" "$rc" 0
+expect "extraction's stamp, its record gone" \
+  "$(git -C "$ORIGIN" show "main:$BILL/metadata.json" | jq -c '[.title, ._processing.text_extraction_latest_update, ._processing.text_extraction_version_failures]')" \
+  '["v2","E2",null]'
 
 echo "a metadata.json conflict in the push-retry loop still resolves"
 setup meta-retry; fake_push_race
