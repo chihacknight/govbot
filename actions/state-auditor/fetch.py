@@ -7,7 +7,9 @@ replayed. Shape:
      "repos": [{"name", "state", "session", "kind" (old|pair), "scraper", "data", "schedule" (cron|manual),
                 "runner", "seeded", "cron_live": [cron...] | null, "workflow_state": str | null,
                 "runs": [run...], "warning_history": {date: entry} | null,
-                "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion}] | null,
+                "new_bills_seen": {date: n} | null, "format_runs": [{created_at, status, conclusion, id, html_url}] |
+                null, "format_error": {"run": id, "title", "message"} | null (the newest format run, when it
+                failed: its first failure annotation, e.g. #722's "First load waiting"),
                 "vote_key_renames": {"pending": {night: {rule: n}}, "person": {night: {reason: pairs}},
                                      "groups": {night: n}, "largest_group": n, "pairs": n, "done": n, "kept": n,
                                      "manifests": n} | null (see
@@ -539,7 +541,8 @@ def _data_bills_before(api, data, state, session, before, summary_before=None):
 def fetch_repo(api, repo, now, since, known_ids):
     """One scraper repo (and its data repo). Every read that fails is named in repo['errors']."""
     r = dict(repo, not_created=False, cron_live=None, workflow_state=None, runs=[], warning_history=None,
-             new_bills_seen=None, format_runs=None, vote_key_renames=None, vote_key_returns=None, errors=[])
+             new_bills_seen=None, format_runs=None, format_error=None, vote_key_renames=None, vote_key_returns=None,
+             errors=[])
     scr, data = repo["scraper"], repo["data"]
 
     def attempt(what, fn):
@@ -635,8 +638,29 @@ def fetch_repo(api, repo, now, since, known_ids):
         f"repos/{data}/actions/workflows/format.yml/runs?created=>={fsince}", "workflow_runs", max_pages=1))
     if fruns is not None:
         r["format_runs"] = sorted(({"created_at": f["created_at"], "status": f["status"],
-                                    "conclusion": f["conclusion"]} for f in fruns), key=lambda f: f["created_at"])
+                                    "conclusion": f["conclusion"], "id": f.get("id"), "html_url": f.get("html_url")}
+                                   for f in fruns), key=lambda f: f["created_at"])
+        done = [f for f in r["format_runs"] if f["status"] == "completed"]
+        if done and done[-1]["conclusion"] == "failure" and done[-1]["id"]:
+            # Why it's red, in 2 calls, only for a newest run that failed: its failed jobs' failure annotations (#722's
+            # `::error title=First load waiting::…` is one; GitHub's own "Process completed with exit code N" comes last)
+            r["format_error"] = attempt("format run annotations", lambda: _format_error(api, data, done[-1]["id"]))
     return r
+
+
+def _format_error(api, data, run_id):
+    """{"run", "title", "message"} of the run's first failure annotation (one of ours before GitHub's exit-code one),
+    or None when it has none."""
+    jobs = api.get(f"repos/{data}/actions/runs/{run_id}/jobs")["jobs"]
+    found = []
+    for j in jobs:
+        if j.get("conclusion") == "failure":
+            found += [a for a in api.get(f"repos/{data}/check-runs/{j['id']}/annotations")
+                      if a.get("annotation_level") == "failure"]
+    found.sort(key=lambda a: str(a.get("message") or "").startswith("Process completed with exit code"))
+    if not found:
+        return None
+    return {"run": run_id, "title": str(found[0].get("title") or "")[:80], "message": str(found[0].get("message") or "")[:300]}
 
 
 UPSTREAM = "openstates/openstates-scrapers"

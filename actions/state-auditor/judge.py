@@ -828,6 +828,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
     _vote_key_renames(repos, items, unreadable, candidate, report)
     _vote_key_returns(repos, items, unreadable, candidate, report)
+    _format_failures(repos, items, unreadable, candidate, window_start, now)
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
@@ -932,9 +933,13 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
         idle = r["schedule"] == "manual" and not any(ts(v["created_at"]) >= window_start for v in fresh_final.get(key, []))
         nbs = r.get("new_bills_seen")
         if nbs is None:
+            unread = any(e.startswith("latest_timestamp_seen") for e in r.get("errors") or [])
+            if not unread and format_night(r.get("format_runs"), window_start, now)[0] == "red":
+                report["format_failed"].append(r["name"])  # never formatted, and its format is red (#722's hold too)
+                continue
             if idle:
                 continue
-            if any(e.startswith("latest_timestamp_seen") for e in r.get("errors") or []):
+            if unread:
                 report["bills_unreadable"].append(r["name"])
             else:
                 report["bills_no_record"].append(r["name"])
@@ -1218,6 +1223,80 @@ def _vote_key_renames(repos, items, unreadable, candidate, report):
             candidate(keys[1], repo=key, name=name, kind="vote_key_person", since=since, count=p,
                       what=f"{name}: {_plural(p, 'likely vote-key rename')} for a person to decide ({why}){done}",
                       evidence=evidence, check=f"in {r['data']}, {decide}")
+
+
+FIRST_LOAD_WAITING = "First load waiting"  # #722's ::error title: a new repo's first load held over 48 h, now red
+
+
+def format_night(fr, window_start, now):
+    """(tonight, red days in a row, whether that streak reaches the oldest day read, the oldest and newest red run of
+    it) from a data repo's format runs (fetch reads 3 days). tonight is "green" (a run succeeded since the last audit,
+    at least the last 24 h), "running", "red" (runs finished there, none succeeded) or None (no run, or no runs read),
+    as the daily log's format line reads it. A day is green when a run that day succeeded."""
+    if fr is None:
+        return None, 0, False, None, None
+    format_from = min(window_start, now - dt.timedelta(hours=24))
+    in_window = [f for f in fr if format_from <= ts(f["created_at"]) <= now]
+    if any(f["conclusion"] == "success" for f in in_window):
+        tonight = "green"
+    elif any(f["status"] != "completed" for f in in_window):
+        tonight = "running"
+    else:
+        tonight = "red" if in_window else None
+    days = defaultdict(list)
+    for f in fr:
+        if f["status"] == "completed":
+            days[f["created_at"][:10]].append(f)
+    streak, first, newest, green = 0, None, None, False
+    for d in sorted(days, reverse=True):
+        if any(f["conclusion"] == "success" for f in days[d]):
+            green = True
+            break
+        streak += 1
+        first = days[d][0]
+        newest = newest or days[d][-1]
+    # "at least": the streak reaches the first day fetch reads (3 days back), so it may have started before
+    open_ended = bool(first) and not green and first["created_at"][:10] <= (now - dt.timedelta(days=3)).date().isoformat()
+    return tonight, streak, open_ended, first, newest
+
+
+def _format_failures(repos, items, unreadable, candidate, window_start, now):
+    """Needs you when format is red (#722's review, S2): a data repo never formatted (no latest_timestamp_seen.txt)
+    whose format run failed, at once, #722's first load held over 48 h included; a formatted one red on its second
+    night in a row. Also for an on-demand pair, when a format run exists. One item per repo, `format:`, with the
+    newest red run; it clears with the next green night. A night without a format run, one still running, or runs
+    that couldn't be read keep it as it was."""
+    for r in repos:
+        key, name, data = r["scraper"], r["name"], r["data"]
+        k = f"format:{key}"
+        fr = r.get("format_runs")
+        tonight, streak, open_ended, first, newest = format_night(fr, window_start, now)
+        keep = key in unreadable or fr is None or tonight in (None, "running")
+        if keep or tonight == "green":
+            if keep and k in items:
+                candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
+            continue
+        never = r.get("new_bills_seen") is None and not any(
+            e.startswith("latest_timestamp_seen") for e in r.get("errors") or [])
+        if not never and streak < 2:
+            continue  # one red night on a formatted repo: the daily log's line only
+        err = r.get("format_error") if (r.get("format_error") or {}).get("run") == newest.get("id") else None
+        waiting = bool(err) and err.get("title") == FIRST_LOAD_WAITING
+        if waiting:
+            why = ": its first load waited more than 48 h for a complete scrape, so nothing is loaded"
+        elif err and err.get("message"):
+            why = f" ({_code(err['message'], 120)})"
+        else:
+            why = ""
+        at_least = "at least " if open_ended and streak > 1 else ""
+        what = (f"{name}: the first format of {data} failed{why}" if never and streak < 2 else
+                f"{name}: format of {data} failed {at_least}{streak} nights in a row{why}")
+        check = ("the scraper repo's newest run: its scrape ended without its final commit, or is still going after "
+                 "48 h; start a scrape by hand (#722: a first load waits for a complete scrape)" if waiting else
+                 "the failed step in that run's log; format runs again every night")
+        candidate(k, repo=key, name=name, kind="first_format_failed" if never else "format_failed",
+                  since=first["created_at"], count=streak, since_prefix=at_least,
+                  what=what, evidence=newest.get("html_url"), check=check)
 
 
 # A return's vote (format: against the new key's newest line) in plain words, in this order

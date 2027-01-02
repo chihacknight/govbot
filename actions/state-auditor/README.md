@@ -25,6 +25,7 @@ this auditor can detect", never "verified".
 | Did it update the data | Each run's `audit-summary-…` artifact (kept 30 days) | See below |
 | Fallback | `.windycivi/warning_history.json` | Only without an artifact, and only when one run finished that UTC day (it keeps one entry per day) |
 | New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
+| Format red | The same `format.yml` runs (3 days back); for a newest run that failed, its failed jobs' failure annotations (2 calls) | See "Format red" below |
 | Likely vote-key renames | The data repo's `.windycivi/vote_key_renames.jsonl` (format's, #684) and the relabel manifests in `.windycivi/relabels/` | See the rules below. 1 call for a repo without the file; with it, 1 more for the listing and 1 per manifest (at most 200; 20 MB a file, 50 MB a repo) |
 | Old vote keys back after the relabel | The data repo's `.windycivi/vote_key_returns.jsonl` (format's, #699) and the same relabel manifests | See the rules below. 1 call for a repo without the file; with it, the manifests the renames read already read, never read again (without a renames file, 1 for the listing and 1 per manifest). Same limits, the returns file counted in the repo's 50 MB |
 | Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting; frozen for 2027 (below) |
@@ -71,6 +72,20 @@ this auditor can detect", never "verified".
   CA 2025-26 runs monthly (`3 7 2 * *`, #595/#596), so it's late only 30 h after its slot (the line says when it
   was due), not after 54 h. `run_interval_hours` sets the interval instead, only for a cron that can't be read; a
   cron that can't be read without it keeps the daily limits, so it's never hidden.
+- **Format red** (#722's review, S2). Format goes red on a night when its runs since the last audit (at least the
+  last 24 h) all failed; the daily log's bills line says "format failed: X", a never-formatted repo too (it used to
+  read "no new-bill record yet", the same as a normal first night). Needs you:
+  - a repo **never formatted** (no `latest_timestamp_seen.txt`) at once: "ND 70: the first format of <data repo>
+    failed". #722 holds a new repo's first load while its scrape is incomplete and goes red after 48 h with
+    `::error title=First load waiting::`; the item then says the first load waited more than 48 h and asks for a
+    scrape by hand. Any other failure shows its first failure annotation (ours before GitHub's "Process completed
+    with exit code"), in a code span;
+  - a **formatted** repo on its second red night in a row ("format of <data repo> failed 2 nights in a row"); one red
+    night is the daily-log line only. A day counts as green when a run that day succeeded;
+  - on-demand pairs too (FL's), when a format run exists since the last audit.
+  One item per repo, `format:`, with the newest red run as its evidence and the first red run as its start; it
+  clears with the next green night. A night without a format run, one still running, or runs that couldn't be read
+  keep it as it was.
 - **Listed, not created yet:** a pair in `jurisdictions.yml` whose scraper repo doesn't exist on GitHub yet is one
   daily-log line ("Listed, not created yet: AK 35"), not four "Couldn't read … 404" lines. It's no failure and
   opens nothing; an item it had stays as it was. Only the workflow's 404 makes the auditor ask whether the repo
