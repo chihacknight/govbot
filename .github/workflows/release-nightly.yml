@@ -397,11 +397,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if gh release view nightly >/dev/null 2>&1; then
-            # Move the tag to this commit (assets stay attached to the release).
-            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
-              -f sha="$GITHUB_SHA" -F force=true >/dev/null
-          else
+          # The tag is moved LAST (below), after every asset is in place: the daily `due` check reads the tag as
+          # "what is published", so a release step that fails part-way must leave it behind for the next run to build.
+          if ! gh release view nightly >/dev/null 2>&1; then
+            # First release only: creating it sets the tag to this commit before the uploads.
             gh release create nightly --prerelease --target "$GITHUB_SHA" \
               --title nightly --notes "Nightly build of main (the last merge that changed the CLI or the bundle)."
           fi
@@ -439,3 +438,6 @@ jobs:
               gh release delete-asset nightly "$name" --yes
             fi
           done
+          # Every asset is this commit's now: only now say so (assets stay attached to the release).
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" \
+            -f sha="$GITHUB_SHA" -F force=true >/dev/null
