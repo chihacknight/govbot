@@ -468,6 +468,82 @@ class AnyRepo(RepoCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse([l for l in self.lines("il", "103rd", "HB1") if l["how"] == "earlier_scrape"])
 
+    # A version posted only as a Word file (PR: 12,739 of 23,705 versions in 2025-2028): govbot holds its link and
+    # says why, not "tried_failed / no_versions_found" (nothing was tried).
+    DOC = {"url": "https://example.org/PC0595.doc", "media_type": "application/msword"}
+    DOCX = {"url": "https://example.org/PC0595-inf.DOCX", "media_type": ""}  # a Word link known by its name only
+
+    def word_bill(self, versions, reason=None, held=()):
+        """fl HB1 with these versions ({note: links}), marked unavailable for reason, the notes in held saved with text."""
+        make_bill(self.repo, "fl", "2027", "HB1", with_text=False)
+        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md["versions"] = [{"note": n, "date": "2027-01-10", "links": links} for n, links in versions.items()]
+        if reason:
+            md["_processing"] = {"text_extraction_unavailable": {"reason": reason, "checked_at": "2027-01-02T00:00:00Z"}}
+        write(f"{d}/metadata.json", json.dumps(md))
+        b = builder()
+        for n in held:
+            fn = b.safe_filename(versions[n][-1]["url"], n, "pdf")
+            write(f"{d}/files/{fn}", PDF)
+            write(f"{d}/files/{b.text_name(fn, 'pdf')}", TEXT)
+        commit_all(self.repo)
+        r = self.build("fl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
+        return {(l["source"], l["label"]): l for l in self.lines("fl", "2027", "HB1")}
+
+    def cav(self, l):
+        return [c["code"] for c in l["caveats"]]
+
+    def test_a_word_only_version_is_link_only_with_a_caveat_saying_why(self):
+        for reason in ("word_not_read", "no_versions_found", None):  # extract's new mark, its old one, none
+            with self.subTest(reason=reason):
+                self.tearDown(); self.setUp()
+                got = self.word_bill({"Radicado": [self.DOC], "Informe": [self.DOCX]}, reason)
+                for note, link in (("Radicado", self.DOC), ("Informe", self.DOCX)):
+                    l = got[("state_text", note)]  # the state's text, not a PDF's
+                    self.assertEqual((l["status"], self.cav(l), self.codes(l) - {"state_settings_unchecked"}, l["link"]),
+                                     ("link_only", ["word_not_read"], {"content_not_read"}, link["url"]), l)
+                    self.assertIn("doesn't read Word files yet", l["caveats"][0]["says"])
+                    self.assertEqual((l["read_from"], l["original"], l["state_note"], l["where_to_get_it"]),
+                                     (None, None, None, "the link (a Word file)"))
+                self.assertNotIn(("pdf_text", "Radicado"), got)
+                self.assertEqual(got[("pdf_text", None)]["status"], "none_for_this_bill")  # no PDF version
+                self.assertFalse([l for l in got.values() if l["status"] == "tried_failed"])
+
+    def test_a_version_with_word_and_a_pdf_reads_the_pdf(self):
+        got = self.word_bill({"Radicado": [self.DOC, pdf("https://example.org/PC0595.pdf")]}, held=["Radicado"])
+        l = got[("pdf_text", "Radicado")]
+        self.assertEqual((l["status"], l["read_from"]), ("have", "pdf"))
+        self.assertNotIn("word_not_read", self.cav(l))
+        self.assertEqual([x["url"] for x in l["original"]["other_formats"]], [self.DOC["url"]])
+
+    def test_another_version_of_the_bill_keeps_its_own_reason(self):
+        # extract's reason is per bill: "download_failed+word_not_read". The PDF that failed says download_failed
+        # only; the Word version says word_not_read only; a bill marked only for its Word version says nothing of it
+        # on a PDF version it holds no copy of (a version added since: link only, as before).
+        got = self.word_bill({"Radicado": [self.DOC], "Enrolled": [pdf("https://example.org/e.pdf")]},
+                             "download_failed+word_not_read")
+        self.assertEqual((got[("pdf_text", "Enrolled")]["status"], self.cav(got[("pdf_text", "Enrolled")])),
+                         ("tried_failed", ["download_failed"]))
+        self.assertEqual(self.cav(got[("state_text", "Radicado")]), ["word_not_read"])
+        self.tearDown(); self.setUp()
+        got = self.word_bill({"Radicado": [self.DOC], "Enrolled": [pdf("https://example.org/e.pdf")]}, "word_not_read")
+        self.assertEqual((got[("pdf_text", "Enrolled")]["status"], self.cav(got[("pdf_text", "Enrolled")])),
+                         ("link_only", []))
+
+    def test_a_version_in_another_format_not_read_says_so(self):
+        got = self.word_bill({"Radicado": [{"url": "https://example.org/PC0595.wpd", "media_type": "application/wordperfect"}]},
+                             "format_not_read")
+        l = got[("state_text", "Radicado")]
+        self.assertEqual((l["status"], self.cav(l), l["where_to_get_it"]), ("link_only", ["format_not_read"], "the link"))
+
+    def test_a_version_with_no_links_is_as_before(self):
+        got = self.word_bill({"Radicado": []}, "no_versions_found")
+        l = got[("pdf_text", "Radicado")]
+        self.assertEqual((l["status"], self.cav(l), l["link"]), ("tried_failed", ["no_versions_found"], None))
+
 
 
 def pdf(url):

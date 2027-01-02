@@ -101,6 +101,10 @@ CAVEATS = {
     "parsing_failed": "The document was downloaded but its text could not be read.",
     "placeholder_only": "The state's page had no text, only a placeholder (one filled in by JavaScript, or a notice such as 'too large for display'); the state_note says which.",
     "no_versions_found": "Govbot's extract step found no version it could download.",
+    # A version posted only in a type govbot doesn't read yet (status link_only: nothing was tried). Extract
+    # records the same codes as the bill's reason; this program says them on the version's own line.
+    "word_not_read": "The state posts this version only as a Word file (.doc or .docx), and govbot doesn't read Word files yet. The link is to the Word file.",
+    "format_not_read": "The state posts this version only in a format govbot doesn't read yet (not XML, HTML or PDF; see 'link').",
     "original_held_no_text": "Govbot holds the original (see 'original') but no text read from it: reading it failed or was never finished.",
     # Documents fetched for the archive repos after their sessions (decision 8, the 2026-12-08 fetch).
     "fetched_later": "Fetched by govbot from the state's link after the session (see 'original.fetched_at'). The state may have changed or replaced the document since the bill was acted on.",
@@ -189,6 +193,21 @@ def kind_of(media_type):
     if m in ("text/xml", "application/xml") or m.endswith("+xml"):  # not Word's ...openxmlformats... types
         return "xml"
     return "pdf" if "pdf" in m else None
+
+
+def unread_format(links):
+    """'word_not_read' when a version's links are all of kinds this program doesn't read (not xml, html, pdf) and
+    one is a Word file (its media type, or a link ending .doc/.docx); 'format_not_read' when none is Word; None
+    when it has no link or one it reads. govbot's extract step has the same rule (actions/extract/utils/
+    text_extraction.py unread_format): it downloads nothing for such a version."""
+    links = [x for x in links or [] if x.get("url")]
+    if not links or any(kind_of(x.get("media_type")) for x in links):
+        return None
+    for x in links:
+        m = (x.get("media_type") or "").lower()
+        if "msword" in m or "wordprocessingml" in m or x["url"].lower().split("?")[0].split("#")[0].endswith((".doc", ".docx")):
+            return "word_not_read"
+    return "format_not_read"
 
 
 def read_extracted(path):
@@ -424,10 +443,16 @@ def current_unavailable(proc):
     return rec, None
 
 
+UNREAD_FORMATS = ("word_not_read", "format_not_read")
+
+
 def extract_reasons(rec):
-    """extract's recorded reason codes ('download_failed+no_text_layer') as caveats."""
+    """extract's recorded reason codes ('download_failed+no_text_layer') as caveats, for a version this program
+    can read: the unread-format codes are about the bill's other versions (each has its own link_only line), so
+    they're left out, and [] when nothing else is left."""
     reasons = [x for x in (rec.get("reason") or "").split("+") if x] or ["no_versions_found"]
-    return [c if c in CAVEATS else {"code": c, "says": f"Govbot's extract step gave the reason '{c}'."} for c in reasons]
+    return [c if c in CAVEATS else {"code": c, "says": f"Govbot's extract step gave the reason '{c}'."}
+            for c in reasons if c not in UNREAD_FORMATS]
 
 
 def carried_lines(bill_dir):
@@ -585,28 +610,39 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                         for sub in ("", "documents/"):
                             if not held and os.path.exists(f"{files}/{sub}{fn}"):
                                 held = (lk2, pref, sub + fn)
-            # the source follows the file held (a held PDF is pdf_text), else the first link
+            unread = None if held else unread_format(v.get("links"))  # posted only as Word (or another kind not read)
+            # the source follows the file held (a held PDF is pdf_text), else the first link; a version posted only
+            # in a format not read (PR's Word files) is the state's text, not a PDF's
             s = rule["source"] if rule else (("pdf_text" if held[1] == "pdf" else "state_text") if held
+                                             else "state_text" if unread
                                              else ("state_text" if kind_of(lk.get("media_type")) in ("xml", "html") else "pdf_text"))
             pdf = next((x for x in v.get("links") or [] if kind_of(x.get("media_type")) == "pdf"), None)
             unread_versions += s == "state_text"
             if s == "state_text" and pdf:  # no text read for this version: its PDF is not 'not needed'
                 unread_pdfs.append((note, v.get("date"), pdf, "no text of this version was read (see the state_text line)"))
+            why = extract_reasons(unavailable) if unavailable else []
             if held:
                 lk2, kind, fn = held
                 ob = open(f"{files}/{fn}", "rb").read()
                 sha = hashlib.sha256(ob).hexdigest()
                 add(line(bill_key, s, rows[s], id=f"{s}:sha256:{sha}", status="tried_failed", label=note, version=note,
                          by_settings=bool(rule), date=v.get("date") or None, read_from=kind, link=lk2.get("url"),
-                         caveats=["original_held_no_text"] + (extract_reasons(unavailable) if unavailable else []),
+                         caveats=["original_held_no_text"] + why,
                          not_checked=["reason_per_bill"] if unavailable else [],
                          state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})" if unavailable else None,
                          original={"branch": ORIGINALS_ON, "path": f"{rel_dir}/files/{fn}", "sha256": sha, "bytes": len(ob),
                                    "media_type": lk2.get("media_type"), "source_url": lk2.get("url"), "other_formats": []},
                          where_to_get_it="the original (see 'original'), or the link"))
-            elif unavailable:
+            elif unread:
+                # nothing was tried: govbot holds the state's link, and the caveat says why it holds only that
+                lk = next(x for x in v["links"] if unread_format([x]) == unread)  # the Word file, when there is one
+                add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=note, version=note,
+                         by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), caveats=[unread],
+                         not_checked=["content_not_read"],
+                         where_to_get_it="the link (a Word file)" if unread == "word_not_read" else "the link"))
+            elif why:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", label=note, version=note,
-                         by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), caveats=extract_reasons(unavailable),
+                         by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), caveats=why,
                          not_checked=["reason_per_bill"],
                          state_note=f"govbot's extract step marked this bill's text unavailable (checked {unavailable.get('checked_at')})",
                          where_to_get_it="the link"))
