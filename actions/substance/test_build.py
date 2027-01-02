@@ -1105,5 +1105,19 @@ class BuiltRepoSettings(RepoCase):
         self.assertEqual((cites["status"], cites["where_to_get_it"].split(";")[0]), ("not_collected", "bill JSON sectionAffectedList[].secNo"))
 
 
+    def test_mt_code_sections_are_statutes_but_the_chapter_law_is_left_out(self):
+        cite = lambda c, pub="Montana Code Annotated", t="proposed": {"publication": pub, "citation": c, "citation_type": t, "url": None}
+        self.one_bill("mt", "2027", citations=[cite("32-1-234"), cite("32-6-104"), cite("32-1-234"), cite("Chapter 12", "Montanta Chapter Laws", "chapter")])
+        commit_all(self.repo)
+        st = [l for l in self.sorted_lines("mt", "2027") if l["source"] == "state_statutes"]
+        self.assertEqual([(l["status"], l["items"]) for l in st], [("have", ["32-1-234", "32-6-104"])])
+
+    def test_mt_a_bill_with_no_code_sections_yet_isnt_none(self):
+        # LC drafts, and bills the 2027 scraper fix hasn't reached: not collected, never "none for this bill"
+        self.one_bill("mt", "2027")
+        commit_all(self.repo)
+        st = [l for l in self.sorted_lines("mt", "2027") if l["source"] == "state_statutes"]
+        self.assertEqual([l["status"] for l in st], ["not_collected"])
+
 if __name__ == "__main__":
     unittest.main()

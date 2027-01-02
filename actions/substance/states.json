@@ -761,6 +761,14 @@
     "source": "state_tags",
     "label": "subjects",
     "note": "Montana's subject descriptions only; its subject codes and primary-subject flag are dropped"
+   },
+   "citations": {
+    "source": "state_statutes",
+    "label": "Montana Code sections it amends or repeals",
+    "types": [
+     "proposed"
+    ],
+    "note": "the Montana Code Annotated sections the Legislature's bill system lists as amended or repealed by the bill; sections it newly enacts have no number yet and aren't listed, and an enacted bill's session-law chapter is left out"
    }
   },
   "version_sources": [
