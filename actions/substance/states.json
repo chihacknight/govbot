@@ -204,7 +204,6 @@
   "cut_from_text": []
  },
  "usa": {
-  "rebuild": {"*": "", "119": "2027-01-02-builder-catch-up"},
   "checked_on": "119",
   "fields": {
    "title": {
