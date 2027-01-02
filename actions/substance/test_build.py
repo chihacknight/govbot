@@ -1001,6 +1001,30 @@ class BuiltRepoSettings(RepoCase):
         cites = next(l for l in ls if l["source"] == "state_statutes")
         self.assertEqual((cites["status"], cites["where_to_get_it"].split(";")[0]), ("not_collected", "bill JSON sectionAffectedList[].secNo"))
 
+    def test_mo_summaries_fiscal_notes_and_amendments(self):
+        # labels as Missouri listed them in 2026 (the Senate's floor items keep their line breaks)
+        senate = lambda s: s + "\r\n                    \r\n                        3/23/2026 - Adopted"
+        ls = self.assert_sorted("mo", "2027", versions=[
+            ("Introduced", "pdf_text"), ("1792S.01I - Introduced", "pdf_text"), ("House Committee Substitute", "pdf_text"),
+            ("5607S.03R - Re-Perfected", "pdf_text"), ("Senate Substitute (Senate Floor Substitute)", "pdf_text"),
+            (senate("3/23/2026 - SS for SCS S offered (Brown-26)--(4335S.04F)"), "pdf_text"),  # a substitute: the whole text
+            ("Amendment HA 1 (Adopted)", "amendment_text"), ("Amendment 5669H01.01H (Distributed)", "amendment_text"),
+            ("Amendment HPA 1 (Adopted)", "amendment_text"), ("Amendment SENATE AMENDMENTS (Distributed)", "amendment_text"),
+            (senate("3/23/2026 - SA 1 to SS for SCS S offered & adopted (Nicola)--(4335S04.03S)"), "amendment_text"),
+            (senate("5530S15.02S - SA 1 SS 2"), "amendment_text"),
+            ("Amendment CCR (Distributed)", None), (senate("5/15/2026 - CCR S offered & adopted (5285S11.1SR)"), None),
+            (senate("5/11/2026 - S adopted CCR (4981S06.1SR)"), None)],
+            documents=[("Bill Summary (Introduced)", "state_summary"), ("Bill Summary (House Committee Substitute)", "state_summary"),
+                       ("Fiscal Note 0275H.01I.ORG", "fiscal_note"), ("Fiscal Note 4570H.03P.UPD", "fiscal_note"),
+                       ("Bill Summary (Witnesses)", None)],
+            abstracts=[{"note": "abstract", "abstract": "SB 589 - Current law authorizes public library districts ..."}])
+        self.assertEqual({l["status"] for l in ls if l["source"] in ("state_summary", "fiscal_note") and l["label"].startswith(("Bill", "Fiscal"))},
+                         {"link_only"})
+        self.assertEqual([l["label"] for l in ls if l["source"] == "state_summary" and l["status"] == "have"], ["summary"])
+        self.assertEqual(next(l for l in ls if l["source"] == "state_title")["label"], "description")
+        # the witness list and the conference reports are left out, so committee_report stays "not collected"
+        self.assertEqual([l["status"] for l in ls if l["source"] == "committee_report"], ["not_collected"])
+
 
 if __name__ == "__main__":
     unittest.main()

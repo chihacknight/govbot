@@ -1006,7 +1006,22 @@
     "note": "the Senate's summary of the bill's current version (Senate bills only; the Senate's page lists a summary per version, and only the current one is kept)"
    }
   },
-  "version_sources": [],
+  "version_sources": [
+   {
+    "match": "^Amendment CCR\\b|^\\S+ - (S adopted )?CCR\\b",
+    "source": "committee_report",
+    "skip": true,
+    "label_note": "a conference committee report (the House lists it as 'Amendment CCR', the Senate as '... CCR ...'), not the bill's text; left out until it's decided which source it is"
+   },
+   {
+    "match": "^Amendment ",
+    "source": "amendment_text"
+   },
+   {
+    "match": "^\\S+ - SA \\d",
+    "source": "amendment_text"
+   }
+  ],
   "document_sources": [
    {
     "match": "^Bill Summary \\(Witnesses\\)$",

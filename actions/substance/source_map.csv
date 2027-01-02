@@ -280,7 +280,7 @@ mo,state_statutes,no,n/a,n/a,,no,,,no,
 mo,state_summary,yes,nonpartisan_staff,html; pdf,Senate bills: every bill (HTML); House bills: most (PDF),partly,"abstracts (note 'abstract', Senate bills only); House summaries as documents ('Bill Summary (Introduced)' PDF)",OpenStates abstracts (Senate 'CURRENT BILL SUMMARY'); House: PDF only,no,"`abstracts` exist only on Senate bills, and only the current version's summary is kept although the Senate page lists summaries per version ('Available Summaries'). House summaries are separate PDFs per version."
 mo,sponsor_statement,no,n/a,n/a,,no,,,no,
 mo,fiscal_note,yes,fiscal_office,pdf,most (a note per version),partly,"documents ('Fiscal Note 3999H.01I.ORG', House bills only)",PDF only,no,
-mo,committee_report,yes,committee,pdf,bills out of committee,no,,PDF only,no,
+mo,committee_report,yes,committee,pdf,bills out of committee,no,,PDF only,no,"Conference committee reports are listed as versions ('Amendment CCR', Senate '... CCR ...') and witness lists as documents ('Bill Summary (Witnesses)'); govbot's settings leave both out."
 mo,state_text,no,n/a,n/a,,no,,,no,
 mo,pdf_text,yes,legislature,pdf,"every bill, every version",yes,versions (application/pdf),PDF only,no,
 mo,amendment_text,yes,legislature,pdf,amended bills,yes,versions ('Amendment HA 1 (Adopted)'); non-adopted Senate amendments as documents,PDF only,no,
