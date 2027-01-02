@@ -139,7 +139,7 @@
    {
     "match": "Report$",
     "source": "committee_report",
-    "label_note": "a Senate hearing or committee report page"
+    "label_note": "a hearing or committee report page"
    }
   ],
   "text_caveats": {
@@ -148,7 +148,7 @@
    ]
   },
   "text_notes": {
-   "html": "The text starts with the General Court's page heading ('SB18 — Introduced - NH General Court Skip to bill text ...') before the bill's own words. Some older pages (an earlier design, seen on 2025-2026 bills) have no heading."
+   "html": "The text starts with the General Court's page heading (for example, on SB18: 'SB18 — Introduced - NH General Court Skip to bill text ...') before the bill's own words. Some older pages (an earlier design, seen on 2025-2026 bills) have no heading."
   },
   "cut_from_text": [
    {
@@ -156,7 +156,7 @@
     "label": "Analysis (printed in the bill)",
     "versions": ".",
     "start": "ANALYSIS",
-    "end": "-\\s-\\s-|-{5,}|Explanation:"
+    "end": "-\\s-\\s-|-----+|Explanation:"
    },
    {
     "source": "fiscal_note",
