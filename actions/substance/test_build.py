@@ -1133,8 +1133,8 @@ class BuiltRepoSettings(RepoCase):
         self.assertTrue(st[0]["text"].startswith("La Ley 7-2019 busca transparencia."))
 
     def test_pr_exposicion_end_marker_variants(self):
-        # the printed texts split or misspell the end word: DECRETÉSE, "DECRÉTAS - E", "RESUEL VESE", RESUÉLVASE
-        for end in ("DECRETÉSE", "DECRÉTAS - E", "RESUEL VESE", "RESUÉLVASE"):
+        # the printed texts split or misspell the end word: DECRETÉSE, "DECRÉTAS - E", "RESUEL VESE", RESUÉLVASE, RESÚELVESE
+        for end in ("DECRETÉSE", "DECRÉTAS - E", "RESUEL VESE", "RESUÉLVASE", "RESÚELVESE"):
             with self.subTest(end=end):
                 self.tmp.cleanup(); self.setUp()
                 d = self.one_bill("pr", "2025-2028")

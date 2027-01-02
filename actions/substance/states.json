@@ -998,7 +998,7 @@
     "label": "Exposición de Motivos (printed in the bill)",
     "versions": "^(Radicado|Texto de Aprobación|Se dispone|Ley \\d|Res\\. Conj|Proyecto Sustitutivo)",
     "start": "EXPOSICI[OÓ0]N DE MOTIVOS",
-    "end": "DECR[EÉ]T[AEÉ]\\s*S\\s*-?\\s*E|RESU[EÉ]L\\s*V[AE]\\s*SE"
+    "end": "DECR[EÉ]T[AEÉ]\\s*S\\s*-?\\s*E|RES[UÚ][EÉ]L\\s*V[AE]\\s*SE"
    }
   ]
  },
