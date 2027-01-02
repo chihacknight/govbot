@@ -190,7 +190,8 @@ runs:
       # exists", and the run committed nothing. Now every error shows, each GitHub call is tried
       # up to 3 times, and the old asset keeps serving until the new one is there: the new file
       # goes up as `incoming-<name>`, then the old asset is deleted and the new one renamed. The
-      # tag isn't moved; readers find the asset by the tag's name.
+      # tag isn't moved; readers find the asset by the tag's name. A delete counts as done when
+      # the asset is gone afterwards, even if GitHub's answer was an error (ms-20262e, 01-01).
       # If it fails, the run goes on and its last step fails the job. Tested offline by
       # test_nightly_release.sh.
       run: |
@@ -232,6 +233,24 @@ runs:
             esac
             printf '%s' "$id"
           }
+          delete_asset() {  # <asset id>: up to 3 tries; done once the asset is gone, whatever the DELETE said
+            # A DELETE can report an error after it deleted the asset: ms-20262e, run 53146506647
+            # (01-01) got "unexpected end of JSON input", then a 404 on each retry, and stopped
+            # before the rename. So after a failed DELETE, look again: if the asset is gone, go on.
+            local i json n
+            for i in 1 2 3; do
+              if gh api -X DELETE "repos/$GH_REPO/releases/assets/$1"; then return 0; fi
+              json="$(release_json)" || return 1
+              n="$(printf '%s' "$json" | jq -r --argjson id "$1" '[.assets[] | select(.id == $id)] | length')" || {
+                echo "::error::The nightly release's answer isn't a list of assets: ${json:0:300}" >&2; return 1; }
+              if [ "$n" = 0 ]; then
+                echo "  (the DELETE of asset $1 reported an error, but the asset is gone: going on)" >&2; return 0
+              fi
+              if [ "$i" -lt 3 ]; then echo "  (try $i of 3 failed: delete asset $1, still there; retrying)" >&2; sleep "${RETRY_WAIT:-5}"; fi
+            done
+            echo "::error::Couldn't delete asset $1 from the nightly release: it's still there after 3 tries" >&2
+            return 1
+          }
           rc=0; release_json >/dev/null || rc=$?
           if [ "$rc" -eq 4 ]; then
             retry gh release create nightly --repo "$GH_REPO" --title "Nightly OpenStates scrape" "$TGZ"
@@ -248,7 +267,7 @@ runs:
             if [ -z "$have" ] && [ -n "$left_done" ]; then
               retry gh api -X PATCH "repos/$GH_REPO/releases/assets/$left_done" -f name="$name" >/dev/null
             else
-              retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
+              delete_asset "$left"
             fi
           fi
           # --clobber: a try that failed partway may leave its own half-uploaded incoming- behind;
@@ -261,7 +280,7 @@ runs:
             echo "::error::incoming-$name isn't on the nightly release after its upload; the old $name stays"; exit 1
           fi
           old="$(asset_id "$name")"
-          if [ -n "$old" ]; then retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$old"; fi
+          if [ -n "$old" ]; then delete_asset "$old"; fi
           retry gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$name" >/dev/null
           echo "nightly release updated: $name (asset $new)"
         )
