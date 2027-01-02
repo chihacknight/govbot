@@ -150,7 +150,7 @@ def daily_log(rep):
     if rep.get("settings_not_frozen"):
         health.append(f"settings aren't the frozen 2027 set (sha256 {rep['settings_not_frozen'][:12]}, frozen "
                       f"{settings_mod.FROZEN_SHA256[:12]}): a new test period")
-    else:
+    if not rep["settings_problems"] and not rep.get("settings_not_frozen"):
         health.append("settings OK")
     if jur:
         health.append(f"live crons {NOT_CHECKED}")

@@ -3074,6 +3074,27 @@ class Ready2027(unittest.TestCase):
         _, rep = audit(self.healthy(3), settings_doc=None)  # no file: the code defaults alone aren't the set
         self.assertIsNotNone(rep["settings_not_frozen"])
 
+    def test_settings_ok_only_without_problems_and_frozen(self):
+        import settings as settings_mod
+        _, rep = audit(self.healthy(3))
+
+        def health(problems, not_frozen):
+            r = dict(rep, settings_problems=problems, settings_not_frozen=not_frozen)
+            return next(line for line in render.daily_log(r).splitlines() if line.startswith("**Health:**"))
+        frozen_words = f"frozen {settings_mod.FROZEN_SHA256[:12]}): a new test period"
+        line = health([], None)  # no problems, frozen
+        self.assertIn("settings OK", line)
+        line = health(["state pa: unknown setting `x`"], None)  # problems, frozen: no "settings OK"
+        self.assertIn("audit-settings.yml: state pa: unknown setting `x`", line)
+        self.assertNotIn("settings OK", line)
+        line = health([], "ab" * 32)  # no problems, not frozen
+        self.assertIn(frozen_words, line)
+        self.assertNotIn("settings OK", line)
+        line = health(["state pa: unknown setting `x`"], "ab" * 32)  # both
+        self.assertIn("audit-settings.yml: state pa", line)
+        self.assertIn(frozen_words, line)
+        self.assertNotIn("settings OK", line)
+
     # ------------------------------------------------------------------ listed, not created yet
 
     def fetched(self, scraper_exists, repo_fails=False):
@@ -3151,7 +3172,8 @@ class Ready2027(unittest.TestCase):
                  "0 12 * * 1": "2026-12-21T12:00:00Z", "0 12 * * 7": "2026-12-20T12:00:00Z",
                  "0 0 1,15 * *": "2027-01-01T00:00:00Z", "0 6 1 1 *": "2027-01-01T06:00:00Z",
                  "0 6 13 * 5": "2026-12-18T06:00:00Z",  # day of month or day of week, as cron
-                 "0 4-6/2 * * *": "2026-12-15T04:00:00Z"}
+                 "0 4-6/2 * * *": "2026-12-15T04:00:00Z",
+                 "0 6 */2 * 5": "2026-12-25T06:00:00Z"}  # "*/2" counts as unrestricted, so odd day AND Friday (not 12-15, not 12-18)
         for expr, want in cases.items():
             self.assertEqual(iso(judge_mod.cron_next(expr, t)), want, expr)
         for bad in ("manual", "", "0 4 * *", "61 4 * * *", "x 4 * * *", "*/0 * * * *", "0 4 31 2 *"):

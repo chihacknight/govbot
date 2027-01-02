@@ -348,7 +348,7 @@ def cron_next(expr, after, days=400):
         return None
     minutes, hours_, dom, months, dow = fields
     dow = {d % 7 for d in dow}  # 7 is Sunday too
-    dom_any, dow_any = parts[2] == "*", parts[4] == "*"
+    dom_any, dow_any = parts[2].startswith("*"), parts[4].startswith("*")  # "*/2" too, as cron reads it
     start = after.replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
     for i in range(days + 1):
         day = (start + dt.timedelta(days=i)).date()
