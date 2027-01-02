@@ -581,6 +581,19 @@ fi
 # wrote no scrape-summary.json and no warning_history entry (seen on OH's
 # 2026-11-27 run: the log stops at "Created local scrape tarball").
 ERROR_SUMMARY=$(echo "$ERRORS" | { grep -v '^\s*$' || true; } | tail -1 | tr '\n' ' ' | cut -c1-200)
+# TRACEBACKS keeps only 11 lines of each traceback (and 30 in all), so a deeper one lost its last
+# line, and error_summary was a frame line: nc-2025, run 53142273486 (2027-01-01), recorded
+# "    report = do_update(args, other, juris)". So for a traceback, take the exception line from the
+# log itself: the first unindented line after the frames, if it reads "Name: message" (the last
+# traceback's, when there are several).
+if [ "${FAILURE_TYPE_OVERRIDE:-}" != "I1_NO_IMAGE" ] && [ -n "$TRACEBACKS" ]; then
+  LAST_EXCEPTION=$(awk '
+    /^Traceback \(most recent call last\):/ { tb = 1; next }
+    tb && (/^[ \t]/ || /^$/) { next }
+    tb { if ($0 ~ /^[A-Za-z_][A-Za-z0-9_.]*(: |$)/) last = $0; tb = 0 }
+    END { print last }' "$SCRAPE_LOG" 2>/dev/null || true)
+  [ -z "$LAST_EXCEPTION" ] || ERROR_SUMMARY=$(printf '%s' "$LAST_EXCEPTION" | cut -c1-200)
+fi
 
 # Count unique error occurrences (rough estimate)
 if [ "${FAILURE_TYPE_OVERRIDE:-}" = "I1_NO_IMAGE" ]; then
@@ -606,6 +619,16 @@ if [ -n "${FAILURE_TYPE_OVERRIDE:-}" ]; then
   FAILURE_TYPE="$FAILURE_TYPE_OVERRIDE"
 elif [ "$exit_code" -eq 0 ]; then
   FAILURE_TYPE="NONE"
+elif grep -qE "were reported by .*get_session_list\(\) but were not found" "$SCRAPE_LOG" 2>/dev/null; then
+  # The site lists a session the scraper's jurisdiction doesn't have yet (nc-2025, run 53142273486,
+  # 2027-01-01: "Session(s) 2027-2028 Session were reported by NorthCarolina.get_session_list() but
+  # were not found in ..."). os-update checks this before it scrapes anything, whatever session it
+  # was given, so no bill was fetched. First in the list: this message is exact, and the looser
+  # checks below could match other lines of the log. The fix is the session added to the scraper
+  # (upstream, or our patch).
+  FAILURE_TYPE="S7_SESSION_LISTED_UNKNOWN"
+  LISTED=$(sed -n 's/.*Session(s) \(.*\) were reported by .*get_session_list() but were not found.*/\1/p' "$SCRAPE_LOG" 2>/dev/null | tail -1 || true)
+  ERROR_SUMMARY=$(printf "the site lists %s, which the scraper doesn't know yet" "${LISTED:-a session}" | cut -c1-200)
 elif grep -qE "ConnectionRefusedError|Errno 111" "$SCRAPE_LOG" 2>/dev/null; then
   FAILURE_TYPE="N1_ACTIVE_BLOCK"
   IS_ACTIVE_BLOCK="true"

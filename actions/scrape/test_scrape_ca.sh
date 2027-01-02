@@ -19,6 +19,7 @@ cat > "$TMP/bin/docker" <<'FAKE'
 #   noobjects saves the jurisdiction and 3 organization files, "no objects returned", exit 1
 #   crash     saves nothing, some other error, exit 1
 #   empty     saves the jurisdiction file only, exit 0
+#   newsession the site lists a session the scraper doesn't know (os-update's CommandError), exit 1
 case "$1" in
   pull|stop|rm) exit 0 ;;
 esac
@@ -57,6 +58,12 @@ case "$FAKE_CA_MODE" in
   empty)
     echo '{}' > "$host_data/ca/jurisdiction_ca.json"
     exit 0 ;;
+  newsession)
+    echo "Traceback (most recent call last):"
+    echo '  File "/opt/venv/lib/python3.13/site-packages/openstates/cli/update.py", line 349, in check_session_list'
+    echo "    raise CommandError("
+    echo "openstates.exceptions.CommandError: Session(s) 20292030 were reported by California.get_session_list() but were not found in California.legislative_sessions or California.ignored_scraped_sessions."
+    exit 1 ;;
 esac
 FAKE
 chmod +x "$TMP/bin/sleep" "$TMP/bin/docker"
@@ -138,5 +145,15 @@ expect "exit code" "$RC" 0
 expect "tarball" "$(tarball)" absent
 expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"
 expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" UNKNOWN
+
+echo "6. the site lists a session the scraper doesn't know (as NC on 2027-01-01)"
+run_case newsession newsession 20252026
+expect "exit code" "$RC" 1
+expect "tarball" "$(tarball)" absent
+expect "_data/ca untouched" "$(old_bill) $(bills_out)" "kept 1"
+expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" S7_SESSION_LISTED_UNKNOWN
+expect "warning history" "$HISTORY_TYPE" S7_SESSION_LISTED_UNKNOWN
+expect "error_summary names the session" "$(jq -r '.[].error_summary' "$OUT/.windycivi/warning_history.json")" \
+  "the site lists 20292030, which the scraper doesn't know yet"
 
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi
