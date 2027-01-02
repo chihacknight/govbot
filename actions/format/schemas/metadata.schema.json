@@ -175,6 +175,19 @@
         "text_extraction_unavailable": {
           "type": "object",
           "description": "The bill's text is durably unavailable (dead link, no text layer, placeholder): reason, checked_at, and in two-branch repos from_logs_update and from_content_update"
+        },
+        "text_extraction_version_failures": {
+          "type": "object",
+          "description": "Links of versions that got no text on the bill's last successful extraction (another version did), by URL: version (its note), reason (download_failed, no_text_layer, parsing_failed, placeholder_only) and checked_at (the same as text_extraction_latest_update). Replaced by every successful extraction; tried again when the bill changes or the oldest is 15 days old",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["version", "reason", "checked_at"],
+            "properties": {
+              "version": {"type": "string"},
+              "reason": {"type": "string"},
+              "checked_at": {"type": "string", "format": "date-time"}
+            }
+          }
         }
       },
       "additionalProperties": false,

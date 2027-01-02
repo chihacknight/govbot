@@ -209,7 +209,7 @@ def version_candidates(links):
     seen_types = set()
     for preferred_type in MEDIA_TYPE_PREFERENCE:
         for link in links:
-            media_type = link.get("media_type", "")
+            media_type = link.get("media_type") or ""  # null in some scrapes (DC's July-2026 archive, B26-0207)
             url = link.get("url")
             if not url or preferred_type in seen_types:
                 continue
@@ -247,9 +247,12 @@ def candidate_paths(url: str, media_type: str, item_note: str, files_dir: Path, 
 def versions_not_held(metadata_file: Path, files_dir: Path) -> list:
     """The notes of the bill's versions[] extract would download but holds no copy of: none of its candidates has
     both its file and its extracted text in files_dir (the test extract itself makes before downloading). A version
-    whose only link is text/plain is left out: extract doesn't download that type."""
+    whose only link is text/plain is left out: extract doesn't download that type. So is a version extract tried
+    and failed on (a link in _processing.text_extraction_version_failures): it has its own 15-day retry, as an
+    unavailable bill does, and an image-only PDF kept without text would otherwise be fetched again every token."""
     with open(metadata_file, "r", encoding="utf-8") as f:
         metadata = json.load(f)
+    failed = (metadata.get("_processing") or {}).get(VERSION_FAILURES) or {}
     missing = []
     for item in metadata.get("versions") or []:
         # a text/plain link alone isn't one extract downloads: marking it would send the bill down the full path for nothing
@@ -260,18 +263,22 @@ def versions_not_held(metadata_file: Path, files_dir: Path) -> list:
             if (target_dir / filename).exists() and (target_dir / text_filename).exists():
                 held = True
                 break
-        if candidates and not held:
+        if candidates and not held and not any(url in failed for url, _ in candidates):
             missing.append(item.get("note", ""))
     return missing
 
 
-def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
+def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path, version_failures: Optional[dict] = None):
     """
     Extract bill text for a single bill from its metadata.json file.
 
     Args:
         metadata_file: Path to metadata.json file
         files_dir: Path to files/ directory for this bill
+        version_failures: if given, filled with {url: {"version": note, "reason": code}} for every link of a
+            version that ended with no text, each with its own content-shaped reason (download_failed,
+            no_text_layer, parsing_failed, placeholder_only). A save error is ours, not the link's: not listed.
+            The caller records them when the bill succeeds on another version (update_text_extraction_timestamp).
 
     Returns:
         (success, unavailable_reason) tuple.
@@ -333,6 +340,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
 
                 extracted_successfully = False
                 saw_placeholder_html = False
+                tried = {}  # url -> the content-shaped reason this version's link gave no text
 
                 for url, media_type in candidates:
                     # Where this specific version/document would be saved, computed *before* touching the network
@@ -405,6 +413,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             },
                         )
                         content_failure_reasons.add("download_failed")
+                        tried[url] = "download_failed"
                         continue
 
                     if "pdf" in media_type.lower() and not extracted_text:
@@ -414,6 +423,17 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         # PyPDF2 / PyMuPDF can OCR. Distinct from a download
                         # failure: the document exists and was fetched fine.
                         print(f"   ❌ PDF has no extractable text: {url}")
+                        # Keep the original anyway, byte for byte (originals are preservation, and a later
+                        # reader may OCR it): with no _extracted.txt beside it, it's never taken for a version
+                        # we have, so the next try downloads it again
+                        print(f"   💾 Saving the PDF without text to: {content_file}")
+                        try:
+                            with open(content_file, "wb") as f:
+                                f.write(content)
+                        except Exception as e:
+                            print(f"   ❌ Error saving PDF: {e}")
+                            had_save_error = True
+                            continue
                         record_failed_bill(
                             bill_id=bill_id,
                             error_type="parsing",
@@ -426,6 +446,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             },
                         )
                         content_failure_reasons.add("no_text_layer")
+                        tried[url] = "no_text_layer"
                         continue
 
                     print(f"   📄 Downloaded {len(content)} {'bytes' if is_binary_content else 'characters'}")
@@ -469,6 +490,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             },
                         )
                         content_failure_reasons.add("parsing_failed")
+                        tried[url] = "parsing_failed"
                         continue
 
                     if "html" in media_type.lower() and extracted_data.get(
@@ -482,6 +504,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             f"(no real content) -- falling back to next media type"
                         )
                         saw_placeholder_html = True
+                        tried[url] = "placeholder_only"
                         continue
 
                     # Save the original exactly as the server sent it -- bytes
@@ -566,6 +589,9 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         additional_info={"item_note": item_note},
                     )
                     content_failure_reasons.add("placeholder_only")
+                if not extracted_successfully and version_failures is not None:
+                    for url, reason in tried.items():
+                        version_failures[url] = {"version": item_note, "reason": reason}
 
         if success_count > 0:
             return True, None
@@ -663,18 +689,23 @@ def process_bills_in_batch(
                     files_dir.mkdir(parents=True, exist_ok=True)
 
                 # Extract text for this bill
+                failed_versions = {}  # a version that got no text while another did: recorded with the stamp
                 success, unavailable_reason = extract_bill_text_from_metadata(
-                    metadata_file, files_dir
+                    metadata_file, files_dir, failed_versions
                 )
 
                 stamp = None  # two-branch mode: written in the flush that builds the bill's substance.jsonl
                 if success:
                     success_count += 1
                     # Update processing timestamp
+                    if failed_versions:
+                        print(f"   📌 {len(failed_versions)} link(s) of a version got no text "
+                              f"({', '.join(sorted({r['reason'] for r in failed_versions.values()}))}): recorded, "
+                              f"tried again in {VERSION_RETRY_DAYS} days or when the bill changes")
                     if two_branch is not None:
-                        stamp = lambda mf=metadata_file, at=handled_at, v=from_logs, c=from_content: update_text_extraction_timestamp(mf, at, v, c)
+                        stamp = lambda mf=metadata_file, at=handled_at, v=from_logs, c=from_content, fv=failed_versions: update_text_extraction_timestamp(mf, at, v, c, fv)
                     else:
-                        update_text_extraction_timestamp(metadata_file)
+                        update_text_extraction_timestamp(metadata_file, version_failures=failed_versions)
                 elif unavailable_reason:
                     # A content-shaped failure (dead link, no text layer,
                     # JS-only placeholder) -- durably mark it so future runs
@@ -907,6 +938,18 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
         if two_branch and content_version != (processing_info.get("text_extraction_from_content_update") or ""):
             print(f"   🔍 {bill_id}: Bill's data changed with no new action since last extraction - processing")
             return False
+        # Versions that got no text while another did (text_extraction_version_failures): the stamps above say the
+        # bill is done, so it isn't tried every night; like an unavailable bill, it's tried again once the oldest
+        # record is VERSION_RETRY_DAYS old (sooner if the bill changes: the checks above)
+        failed = processing_info.get(VERSION_FAILURES) or {}
+        failed_note = ""
+        if failed:
+            days = version_failures_age(failed)
+            if days is None or days >= VERSION_RETRY_DAYS:
+                print(f"   🔍 {bill_id}: {len(failed)} version link(s) got no text "
+                      f"{'at an unreadable time' if days is None else f'{days}d ago'} - retrying")
+                return False
+            failed_note = f" ({len(failed)} version link(s) got no text {days}d ago; tried again at {VERSION_RETRY_DAYS}d)"
 
         if two_branch:
             # The bill's substance.jsonl is built from its files/ on `files` after each extraction, so it
@@ -914,7 +957,7 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
             if not (metadata_file.parent / "substance.jsonl").exists():
                 print(f"   🔍 {bill_id}: No substance.jsonl - processing")
                 return False
-            print(f"   ⏭️  {bill_id}: Already extracted - skipping")
+            print(f"   ⏭️  {bill_id}: Already extracted - skipping{failed_note}")
             return True
 
         # Check if any extracted text files exist
@@ -933,7 +976,7 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
             return False
 
         # All checks passed - can skip this bill
-        print(f"   ⏭️  {bill_id}: Already extracted - skipping")
+        print(f"   ⏭️  {bill_id}: Already extracted - skipping{failed_note}")
         return True
 
     except Exception as e:
@@ -943,6 +986,23 @@ def should_skip_bill_for_text_extraction(metadata_file: Path, two_branch: bool =
 
 
 NOT_READ = object()  # old layout: no version recorded
+
+# metadata.json _processing: {url: {"version": note, "reason": code, "checked_at": time}} for each link of a version
+# that got no text on the bill's last successful extraction (another version did). Keyed by the link's URL, not the
+# version's note: a scraper that relabels a note ("HB 24-10" to "HB 24-10 D1") leaves the URL, the thing that was
+# fetched, as it was; a new URL is a new document, not yet tried. Written with text_extraction_latest_update (the
+# same checked_at) and replaced by every successful extraction, so a version that now has text drops out.
+VERSION_FAILURES = "text_extraction_version_failures"
+VERSION_RETRY_DAYS = 15  # the same wait as a bill marked unavailable
+
+
+def version_failures_age(failed: dict) -> Optional[int]:
+    """Days since the oldest record was checked; None if one's time can't be read (retried, to be safe)."""
+    try:
+        oldest = min(datetime.fromisoformat(r["checked_at"].rstrip("Z")) for r in failed.values())
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return None
+    return (datetime.utcnow() - oldest).days
 
 
 def logs_update_of(metadata_file: Path) -> Optional[str]:
@@ -958,7 +1018,7 @@ def content_update_of(metadata_file: Path) -> Optional[str]:
 
 
 def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = None, from_logs=NOT_READ,
-                                     from_content=None) -> None:
+                                     from_content=None, version_failures: Optional[dict] = None) -> None:
     """
     Update the text extraction timestamp in the metadata file.
 
@@ -970,6 +1030,9 @@ def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = No
             A successful extraction also clears an earlier unavailable mark.
         from_content: two-branch mode: the content_latest_update of that version, kept as
             text_extraction_from_content_update ("" if it had none). Only with from_logs.
+        version_failures: {url: {"version", "reason"}} of the links of versions that got no text this time
+            (extract_bill_text_from_metadata), kept as text_extraction_version_failures with checked_at = this
+            stamp's time; none removes an earlier record (every version tried got its text).
     """
     try:
         with open(metadata_file, "r", encoding="utf-8") as f:
@@ -979,9 +1042,13 @@ def update_text_extraction_timestamp(metadata_file: Path, at: Optional[str] = No
         if "_processing" not in metadata:
             metadata["_processing"] = {}
 
-        metadata["_processing"]["text_extraction_latest_update"] = (
-            at or datetime.utcnow().isoformat() + "Z"
-        )
+        at = at or datetime.utcnow().isoformat() + "Z"
+        metadata["_processing"]["text_extraction_latest_update"] = at
+        if version_failures:
+            metadata["_processing"][VERSION_FAILURES] = {
+                url: {**r, "checked_at": at} for url, r in sorted(version_failures.items())}
+        else:
+            metadata["_processing"].pop(VERSION_FAILURES, None)
         if from_logs is not NOT_READ:
             metadata["_processing"]["text_extraction_from_logs_update"] = from_logs or ""
             metadata["_processing"]["text_extraction_from_content_update"] = from_content or ""
@@ -1018,6 +1085,8 @@ def mark_bill_unavailable(metadata_file: Path, reason: str, at: Optional[str] = 
         if from_logs is not NOT_READ:  # two-branch mode: the version checked ("" if it had no logs time)
             metadata["_processing"]["text_extraction_unavailable"]["from_logs_update"] = from_logs or ""
             metadata["_processing"]["text_extraction_unavailable"]["from_content_update"] = from_content or ""
+        # every version got no text this time: the bill's mark says so, and an earlier per-version record is older
+        metadata["_processing"].pop(VERSION_FAILURES, None)
 
         with open(metadata_file, "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=2)

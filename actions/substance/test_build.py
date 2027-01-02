@@ -468,6 +468,83 @@ class AnyRepo(RepoCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertFalse([l for l in self.lines("il", "103rd", "HB1") if l["how"] == "earlier_scrape"])
 
+    # A version extract tried and got no text while another version did (MP HB24-10: no text layer; HLB24-60: a
+    # 404): extract records it per link in _processing.text_extraction_version_failures, and its line is tried_failed
+    # with the reason, not link_only "hasn't saved this version".
+    SCAN_URL, GONE_URL = "https://example.org/HB1-scan.pdf", "https://example.org/HB1-gone.pdf"
+    SCAN = b"%PDF made up, a scan with no text layer"
+
+    def failed_bill(self, failures, held_scan=False, good="2027-01-01T19:13:13Z", notes=("Amended", "Enrolled")):
+        make_bill(self.repo, "fl", "2027", "HB1")  # "Introduced", held with its text
+        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md["versions"] += [{"note": notes[0], "date": "2027-02-01", "links": [pdf(self.SCAN_URL)]},
+                           {"note": notes[1], "date": "2027-02-02", "links": [pdf(self.GONE_URL)]}]
+        md["_processing"] = {"text_extraction_latest_update": good}
+        if failures:
+            md["_processing"]["text_extraction_version_failures"] = failures
+        write(f"{d}/metadata.json", json.dumps(md))
+        if held_scan:  # extract keeps an image-only PDF's original, with no text beside it
+            write(f"{d}/files/{builder().safe_filename(self.SCAN_URL, notes[0], 'pdf')}", self.SCAN)
+        commit_all(self.repo)
+        r = self.build("fl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{self.out}/fl.checks.json"))["ok"])
+        return {l["label"]: l for l in self.lines("fl", "2027", "HB1") if l["source"] == "pdf_text"}
+
+    def recorded(self, at="2027-01-01T19:13:13Z", scan="Amended", gone="Enrolled"):
+        return {self.SCAN_URL: {"version": scan, "reason": "no_text_layer", "checked_at": at},
+                self.GONE_URL: {"version": gone, "reason": "download_failed", "checked_at": at}}
+
+    def test_a_version_extract_tried_and_failed_is_tried_failed_with_its_reason(self):
+        got = self.failed_bill(self.recorded(), held_scan=True)
+        self.assertEqual(got["Introduced"]["status"], "have")
+        scan, gone = got["Amended"], got["Enrolled"]
+        self.assertEqual((scan["status"], [c["code"] for c in scan["caveats"]], scan["read_from"]),
+                         ("tried_failed", ["original_held_no_text", "no_text_layer"], "pdf"))
+        self.assertEqual(scan["original"]["source_url"], self.SCAN_URL)
+        self.assertEqual(scan["original"]["sha256"], hashlib.sha256(self.SCAN).hexdigest())
+        self.assertEqual((gone["status"], [c["code"] for c in gone["caveats"]], gone["original"], gone["link"]),
+                         ("tried_failed", ["download_failed"], None, self.GONE_URL))
+        for l in (scan, gone):
+            self.assertEqual(l["state_note"], "govbot's extract step tried this version and got no text "
+                                              "(checked 2027-01-01T19:13:13Z)")
+            self.assertNotIn("hasn't saved", l["where_to_get_it"])
+            self.assertFalse(self.codes(l) & {"reason_per_bill", "content_not_read"})  # the reason is this link's
+
+    def test_keyed_by_url_a_relabelled_note_keeps_its_record(self):
+        got = self.failed_bill(self.recorded(), notes=("Amended HD1", "Enrolled CD1"))
+        self.assertEqual({n: got[n]["status"] for n in ("Amended HD1", "Enrolled CD1")},
+                         {"Amended HD1": "tried_failed", "Enrolled CD1": "tried_failed"})
+
+    def test_without_a_current_record_the_lines_are_as_before(self):
+        for failures in (None, self.recorded(at="2026-12-01T00:00:00Z")):  # none; checked before the last good run
+            with self.subTest(failures=bool(failures)):
+                self.tearDown(); self.setUp()
+                got = self.failed_bill(failures)
+                for n in ("Amended", "Enrolled"):
+                    self.assertEqual((got[n]["status"], got[n]["caveats"], got[n]["where_to_get_it"]),
+                                     ("link_only", [], "the link; govbot's extract step hasn't saved this version"))
+        # a held original with no text and no record: tried_failed, original_held_no_text alone, as before
+        self.tearDown(); self.setUp()
+        got = self.failed_bill(None, held_scan=True)
+        self.assertEqual((got["Amended"]["status"], [c["code"] for c in got["Amended"]["caveats"]], got["Amended"]["state_note"]),
+                         ("tried_failed", ["original_held_no_text"], None))
+
+    def test_the_bills_unavailable_mark_comes_first(self):
+        make_bill(self.repo, "fl", "2027", "HB1", with_text=False)
+        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md["versions"] = [{"note": "Enrolled", "date": "2027-02-02", "links": [pdf(self.GONE_URL)]}]
+        md["_processing"] = {"text_extraction_unavailable": {"reason": "download_failed", "checked_at": "2027-01-02T00:00:00Z"},
+                             "text_extraction_version_failures": self.recorded()}  # hand-made: extract never writes both
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        self.assertEqual(self.build("fl").returncode, 0)
+        [l] = [l for l in self.lines("fl", "2027", "HB1") if l["label"] == "Enrolled"]
+        self.assertIn("reason_per_bill", self.codes(l))
+        self.assertIn("marked this bill's text unavailable", l["state_note"])
+
 
 
 def pdf(url):

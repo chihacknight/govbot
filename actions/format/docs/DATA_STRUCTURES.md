@@ -821,7 +821,8 @@ All processed data includes `_processing` fields to track when updates occurred.
   the version last extracted (`""` if it had none). `versions-not-held` instead means a rebuild found versions in
   the bill's metadata that `files` holds no copy of: the next normal extract takes the bill down the full path
   once, tries to download them and writes the real value back. If a download fails but the bill holds another
-  version, the bill counts as extracted: the missing version waits for the bill to change or the next token
+  version, the bill counts as extracted, and the version that failed is recorded in
+  `text_extraction_version_failures`
 - **text_extraction_unavailable** (written by extract): `{reason, checked_at, …}` when the bill's text can't be
   had (a dead link, no text layer, a placeholder page). Extract stops retrying it every run, re-checks it when the
   bill changes or the mark is 15 days old. A mark is current until a later run gets text for the bill: that run
@@ -830,6 +831,15 @@ All processed data includes `_processing` fields to track when updates occurred.
   `.extraction_unavailable.json` lists every bill with one (`bill_id`, `reason`, `checked_at`, and
   `metadata_file` relative to the repo, sorted by path), rebuilt from all of them at each save, whichever run set
   them. With none, the file is removed
+- **text_extraction_version_failures** (written by extract): the links of versions that got no text on the bill's
+  last successful extraction, while another version did: `{<url>: {version, reason, checked_at}}`. `reason` is one
+  of the codes above (`download_failed`, `no_text_layer`, `parsing_failed`, `placeholder_only`) for that link;
+  `checked_at` is the same time as `text_extraction_latest_update`. Keyed by URL, the thing fetched, so a relabelled
+  note keeps its record and a new URL is a new version. Extract tries the bill again when it changes or the oldest
+  record is 15 days old (the stamps mark it done until then, so it isn't tried every night), and every successful
+  extraction replaces the record (removed when every version got its text; removed too when the whole bill is
+  marked unavailable). A rebuild doesn't count a recorded version as "not held". The substance builder gives such
+  a version `tried_failed` with the reason, not `link_only`. An image-only PDF's original is kept without text
 
 ### Action-Level Processing
 

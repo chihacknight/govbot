@@ -51,9 +51,10 @@ A rebuild downloads nothing, but it may find versions in the bill's metadata tha
 version the scraper added, or a corrected URL, with no new action). Those bills are marked in the flush (a stamp,
 held like extract's): their text_extraction_from_content_update becomes VERSIONS_NOT_HELD, which differs from any
 content_latest_update, so the next normal extract takes them down the full path once, with its usual pacing and
-failure handling, and its stamp puts the real value back. It tries once: if that download fails but the bill holds
-another version, the bill counts as extracted and the mark is gone; the version waits for the bill to change or
-the next token. A bill marked unavailable isn't marked: its own 15-day recheck covers it.
+failure handling, and its stamp puts the real value back. If that download fails but the bill holds another version,
+the bill counts as extracted and the mark is gone; the version that failed is recorded with the stamp
+(text_extraction_version_failures, by URL) and tried again after 15 days or when the bill changes, and a rebuild
+doesn't mark it again. A bill marked unavailable isn't marked: its own 15-day recheck covers it.
 
 Every CHECKPOINT_SECONDS (the old background loop's 30 minutes) the flush is followed by scripts/save.sh, which
 pushes `files` before main and main only if `files` went through. The action's last step runs save.sh once more.

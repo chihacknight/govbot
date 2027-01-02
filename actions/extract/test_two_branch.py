@@ -11,7 +11,7 @@ import hashlib
 import http.server
 import signal
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 import shutil
@@ -50,6 +50,22 @@ def write(path, data):
 
 def xml(words):
     return f"<?xml version='1.0'?><bill><text>{words} " + "in more than a few words, " * 8 + "</text></bill>"
+
+
+def make_pdf(text=None):
+    """A one-page PDF: `text` drawn in Helvetica (a text layer), or blank (no text layer, as a scan gives)."""
+    stream = (f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET" if text else "").encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + o + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1) + b"".join(b"%010d 00000 n \n" % x for x in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
 
 
 class Repo:
@@ -112,6 +128,7 @@ class Site:
         self.on_get = None  # called with each path before it's served (another writer acting meanwhile)
         pages = {"/HB1.xml": xml("HB1 as introduced"), "/HB2.xml": xml("HB2 as introduced"),
                  "/HB1-v2.xml": xml("HB1 as amended"), "/HB2-v2.xml": xml("HB2 as amended")}
+        self.pages = pages  # a test may add or take away pages (bytes or text)
         site = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -124,7 +141,7 @@ class Site:
                 self.send_header("Content-Type", "text/xml")
                 self.end_headers()
                 if body:
-                    self.wfile.write(body.encode())
+                    self.wfile.write(body if isinstance(body, bytes) else body.encode())
 
             def log_message(self, *a):
                 pass
@@ -296,6 +313,28 @@ class SaveScript(unittest.TestCase):
         self.assertNotEqual(subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=self.ws).returncode, 0)
         self.assertFalse((self.ws / ".git" / "govbot-save-merge").exists())
         self.unchanged_but_for_the_scraper()
+
+    def test_version_failures_are_extracts_own_kept_and_cleared_as_a_whole(self):
+        md = f"{BILLS}/HB1/metadata.json"
+        rec = {"https://x.org/a.pdf": {"version": "A", "reason": "download_failed", "checked_at": "2027-02-02T00:00:00Z"}}
+        for ours_has, theirs_has in ((True, False), (False, True)):  # recorded by us; cleared by us
+            with self.subTest(ours_has=ours_has):
+                self.tearDown(); self.setUp()
+                theirs = json.loads((self.ws / md).read_text())
+                theirs["title"] = "A retitled bill"
+                theirs["_processing"] = {"logs_latest_update": "2027-02-01T00:00:00Z",
+                                         "text_extraction_latest_update": "2027-01-01T00:00:00Z",
+                                         **({"text_extraction_version_failures": rec} if theirs_has else {})}
+                self.scraper_writes({md: json.dumps(theirs, indent=1)})
+                ours = json.loads((self.ws / md).read_text())
+                ours["_processing"] = {"text_extraction_latest_update": "2027-02-02T00:00:00Z",
+                                       **({"text_extraction_version_failures": rec} if ours_has else {})}
+                write(self.ws / md, json.dumps(ours, indent=2))
+                r = save(self.ws, self.view.git_dir)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                got = json.loads(self.repo.show("main", md))
+                self.assertEqual(got["title"], "A retitled bill")
+                self.assertEqual(got["_processing"].get("text_extraction_version_failures"), rec if ours_has else None)
 
     def test_an_unavailable_mark_extract_cleared_stays_cleared(self):
         md = f"{BILLS}/HB1/metadata.json"
@@ -1136,6 +1175,98 @@ class EndToEnd(unittest.TestCase):
         out = self.ok(self.extract(**self.tokens(fl="t1")))
         self.assertIn("HB2: Marked unavailable (dead link, checked 0d ago) - skipping", out)
         self.assertEqual(len(self.site.asked), asked)
+
+
+    # A version that gets no text while another of the bill does (MP HB24-10: no text layer; HLB24-60: a 404, run
+    # 53186023409): recorded per link, its line says so, tried again after 15 days, cleared when it gets its text
+
+    def format_adds_version(self, bill, note, path):
+        fmt = self.repo.checkout(f"format-{bill}")
+        md = fmt / BILLS / bill / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"].append({"note": note, "date": "2027-02-01",
+                              "links": [{"url": f"{self.site.url}{path}", "media_type": "application/pdf"}]})
+        d["_processing"]["content_latest_update"] = "2027-02-01T10:00:00Z"
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(fmt, "commit", "-qam", f"format: {bill} gained a version, no new action")
+        git(fmt, "push", "-q", "origin", "main")
+
+    def pdf_lines(self, bill, note):
+        return [json.loads(x) for x in self.repo.show("main", f"{BILLS}/{bill}/substance.jsonl").splitlines()
+                if json.loads(x)["label"] == note and json.loads(x)["source"] == "pdf_text"]
+
+    def test_a_version_that_gets_no_text_is_recorded_retried_after_15_days_and_cleared(self):
+        env = self.tokens()
+        self.ok(self.extract(**env))
+        scan, gone = f"{self.site.url}/HB1-scan.pdf", f"{self.site.url}/HB2-gone.pdf"
+        self.site.pages["/HB1-scan.pdf"] = make_pdf()  # no text layer; /HB2-gone.pdf: a 404
+        self.format_adds_version("HB1", "Amended", "/HB1-scan.pdf")
+        self.format_adds_version("HB2", "Enrolled", "/HB2-gone.pdf")
+        git(self.ws, "pull", "-q", "--no-rebase", "origin", "main")
+        out = self.ok(self.extract(**env))
+        self.assertIn("1 link(s) of a version got no text (no_text_layer): recorded", out)
+        self.assertIn("1 link(s) of a version got no text (download_failed): recorded", out)
+        hb1, hb2 = self.processing("HB1"), self.processing("HB2")
+        self.assertEqual(hb1["text_extraction_version_failures"], {scan: {
+            "version": "Amended", "reason": "no_text_layer", "checked_at": hb1["text_extraction_latest_update"]}})
+        self.assertEqual(hb2["text_extraction_version_failures"], {gone: {
+            "version": "Enrolled", "reason": "download_failed", "checked_at": hb2["text_extraction_latest_update"]}})
+        self.assertNotIn("text_extraction_unavailable", hb1)  # the bill has text: no bill-level mark, as before
+        # the image-only PDF's original is kept on refs/govbot/files, byte for byte, with no text beside it
+        name = create_safe_filename(scan, "Amended", "pdf")
+        self.assertEqual(self.repo.show(fb.REF, f"{BILLS}/HB1/files/{name}"), make_pdf())
+        self.assertNotIn(f"{BILLS}/HB1/files/{name.replace('.pdf', '_extracted.txt')}", self.repo.tree(fb.REF))
+        # the lines: tried and failed, with the reason; not "hasn't saved this version"
+        [l] = self.pdf_lines("HB1", "Amended")
+        self.assertEqual((l["status"], [c["code"] for c in l["caveats"]], l["original"]["path"].rsplit("/", 1)[1]),
+                         ("tried_failed", ["original_held_no_text", "no_text_layer"], name))
+        [l] = self.pdf_lines("HB2", "Enrolled")
+        self.assertEqual((l["status"], [c["code"] for c in l["caveats"]], l["original"], l["link"]),
+                         ("tried_failed", ["download_failed"], None, gone))
+        self.assertIn("tried this version and got no text (checked ", l["state_note"])
+        self.assertNotIn("reason_per_bill", [c["code"] for c in l["not_checked"]])
+
+        # the nights after: done, nothing asked for, nothing pushed
+        asked, main = len(self.site.asked), git(self.repo.bare, "rev-parse", "main")
+        out = self.ok(self.extract(**env))
+        self.assertIn("HB1: Already extracted - skipping (1 version link(s) got no text 0d ago; tried again at 15d)", out)
+        self.assertEqual((len(self.site.asked), git(self.repo.bare, "rev-parse", "main")), (asked, main))
+        # a rebuild token doesn't count them as versions not held (they have their own retry): nothing fetched
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertIn("HB1: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertNotIn("not downloaded yet", out)
+        self.assertEqual(len(self.site.asked), asked)
+        self.assertEqual(self.processing("HB1").get("text_extraction_from_content_update"), "2027-02-01T10:00:00Z")
+        self.assertEqual(self.pdf_lines("HB1", "Amended")[0]["status"], "tried_failed")
+
+        # 16 days later: tried again; the state has posted HB2's file meanwhile, HB1's is still a scan
+        git(self.ws, "pull", "-q", "--no-rebase", "origin", "main")
+        old = (datetime.utcnow() - timedelta(days=16)).isoformat() + "Z"
+        for b in ("HB1", "HB2"):
+            md = self.ws / BILLS / b / "metadata.json"
+            d = json.loads(md.read_text())
+            d["_processing"]["text_extraction_latest_update"] = old
+            for r in d["_processing"]["text_extraction_version_failures"].values():
+                r["checked_at"] = old
+            write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "16 days pass")
+        git(self.ws, "push", "-q", "origin", "main")
+        self.site.pages["/HB2-gone.pdf"] = make_pdf("AN ACT relating to the enrolled text")
+        env = self.tokens(fl="t1")
+        out = self.ok(self.extract(**env))
+        self.assertIn("HB1: 1 version link(s) got no text 16d ago - retrying", out)
+        self.assertIn("HB2: 1 version link(s) got no text 16d ago - retrying", out)
+        self.assertEqual(sorted(self.site.asked[asked:]), ["/HB1-scan.pdf", "/HB2-gone.pdf"])  # only those
+        hb1, hb2 = self.processing("HB1"), self.processing("HB2")
+        self.assertEqual(hb1["text_extraction_version_failures"][scan]["checked_at"], hb1["text_extraction_latest_update"])
+        self.assertGreater(hb1["text_extraction_latest_update"], old)  # checked again: the next 15 days start now
+        self.assertNotIn("text_extraction_version_failures", hb2)  # it got its text: cleared
+        self.assertEqual(self.pdf_lines("HB2", "Enrolled")[0]["status"], "have")
+        self.assertEqual(self.pdf_lines("HB1", "Amended")[0]["status"], "tried_failed")
+        asked, main = len(self.site.asked), git(self.repo.bare, "rev-parse", "main")
+        out = self.ok(self.extract(**env))
+        self.assertEqual(out.count("Already extracted - skipping"), 2, out)
+        self.assertEqual((len(self.site.asked), git(self.repo.bare, "rev-parse", "main")), (asked, main))
 
 
 # MP SLB24-01's T.L.L. 24-03: the URL's last part alone is 265 bytes ([Errno 36] File name too long, 12-29/30).
