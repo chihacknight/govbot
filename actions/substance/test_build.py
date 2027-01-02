@@ -1070,6 +1070,40 @@ class BuiltRepoSettings(RepoCase):
             documents=[("House Committee Report", "committee_report"), ("Scheduled House CCR 1(A)", "committee_report"),
                        ("HB2728 HCR2.PDF", "committee_report")])
 
+    def test_az_amendments_summaries_and_fiscal_notes(self):
+        # labels as Arizona listed them in the 57th Legislature's 2nd Regular Session (2026)
+        ls = self.assert_sorted("az", "58th-1st-regular", versions=[
+            ("Introduced Version", "pdf_text"), ("House Engrossed Version (02/23/2026)", "pdf_text"),
+            ("Conference Engrossed Version (04/16/2026)", "pdf_text"), ("Chaptered Version", "pdf_text"),
+            ("Transmitted to Secretary of State", "pdf_text"),
+            ("HOUSE - Health & Human Services", "amendment_text"), ("HOUSE - Appropriations - Strike Everything", "amendment_text"),
+            ("HOUSE - Floor Amend to Bill - Bliss - passed", "amendment_text"),
+            ("SENATE - Angius flr amend (ref Bill) adopted", "amendment_text"), ("SENATE -", "amendment_text"),
+            ("Conference Committee", "amendment_text")],
+            documents=[("HOUSE SUMMARY: 02/05/2026 Caucus & COW", "state_summary"), ("SENATE FACT SHEET: 02/16/2026 JUDE", "state_summary"),
+                       ("SENATE FACT SHEET: 03/30/2026 JUDE As Passed Committee", "state_summary"),
+                       ("FISCAL NOTE: As Introduced", "fiscal_note"),
+                       ("House COW 02/18 - Amended by HHS - Bliss", "amendment_text"),
+                       ("Senate ADD COW 06/09 - Shope flr amend (ref House Engrossed Bill)", "amendment_text"),
+                       ("HB 2133 Minority Report", "committee_report"), ("Governor's Letter", None)])
+        self.assertEqual([l["label"] for l in ls if l["source"] == "state_title"], ["short title"])
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        self.assertEqual(status["amendment_summary"], "not_collected")
+
+    def test_sd_adopted_amendments_are_not_bill_text(self):
+        # labels as South Dakota listed them in 2026
+        self.assert_sorted("sd", "2027", versions=[
+            ("Introduced", "pdf_text"), ("Enrolled", "pdf_text"), ("House State Affairs Engrossed", "pdf_text"),
+            ("Conference Committee Engrossed", "pdf_text"),
+            ("60A", "amendment_text"), ("1161C", "amendment_text"), ("SJR507A", "amendment_text"), ("HCR6011B", "amendment_text")])
+
+    def test_ar_amendments_and_fiscal_impacts(self):
+        # labels as Arkansas listed them in 2025
+        ls = self.assert_sorted("ar", "2027", versions=[
+            ("HB 1195", "pdf_text"), ("Act 228", "pdf_text"), ("Amendment H1", "amendment_text"), ("Amendment S12", "amendment_text")],
+            documents=[("DFA1", "fiscal_note"), ("Other1", "fiscal_note"), ("FI1", "fiscal_note")])
+        self.assertEqual([l["label"] for l in ls if l["source"] == "state_title"], ["subtitle"])
+
     def test_ut_comparisons_left_out_and_sections_read(self):
         ls = self.assert_sorted("ut", "2027", versions=[
             ("Introduced", "pdf_text"), ("Substitute #1", "pdf_text"), ("Amended 1/26/2026 10:01:198", "pdf_text"),
