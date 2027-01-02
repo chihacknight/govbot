@@ -6,7 +6,8 @@
 # Test: bash actions/format/test_commit_and_push.sh
 #
 # A pull that conflicts is resolved as it always was: metadata.json keeps our data plus
-# extraction's _processing stamp, files/ keeps extraction's side, .windycivi/ keeps ours.
+# extraction's _processing stamp, files/ keeps extraction's side, .windycivi/ keeps ours (but
+# .windycivi/originals_too_big.jsonl keeps both sides' lines).
 # Any other conflict (above all an append-only vote_event_logs.jsonl or action_logs.jsonl,
 # where both sides added lines at the end) used to be committed by `git add -A` with git's
 # <<<<<<< ======= >>>>>>> markers in it, and every later format run then failed reading it.
@@ -43,6 +44,28 @@ keep_our_deletes_in_windycivi() {
   done
 }
 
+# .windycivi/originals_too_big.jsonl is only ever added to (actions/extract/utils/too_big.py): a conflict on it
+# takes both sides' lines (actions/extract/utils/merge_list.jq), not ours, which would drop every line extract's
+# side added. Run after `git checkout --ours .windycivi/`. A jq that fails leaves it unmerged (guard_unresolved).
+TOO_BIG_LIST=.windycivi/originals_too_big.jsonl
+MERGE_LIST_JQ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../extract/utils/merge_list.jq"
+merge_too_big_list() {
+  local f="$TOO_BIG_LIST" dir
+  git diff --name-only --diff-filter=U -- "$f" | grep -qx "$f" || return 0
+  dir="$(mktemp -d)"
+  git show ":2:$f" > "$dir/ours" 2>/dev/null || : > "$dir/ours"
+  git show ":3:$f" > "$dir/theirs" 2>/dev/null || : > "$dir/theirs"
+  if jq -c -s -f "$MERGE_LIST_JQ" "$dir/ours" "$dir/theirs" > "$dir/merged"; then
+    mkdir -p "$(dirname "$f")"
+    mv "$dir/merged" "$f"
+    git add -- "$f"
+    echo "  ✓ Kept both sides' lines of $f"
+  else
+    echo "::error::Couldn't merge both sides' lines of $f (jq failed)"
+  fi
+  rm -rf "$dir"
+}
+
 # A line git writes for a conflict: 7 or more < or >, then a space (as in actions/scrape/merge_keep_scrape.sh).
 MARKER_RE='^(<{7,}|>{7,}) '
 
@@ -54,6 +77,7 @@ unresolved_paths() {
     case "$f" in
       *metadata.json*)  # ours plus extraction's stamp: settled if it parses as JSON (a marker line can't)
         jq empty "$f" >/dev/null 2>&1 && continue ;;
+      "$TOO_BIG_LIST") ;;  # settled only by merge_too_big_list, which stages it: still unmerged, its jq failed
       .windycivi/*)  # ours (a path ours deleted is no longer unmerged: keep_our_deletes_in_windycivi)
         [ -f "$f" ] && [ "$(git hash-object -- "$f")" = "$(git rev-parse -q --verify ":2:$f" || true)" ] && continue ;;
       */files/*)  # extraction's (theirs)
@@ -195,6 +219,7 @@ else
     # Keep our .windycivi/ metadata (scraper owns pipeline metadata), our deletes included
     keep_our_deletes_in_windycivi
     git checkout --ours .windycivi/ 2>/dev/null || true
+    merge_too_big_list
 
     # Anything else still conflicted (a vote or action log both sides appended to): abort, push nothing
     guard_unresolved
@@ -236,6 +261,7 @@ else
         git checkout --theirs -- '*/files/*' 2>/dev/null || true
         keep_our_deletes_in_windycivi
         git checkout --ours .windycivi/ 2>/dev/null || true
+        merge_too_big_list
         # Anything else still conflicted: abort, push nothing (as after the first pull)
         guard_unresolved
         git add -A "${NOT_SCRAPER[@]}" 2>/dev/null || true

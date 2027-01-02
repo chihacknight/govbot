@@ -794,8 +794,8 @@ class ForExtract(unittest.TestCase):
         self.assertIn("AN ACT relating to something", hb1["text"])
         big = {c["code"]: c["says"] for c in hb1["caveats"]}
         self.assertEqual(big["too_big"], (
-            "The original is over the 95 MB that govbot's git storage can hold (this one is 130.2 MB), so govbot "
-            "didn't keep a copy with the other originals. It is listed in the repo's .windycivi/originals_too_big.jsonl "
+            "The original is over the 95 MB limit govbot sets, to stay under GitHub's 100 MB file limit (this one is "
+            "130.2 MB), so govbot didn't keep a copy with the other originals. It is listed in the repo's .windycivi/originals_too_big.jsonl "
             "to be kept in a separate store, which isn't set up yet; until then the link is to the state's file. The "
             "text here was read from that file when govbot downloaded it."))
         self.assertIn("from_pdf", big)
@@ -829,13 +829,45 @@ class ForExtract(unittest.TestCase):
                                            "source_url": "https://example.org/HB1.pdf", "other_formats": []})
         big = {c["code"]: c["says"] for c in hb1["caveats"]}
         self.assertEqual(big["too_big"], (
-            "The original is over the 95 MB that govbot's git storage can hold (this one is 130.2 MB), so govbot keeps "
+            "The original is over the 95 MB limit govbot sets, to stay under GitHub's 100 MB file limit (this one is "
+            "130.2 MB), so govbot keeps "
             f"it, byte for byte, as a download on the repo's releases page instead: {url} (see 'original'). The text "
             "here was read from that file when govbot downloaded it."))
         [hb2] = [l for l in self.lines(out, "HB2") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
         self.assertEqual((hb2["status"], hb2["original"]["branch"], hb2["original"]["url"]),
                          ("tried_failed", "release", url.replace("HB1", "HB2")))
         self.assertNotIn("The text here", hb2["caveats"][0]["says"])
+
+    def test_an_entry_with_no_link_is_found_by_its_path(self):
+        # the files guard's or the seed's entry for a file no link of the bill's names: matched by its path
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf")
+        self.too_big_entry("HB1", url=None, version=None, media_type=None, found_by="files guard",
+                           path=f"{self.base}/HB1/files/HB1_Introduced.pdf")
+        out = f"{self.tmp.name}/out"
+        r = self.build(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{out}/tx.checks.json"))["ok"])
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb1["status"], hb1["original"], hb1["link"]), ("have", None, "https://example.org/HB1.pdf"))
+        self.assertIn("too_big", [c["code"] for c in hb1["caveats"]])
+
+    def test_a_listed_file_still_in_the_files_root_is_not_pointed_at_unless_its_bytes_differ(self):
+        # the seed: the file is in the source checkout (the files root) but not in refs/govbot/files
+        path = f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf"
+        data = open(path, "rb").read()
+        self.too_big_entry("HB1", bytes=len(data), sha256=hashlib.sha256(data).hexdigest(), found_by="seed",
+                           path=f"{self.base}/HB1/files/HB1_Introduced.pdf")
+        out = f"{self.tmp.name}/out"
+        self.assertEqual(self.build(out).returncode, 0)
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual((hb1["original"], hb1["link"]), (None, "https://example.org/HB1.pdf"))
+        # a file there with other bytes (fetched again, under the limit) is the one govbot keeps
+        write(f"{self.repo}/.windycivi/originals_too_big.jsonl", "")
+        self.too_big_entry("HB1", bytes=len(data), sha256="ef" * 32, path=f"{self.base}/HB1/files/HB1_Introduced.pdf")
+        out2 = f"{self.tmp.name}/out2"
+        self.assertEqual(self.build(out2).returncode, 0)
+        [hb1] = [l for l in self.lines(out2, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual(hb1["original"]["branch"], "files")
 
     def test_a_version_at_the_limit_or_not_listed_is_built_as_before(self):
         before = f"{self.tmp.name}/before"

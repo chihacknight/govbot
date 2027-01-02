@@ -27,6 +27,7 @@ import contextlib
 import datetime
 import importlib.util
 import io
+import json
 import os
 import re
 import shutil
@@ -446,6 +447,51 @@ def seed_substance(pair, src, dst, rel, tmp, raw=None):
     return built
 
 
+def _too_big():
+    _files_branch()  # EXTRACT_UTILS on the path
+    import too_big  # noqa: E402
+    return too_big
+
+
+def seed_too_big(src, dst, rel):
+    """The source's originals over too_big.LIMIT (GitHub allowed up to 100 MiB on its main; refs/govbot/files takes
+    up to 95 MiB): each is kept on the target's release and listed in its .windycivi/originals_too_big.jsonl
+    (found_by "seed"), before the builder runs, so its substance line says so and points at the copy, and
+    seed_files' guard leaves it out. It stays in the source's main, so it isn't spooled. Returns how many."""
+    tb = _too_big()
+    try:  # the version's link, named as extract names its files (extract's own dependencies may be missing here)
+        sys.path.insert(0, str(EXTRACT_UTILS.parent))
+        from utils.text_extraction import candidate_paths, version_candidates  # noqa: E402
+    except Exception:
+        candidate_paths = version_candidates = None
+    n = 0
+    for bill in sorted(p for p in (src / rel / "bills").glob("*") if (p / "files").is_dir()):
+        big = [f for f in (bill / "files").rglob("*") if f.is_file() and f.stat().st_size > tb.LIMIT]
+        if not big:
+            continue
+        try:
+            md = json.loads((bill / "metadata.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            md = {}
+        for f in big:
+            name = f.relative_to(bill / "files").as_posix()
+            url = version = media_type = None
+            text_kept = False
+            for array_name in ("versions", "documents") if candidate_paths else ():
+                for item in md.get(array_name) or []:
+                    for u, mt in version_candidates(item.get("links") or []):
+                        _, fn, tn, d = candidate_paths(u, mt, item.get("note", ""), bill / "files", array_name)
+                        if url is None and (d / fn).relative_to(bill / "files").as_posix() == name:
+                            url, version, media_type, text_kept = u, item.get("note", ""), mt, (d / tn).exists()
+            print(f"::error::{rel}/bills/{bill.name}/files/{name} is {f.stat().st_size} bytes, over the {tb.LIMIT}-byte "
+                  f"limit for refs/govbot/files: not seeded there; a copy goes on the repo's release, listed in {tb.LIST}")
+            tb.record(dst / rel / "bills" / bill.name, url=url, version=version, media_type=media_type,
+                      size=f.stat().st_size, sha256=tb.sha256_of(f), text_kept=text_kept, found_by="seed",
+                      path=f"{rel}/bills/{bill.name}/files/{name}", file=f)
+            n += 1
+    return n
+
+
 def seed_files(target, src, dst, rel, tmp):
     """The source's originals into the target's refs/govbot/files, in parts under SEED_PUSH_BYTES, each a commit
     pushed before the next. Only new files are recorded, so running again after a failed part goes on from
@@ -473,7 +519,8 @@ def seed_files(target, src, dst, rel, tmp):
         name = bill.name
         found = [f for f in (bill / "files").rglob("*") if f.is_file()]
         originals += len(found)
-        new = view.record(f"{rel}/bills/{bill.name}", bill / "files")
+        # one over too_big.LIMIT is refused by the guard: seed_too_big listed it and kept its copy already
+        new = view.record(f"{rel}/bills/{bill.name}", bill / "files", on_too_big=lambda path, f, size: None)
         if new:
             first = first or bill.name
             size += sum((src / p).stat().st_size for p in new)
@@ -566,6 +613,8 @@ def seed_data_repo(pair, old, now=None, raw=None):
         no_originals = lambda folder, names: {"files"} & set(names) if Path(folder).parent.name == "bills" else set()
         shutil.copytree(src / rel, dst / rel, copy_function=os.link, ignore=no_originals)
         copied = sum(1 for f in (dst / rel).rglob("*") if f.is_file())  # before the builder writes substance.jsonl
+        # 0. originals too big for refs/govbot/files: on the release and the list, before the builder reads it
+        seed_too_big(src, dst, rel)
         # 1. substance first: if it fails, nothing is pushed anywhere
         built = seed_substance(pair, src, dst, rel, tmp, raw=raw)
         # 2. the originals, on files, before main points at them

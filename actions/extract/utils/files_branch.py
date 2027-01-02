@@ -292,8 +292,9 @@ class FilesView:
         recorded for the next commit. A file on `files` that's missing here stays there (never deleted).
         The guard: a new or changed file over too_big.LIMIT is never recorded (GitHub refuses a push with a file
         of 100 MiB or more, and main waits for `files`): the log has an ::error:: naming it, on_too_big(path, file,
-        bytes) is called (extract keeps a copy on the repo's release and lists it), and the rest of the bill is recorded. One
-        already on `files` unchanged is left as it is. Returns the recorded paths."""
+        bytes) is called, and the rest of the bill is recorded. on_too_big keeps a copy on the repo's release and
+        lists it; extract's also moves the file out of the scratch folder (too_big.SPOOL), so the builder never
+        points at it. One already on `files` unchanged is left as it is. Returns the recorded paths."""
         folder = Path(folder)
         found = sorted(p for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
         for p in [p for p in found if p.stat().st_size > too_big.LIMIT]:

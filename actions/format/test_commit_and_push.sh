@@ -284,4 +284,36 @@ echo '{"motion": "run"}' >> "$R/$VLOG"
 run_script
 expect "new damage: exit 1, no old-damage note" "$rc $(grep -c 'already had markers on origin/main' "$D/out")" "1 0"
 
+echo ".windycivi/originals_too_big.jsonl, changed on both sides: both sides' lines, not ours alone"
+setup too-big-list
+line() {  # <bill> <sha char> <seen_at> [kept_at]
+  jq -nc --arg b "$BILL_DIR/$1" --arg u "https://example.org/$1.pdf" --arg s "$(printf "$2%.0s" $(seq 64))" \
+    --arg t "$3" --arg k "${4:-}" \
+    '{bill: $b, url: $u, sha256: $s, path: null, seen_at: $t, kept_at: (if $k == "" then null else $k end), kept_sha256_verified: ($k != "")}'
+}
+BILL_DIR="country:us/state:usa/sessions/119/bills"
+line hr1 a 2027-01-01T00:00:00Z > "$D/seed/.windycivi/originals_too_big.jsonl"
+seed_more "listed"
+{ line hr1 a 2027-01-01T00:00:00Z; line hr1 a 2027-01-02T00:00:00Z https://x/kept; line hr2 b 2027-01-03T00:00:00Z; } > "$O/.windycivi/originals_too_big.jsonl"
+other_push "extract listed and kept"
+line hr3 c 2027-01-04T00:00:00Z >> "$R/.windycivi/originals_too_big.jsonl"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "said so" "$(grep -c "Kept both sides' lines of .windycivi/originals_too_big.jsonl" "$D/out")" 1
+expect "one line per file, hr1 with its copy" "$(git -C "$ORIGIN" show main:.windycivi/originals_too_big.jsonl | jq -r '[(.bill | split("/") | last), (.kept_at // "none")] | join(" ")' | tr '\n' ,)" "hr1 https://x/kept,hr2 none,hr3 none,"
+expect "no commit with markers" "$(marker_commits)" 0
+setup too-big-list-broken  # a side jq can't read: nothing pushed, not "ours" quietly
+line hr1 a 2027-01-01T00:00:00Z > "$D/seed/.windycivi/originals_too_big.jsonl"
+seed_more "listed"
+echo 'not json' >> "$O/.windycivi/originals_too_big.jsonl"; other_push "broken"
+line hr3 c 2027-01-04T00:00:00Z >> "$R/.windycivi/originals_too_big.jsonl"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+before="$(origin_head)"
+run_script
+expect "exit 1" "$rc" 1
+expect "origin untouched" "$(origin_head)" "$before"
+expect "::error:: names the list" "$(grep -c "^::error::  .windycivi/originals_too_big.jsonl\$" "$D/out")" 1
+
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi

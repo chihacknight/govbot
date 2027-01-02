@@ -3,39 +3,54 @@
 GitHub refuses a push with any file of 100 MiB (104,857,600 bytes) or more, and warns over 50 MiB. One such file
 in refs/govbot/files would make every save's push of it fail, and main waits for it (scripts/save.sh exits 3), so
 the repo would stop updating until someone stepped in. So an original is kept in refs/govbot/files only up to
-LIMIT, 95 MiB, a margin under GitHub's refusal. Everything at or under it is kept as before, byte for byte
-(MA's and PR's originals of 50 to 83 MiB already there stay, and nothing is deleted).
+LIMIT, 95 MiB, the limit govbot sets to stay under GitHub's. Everything at or under it is kept as before, byte for
+byte (MA's and PR's originals of 50 to 83 MiB already there stay, and nothing is deleted).
+
+A download is read up to MAX_DOWNLOAD (2 GiB, the most a release asset can be; common.read_body): one over it, by
+its Content-Length or as it comes, is stopped, and its version's reason is too_big. A body up to LIMIT is held in
+memory as before; a bigger one is written to a temporary file as it comes and read from there (a memoryview of
+the file, mapped), so no body over LIMIT is ever held in memory whole.
 
 Above LIMIT, extract (text_extraction.py) doesn't write the original into refs/govbot/files, and:
-- it uploads the bytes (in memory already) as an asset of one release on the data repo itself, RELEASE_TAG, the
-  stopgap until a separate store is chosen (that choice is Tamara's, later). Assets take up to 2 GiB. The
-  release is made on first use, a prerelease with make_latest false, so it is never the repo's "latest"; it is
-  never edited after. An asset is named by the file's sha256 (asset_name): the same bytes are the same asset,
-  found and not uploaded again; an asset of that name with other bytes is never replaced. The upload happens
-  when the file is seen, before the flush and the save, so main's list never names an asset the server lacks.
-- the file is added to LIST, .windycivi/originals_too_big.jsonl on main: bill, version, link, media type, size,
-  sha256, when seen, the asset's name, and kept_at (the asset's download link) with kept_sha256_verified (the
-  uploaded asset's size, and its sha256 where GitHub gives one, match). The list is only ever added to: one line
-  per file, and one more if a later run keeps a copy an earlier one couldn't. It is committed with the rest of
-  .windycivi/ at every save.
-- a version is held only once its copy is kept (kept_sha256_verified). A failed upload is an ::error:: and a line
-  in the step summary, and the file is in ERRORS (.windycivi/errors/originals_not_kept.json, with how many runs
-  have tried): the bill is taken down the full path again every run (should_skip_bill_for_text_extraction),
-  and the version downloaded again, until its copy is kept. From ALARM_AFTER tries the ::error:: says a person
-  is needed. So a failure is never silent, and never goes on quietly every night.
+- it uploads the bytes as an asset of one release on the data repo itself, RELEASE_TAG, the stopgap until a
+  separate store is chosen (that choice is Tamara's, later). The release is made on first use, a prerelease with
+  make_latest false, so it is never the repo's "latest"; it is never edited after. An asset is named by the
+  file's sha256 (asset_name): the same bytes are the same asset, found and not uploaded again; an asset of that
+  name with other bytes is never replaced. The upload happens when the file is seen, before the flush and the
+  save, so main's list never names an asset the server lacks.
+- the file is added to LIST, .windycivi/originals_too_big.jsonl on main (schemas/govbot.originals_too_big.schema.json):
+  bill, version, link, path, media type, size, sha256, when seen, the asset's name, and kept_at (the asset's
+  download link) with kept_sha256_verified (the uploaded asset's size, and its sha256 where GitHub gives one,
+  match). The list is only ever added to: one line per file (bill, link, sha256, path), one more if a later run
+  keeps a copy an earlier one couldn't, and never a second line with no copy for the same link or path. It is
+  committed with the rest of .windycivi/ at every save; a save that meets the server's list takes both sides'
+  lines (save.sh, format's commit_and_push.sh; merge_list.jq).
+- a version is held once its copy is kept (kept_sha256_verified): with its text, when the text was read from it
+  (the text's HEADER line names the same sha256), or alone when there is no text to read (an HTML or XML page
+  this big, a PDF with no text layer). So a kept version isn't downloaded again; after #730 a version with no
+  text is tried again on #730's 15-day retry only.
+- one with no copy kept is not held: a failed upload is an ::error:: and a line in the step summary, and the file
+  is in ERRORS (.windycivi/errors/originals_not_kept.json, with how many runs have tried); the bill is taken down
+  the full path again every run (should_skip_bill_for_text_extraction), and the version downloaded again, until
+  its copy is kept. From ALARM_AFTER tries the ::error:: says a person is needed.
 - a PDF's text is still read and kept (pdf_extractor gives any PDF over its 20 MB full-read limit the light read,
   page by page); its _extracted.txt says where the original is (HEADER). An HTML or XML page over LIMIT isn't
   parsed (a parser's tree of a 95 MiB page can take gigabytes), and the version's reason is too_big.
 - the substance builder reads LIST: the version's line gets a too_big caveat with the limit and its size, and
   points at the kept copy when there is one.
 
-FilesView.record (files_branch.py), where every file enters refs/govbot/files, refuses a new or changed file
-over LIMIT whatever wrote it: it isn't recorded, the log has an ::error:: naming it, and extract keeps a copy and
-lists it the same way (found_by "files guard"; with no link to fetch it from, it can't be tried again by itself).
-So no push can carry a file GitHub refuses, and main is never held up by one.
+FilesView.record (files_branch.py) is where extract's files enter refs/govbot/files, and the pipeline manager's
+seed too (jurisdictions.py). It refuses a new or changed file over LIMIT whatever wrote it: it isn't recorded,
+the log has an ::error:: naming it, and the caller keeps a copy and lists it the same way: extract (found_by
+"files guard") moves the file out of the scratch folder into SPOOL, so the builder never points at it, and finds
+its link in the bill's metadata; the seed (found_by "seed") lists it before the builder runs. So no push through
+FilesView can carry a file GitHub refuses, and main is never held up by one. The ref's other writers don't go
+through it: lean.py (originals already on main, so under GitHub's 100 MiB) and commit.py's --files-onto (the
+archive fetch's documents, capped at 20 MB).
 """
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -43,10 +58,13 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-# 95 MiB. EXTRACT_MAX_ORIGINAL_BYTES is for tests only: a small limit, so no test needs a 95 MiB download.
-LIMIT = int(os.environ.get("EXTRACT_MAX_ORIGINAL_BYTES") or 95 * 1024 * 1024)
+# 95 MiB. EXTRACT_MAX_ORIGINAL_BYTES is for tests: a smaller limit, so no test needs a 95 MiB download. It can only
+# lower the limit, never raise it.
+LIMIT = min(int(os.environ.get("EXTRACT_MAX_ORIGINAL_BYTES") or 95 * 1024 * 1024), 95 * 1024 * 1024)
+MAX_DOWNLOAD = 2 * 1024 * 1024 * 1024  # the most a release asset can be: a download over it is stopped
 LIST = ".windycivi/originals_too_big.jsonl"
 ERRORS = ".windycivi/errors/originals_not_kept.json"
+SPOOL = "govbot/originals-too-big"  # in the checkout's git folder, never committed: files the guard took out
 HEADER = "Original Not Kept"  # the _extracted.txt header line of a text whose original is over LIMIT
 RELEASE_TAG = "govbot-originals-too-big"
 ALARM_AFTER = 3  # tries of one file's upload: from then on, the ::error:: says a person is needed
@@ -87,29 +105,69 @@ def bill_of(bill_dir: Path) -> Optional[str]:
     return Path(bill_dir).resolve().relative_to(ws).as_posix() if ws else None
 
 
+_ENTRIES = {}  # workspace -> ((mtime_ns, size), lines): the list is read once, and again only when it changed
+
+
 def entries(workspace: Path) -> list:
     path = Path(workspace) / LIST
     if not path.exists():
         return []
-    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    st = path.stat()
+    key, got = _ENTRIES.get(str(path), (None, None))
+    if key != (st.st_mtime_ns, st.st_size):
+        got = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        _ENTRIES[str(path)] = ((st.st_mtime_ns, st.st_size), got)
+    return got
 
 
 def is_kept(entry: Optional[dict]) -> bool:
     return bool(entry and entry.get("kept_at") and entry.get("kept_sha256_verified") is True)
 
 
-def listed(bill_dir: Path, url: str) -> Optional[dict]:
-    """The newest LIST entry for this bill's url, or None."""
+def files_path(bill_dir: Path, name: str) -> Optional[str]:
+    """The path in refs/govbot/files of a bill's file `name` (as under its files/: "x.pdf", "documents/x.pdf")."""
+    bill = bill_of(bill_dir)
+    return f"{bill}/files/{name}" if bill else None
+
+
+def listed(bill_dir: Path, url: Optional[str], path: Optional[str] = None) -> Optional[dict]:
+    """The newest LIST entry for this bill's link or path, or None."""
     ws, bill = workspace_of(bill_dir), bill_of(bill_dir)
     if not ws:
         return None
-    found = [e for e in entries(ws) if e.get("bill") == bill and e.get("url") == url]
+    found = [e for e in entries(ws) if e.get("bill") == bill and
+             ((url and e.get("url") == url) or (path and e.get("path") == path))]
     return found[-1] if found else None
+
+
+def text_sha(text_file: Path) -> Optional[str]:
+    """The sha256 a text's HEADER line names (the original it was read from), or None when it has none."""
+    try:
+        with open(text_file, encoding="utf-8", errors="replace") as f:
+            for _, ln in zip(range(30), f):
+                m = re.match(rf"^{HEADER}: \d+ bytes, sha256 ([0-9a-f]{{64}})", ln)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return None
+
+
+def holds(bill_dir: Path, url: Optional[str], path: Optional[str], text_file: Path) -> bool:
+    """Whether extract holds a version whose original is over LIMIT: its newest entry's copy is kept, and either
+    there was no text to read from it (text_kept false) or its text is here, read from those bytes."""
+    e = listed(bill_dir, url, path)
+    if not is_kept(e):
+        return False
+    if not e.get("text_kept"):
+        return True  # the kept copy is all there is: downloading it again gives no text
+    return text_file.exists() and text_sha(text_file) in (None, e.get("sha256"))
 
 
 def not_kept(bill_dir: Path) -> list:
     """The links of this bill's listed originals with no copy kept yet (their newest line): extract takes the bill
-    down the full path again for them. The files guard's lines have no link and can't be fetched again."""
+    down the full path again for them. A line with no link (a file the guard found that no link of the bill's
+    names) can't be fetched again; its file waits in SPOOL (retry_spooled)."""
     ws, bill = workspace_of(bill_dir), bill_of(bill_dir)
     if not ws:
         return []
@@ -118,6 +176,53 @@ def not_kept(bill_dir: Path) -> list:
         if e.get("bill") == bill and e.get("url"):
             newest[e["url"]] = e
     return [u for u, e in newest.items() if not is_kept(e)]
+
+
+def spool_dir(workspace: Path) -> Path:
+    """SPOOL in the checkout's git folder (it stays between runs where the checkout does, as on a self-hosted
+    runner; it is never committed or pushed)."""
+    r = subprocess.run(["git", "-C", str(workspace), "rev-parse", "--absolute-git-dir"], capture_output=True, text=True)
+    git_dir = Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else Path(workspace) / ".git"
+    return git_dir / SPOOL
+
+
+def spool(workspace: Path, path: str, file: Path) -> Path:
+    """Move a file the guard refused out of the scratch folder (so the builder never sees it) into SPOOL, at its
+    path in refs/govbot/files. Returns where it is now."""
+    import shutil
+    dest = spool_dir(workspace) / path
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(file), str(dest))
+    _SPOOLED_NOW.add(str(dest))
+    return dest
+
+
+_SPOOLED_NOW = set()  # spooled this run: retry_spooled leaves them to the next run
+
+
+def retry_spooled(workspace: Path) -> list:
+    """Upload again the files a guard spooled in an earlier run whose copy isn't kept yet; a file whose copy is kept
+    goes from SPOOL. Returns the bills with a copy kept now (their substance lines are to be built again)."""
+    root = spool_dir(workspace)
+    kept = []
+    if not root.is_dir():
+        return kept
+    for f in sorted(p for p in root.rglob("*") if p.is_file()):
+        if str(f) in _SPOOLED_NOW:
+            continue
+        path = f.relative_to(root).as_posix()
+        bill = path.split("/files/", 1)[0]
+        e = listed(Path(workspace) / bill, None, path)
+        if is_kept(e) and e.get("sha256") == sha256_of(f):
+            f.unlink()
+            continue
+        e = e or {}
+        got = record(Path(workspace) / bill, url=e.get("url"), version=e.get("version"), media_type=e.get("media_type"),
+                     size=f.stat().st_size, sha256=sha256_of(f), text_kept=bool(e.get("text_kept")),
+                     found_by=e.get("found_by") or "files guard", path=path, file=f, spooled=f)
+        if is_kept(got) and bill not in kept:
+            kept.append(bill)
+    return kept
 
 
 class KeepFailed(Exception):
@@ -194,7 +299,13 @@ class Releases:
             # an upload that never finished: not a copy of anything, so it goes and the upload is made again
             self._req("DELETE", f"{self.api}/repos/{self.repo}/releases/assets/{a['id']}", (204, 404))
         upload = rel["upload_url"].split("{", 1)[0]
-        body = data if data is not None else open(file, "rb")
+        if data is None:
+            body = open(file, "rb")
+        elif isinstance(data, memoryview):  # a body over LIMIT, mapped from its temporary file: sent from there
+            body = data.obj if hasattr(data.obj, "read") else io.BytesIO(data)
+            body.seek(0)
+        else:
+            body = data
         try:
             r = self._req("POST", f"{upload}?name={name}", (201,), timeout=(30, max(600, size // 1_000_000 * 2)),
                           data=body, headers={"Content-Type": "application/octet-stream", "Content-Length": str(size)})
@@ -265,9 +376,10 @@ def _errors(ws: Path, key: str, failure: Optional[dict]) -> int:
 
 def record(bill_dir: Path, *, url: Optional[str], version: Optional[str], media_type: Optional[str], size: int,
            sha256: str, text_kept: bool, found_by: str = "extract", path: Optional[str] = None,
-           data: Optional[bytes] = None, file: Optional[Path] = None, keeper=None) -> dict:
-    """Keep a copy of the file on the release (unless its line already says it's kept) and list it. Returns its
-    newest line. keeper: a Releases (tests); by default the repo's own (keeper_for)."""
+           data=None, file: Optional[Path] = None, spooled: Optional[Path] = None, keeper=None) -> dict:
+    """Keep a copy of the file (data: its bytes, or file: where it is) on the release, unless its line already says
+    it's kept, and list it. Returns its newest line. spooled: the file is in SPOOL, and goes from there once its
+    copy is kept. keeper: a Releases (tests); by default the repo's own (keeper_for)."""
     ws, bill = workspace_of(bill_dir), bill_of(bill_dir)
     if not ws:
         raise ValueError(f"{bill_dir} isn't in a data repo (no country:us folder above it)")
@@ -278,7 +390,13 @@ def record(bill_dir: Path, *, url: Optional[str], version: Optional[str], media_
              "asset": name, "kept_at": None, "kept_sha256_verified": False}
     same = [e for e in entries(ws) if key(e) == key(entry)]
     if same and is_kept(same[-1]):
+        if spooled:
+            Path(spooled).unlink(missing_ok=True)
         return same[-1]
+    # the newest line for this link or path, when it has no copy either: a failed retry isn't written again, even
+    # for other bytes (a page that changes at every download would otherwise add a line every run)
+    prev = listed(bill_dir, url, path)
+    waiting = prev if prev is not None and not is_kept(prev) else None
     why = None
     if keeper is None:
         keeper, why = keeper_for(ws)
@@ -292,22 +410,30 @@ def record(bill_dir: Path, *, url: Optional[str], version: Optional[str], media_
     label = f"{bill}: {path or url} ({size} bytes, sha256 {sha256[:16]})"
     if is_kept(entry):
         _errors(ws, "|".join(str(x) for x in key(entry)), None)
+        if waiting is not None and key(waiting) != key(entry):
+            _errors(ws, "|".join(str(x) for x in key(waiting)), None)  # the same link, kept now with its new bytes
+        if spooled:
+            Path(spooled).unlink(missing_ok=True)
     else:
-        tries = _errors(ws, "|".join(str(x) for x in key(entry)), {
+        retried = ("every run, until kept" if url else
+                   "from the checkout's spool, every run where the checkout stays (a self-hosted runner)" if spooled else
+                   "not by itself (no link to fetch it from again)")
+        # counted under the link's first line with no copy, so a page whose bytes change still reaches the alarm
+        tries = _errors(ws, "|".join(str(x) for x in key(waiting or entry)), {
             "bill": bill, "url": url, "path": path, "bytes": size, "sha256": sha256, "asset": name,
-            "last_failed_at": entry["seen_at"], "last_error": why,
-            "retried": "every run, until kept" if url else "not by itself (no link to fetch it from again)"})
+            "last_failed_at": entry["seen_at"], "last_error": why, "retried": retried})
         alarm = f" It has failed {tries} times: a person needs to look." if tries >= ALARM_AFTER else ""
         print(f"::error::An original too big for git has no copy kept: {label}. The upload to the {RELEASE_TAG} "
               f"release failed ({why}).{alarm} Listed in {ERRORS}; "
-              + ("the bill is extracted again next run." if url else "it can't be fetched again by itself."))
+              + ("the bill is extracted again next run." if url else f"tried again: {retried}."))
         summary(f"- ❌ Original too big for git, no copy kept (try {tries}): {label}: {why}.{alarm}")
-    if same and not is_kept(entry):
-        return same[-1]  # an earlier line says the same: not written again
+    if not is_kept(entry) and (same or waiting is not None):
+        return same[-1] if same else waiting  # an earlier line says there's no copy yet: not written again
     out = Path(ws) / LIST
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    _ENTRIES.pop(str(out), None)
     return entry
 
 

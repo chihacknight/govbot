@@ -560,7 +560,9 @@ for byte as a download on the repo's own `govbot-originals-too-big` release (a s
 chosen), and listed in `.windycivi/originals_too_big.jsonl` (bill, version, link, size, sha256, when seen, the
 asset and `kept_at`; only added to). A PDF's text is still kept, and its `substance.jsonl` line says `too_big` with
 the size, with `original.branch` `release` once the copy is kept. An upload that failed is counted in
-`.windycivi/errors/originals_not_kept.json` and tried again each run. Details: `actions/extract/utils/too_big.py`.
+`.windycivi/errors/originals_not_kept.json` and tried again each run. `url`, `version` and `media_type` are null
+on a line for a file no link of the bill's names (found by the files guard or the seed); `kept_at` is null until a
+copy is kept. Schema: `schemas/govbot.originals_too_big.schema.json`; details: `actions/extract/utils/too_big.py`.
 
 **Any change to a vote's member rows is a correction, renames included** (decided
 2026-11-24). On 2026-01-01 GA's scraper renamed one voter from "ISLAM PARKES" to

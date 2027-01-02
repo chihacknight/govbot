@@ -122,11 +122,12 @@ def kept_copy(big):
 
 
 def too_big_caveat(big, text_kept):
-    """too_big for a version whose original govbot extract didn't keep in refs/govbot/files (over the limit
-    GitHub's file size sets; actions/extract/utils/too_big.py): its entry in the repo's TOO_BIG_LIST gives the
+    """too_big for a version whose original govbot didn't keep in refs/govbot/files (over the limit govbot sets
+    under GitHub's file size limit; actions/extract/utils/too_big.py): its entry in the repo's TOO_BIG_LIST gives the
     limit that applied, the size and where the copy is kept, if it is. Sizes in MiB, called MB, like the limit."""
     mb = lambda n: f"{n / 1024 / 1024:.1f}".removesuffix(".0")
-    over = f"The original is over the {mb(big['limit_bytes'])} MB that govbot's git storage can hold (this one is {mb(big['bytes'])} MB)"
+    over = (f"The original is over the {mb(big['limit_bytes'])} MB limit govbot sets, to stay under GitHub's 100 MB "
+            f"file limit (this one is {mb(big['bytes'])} MB)")
     if kept_copy(big):
         says = (f"{over}, so govbot keeps it, byte for byte, as a download on the repo's releases page instead: "
                 f"{big['kept_at']} (see 'original').")
@@ -282,15 +283,36 @@ def extract_step(kind, header):
             "tool_used": header.get("tool_used") or NOT_RECORDED, "version": header.get("version") or NOT_RECORDED}
 
 
-# Originals govbot extract didn't keep in refs/govbot/files for their size: (bill folder, url) -> the newest entry of
-# the repo's list (actions/extract/utils/too_big.py). Only entries with a link; the files guard's have none.
+# Originals govbot didn't keep in refs/govbot/files for their size: the newest entry of the repo's list
+# (actions/extract/utils/too_big.py) per (bill folder, url) and per path in refs/govbot/files (the files guard's
+# and the seed's entries may have no link).
 TOO_BIG_LIST = ".windycivi/originals_too_big.jsonl"
-TOO_BIG = {}
+TOO_BIG, TOO_BIG_PATH = {}, {}
 if REPO and os.path.exists(f"{REPO}/{TOO_BIG_LIST}"):
     for raw in open(f"{REPO}/{TOO_BIG_LIST}", encoding="utf-8"):
-        if raw.strip() and json.loads(raw).get("url"):
+        if raw.strip():
             rec = json.loads(raw)
-            TOO_BIG[(rec["bill"], rec["url"])] = rec
+            if rec.get("url"):
+                TOO_BIG[(rec["bill"], rec["url"])] = rec
+            if rec.get("path"):
+                TOO_BIG_PATH[rec["path"]] = rec
+
+
+def big_for(rel_dir, lk, fn, files):
+    """The list's entry for this version's original (link lk, file fn under the bill's files/), or None. A file
+    there with other bytes than the entry's is the one govbot keeps (it was fetched again under the limit); one
+    with the same bytes (the seed's source checkout) isn't in refs/govbot/files."""
+    e = TOO_BIG_PATH.get(f"{rel_dir}/files/{fn}") or TOO_BIG.get((rel_dir, lk.get("url")))
+    p = f"{files}/{fn}"
+    if e is None or not os.path.exists(p):
+        return e
+    if os.path.getsize(p) != e.get("bytes"):
+        return None
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return e if h.hexdigest() == e.get("sha256") else None
 
 # Fetched documents: the fetch's record per (bill folder, url), the last try winning, and govbot extract's
 # own HTML/XML functions (actions/extract/utils), so anyone can re-run the reading and get the same text.
@@ -612,7 +634,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 if kind_of(lk.get("media_type")) == pref:
                     fn = safe_filename(lk["url"], note, pref)
                     for sub in ("", "documents/"):
-                        if (os.path.exists(f"{files}/{sub}{fn}") or (rel_dir, lk["url"]) in TOO_BIG) and \
+                        if (os.path.exists(f"{files}/{sub}{fn}") or big_for(rel_dir, lk, sub + fn, files)) and \
                                 os.path.exists(f"{files}/{sub}{text_name(fn, pref)}"):
                             found = (lk, pref, sub + fn, sub + text_name(fn, pref))
                             break
@@ -623,15 +645,19 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         if not found:
             lk = (v.get("links") or [{}])[0]
             held = None  # an original saved without its text: extraction was tried and failed (decision 2)
+            big_lk = big = None  # or one too big to keep, listed (too_big.py)
             for pref in ("xml", "html", "pdf"):
                 for lk2 in v.get("links") or []:
                     if kind_of(lk2.get("media_type")) == pref and not held:
                         fn = safe_filename(lk2["url"], note, pref)
                         for sub in ("", "documents/"):
-                            if not held and os.path.exists(f"{files}/{sub}{fn}"):
+                            if held or big_lk:
+                                continue
+                            b = big_for(rel_dir, lk2, sub + fn, files)  # listed: not in refs/govbot/files
+                            if b:
+                                big_lk, big = lk2, b
+                            elif os.path.exists(f"{files}/{sub}{fn}"):
                                 held = (lk2, pref, sub + fn)
-            big_lk = next((x for x in v.get("links") or [] if (rel_dir, x.get("url")) in TOO_BIG), None)
-            big = TOO_BIG[(rel_dir, big_lk["url"])] if big_lk and not held else None
             # the source follows the file held (a held PDF is pdf_text), else the first link
             s = rule["source"] if rule else (("pdf_text" if held[1] == "pdf" else "state_text") if held
                                              else ("state_text" if kind_of(lk.get("media_type")) in ("xml", "html") else "pdf_text"))
@@ -673,7 +699,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             continue
         lk, kind, fn, tn = found
         s = rule["source"] if rule else ("pdf_text" if kind == "pdf" else "state_text")
-        big = None if os.path.exists(f"{files}/{fn}") else TOO_BIG[(rel_dir, lk["url"])]  # its text, not its original
+        big = big_for(rel_dir, lk, fn, files)  # its text, not its original
         ob = None if big else open(f"{files}/{fn}", "rb").read()
         sha = big["sha256"] if big else hashlib.sha256(ob).hexdigest()
         header, text = read_extracted(f"{files}/{tn}")

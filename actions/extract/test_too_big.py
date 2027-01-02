@@ -36,6 +36,20 @@ REPO = "govbot-data/ma-194th"
 API = "https://api.example.test"
 
 
+SCHEMA = HERE.parent.parent / "schemas" / "govbot.originals_too_big.schema.json"
+
+
+def valid(test, lines):
+    """Every line of the list matches schemas/govbot.originals_too_big.schema.json (when jsonschema is here)."""
+    try:
+        import jsonschema
+    except ImportError:
+        return
+    schema = json.loads(SCHEMA.read_text())
+    for e in lines:
+        test.assertEqual([x.message for x in jsonschema.Draft7Validator(schema).iter_errors(e)], [], e)
+
+
 class Response:
     def __init__(self, status, body=None):
         self.status_code, self.body = status, body
@@ -92,6 +106,12 @@ class Limit(unittest.TestCase):
     def test_the_limit_is_95_mib_under_githubs_100(self):
         self.assertEqual(too_big.LIMIT, 95 * 1024 * 1024)
         self.assertLess(too_big.LIMIT, 100 * 1024 * 1024)
+
+    def test_the_tests_setting_can_lower_the_limit_but_never_raise_it(self):
+        for env, want in (("150", 150), (str(200 * 1024 * 1024), 95 * 1024 * 1024)):
+            r = subprocess.run([sys.executable, "-c", "from utils import too_big; print(too_big.LIMIT)"], cwd=HERE,
+                               capture_output=True, text=True, env={**os.environ, "EXTRACT_MAX_ORIGINAL_BYTES": env})
+            self.assertEqual(r.stdout.strip(), str(want), r.stderr)
 
     def test_asset_names_are_the_sha256_and_a_plain_name(self):
         self.assertEqual(too_big.asset_name("ab" * 32, "HD 1 (Bill Text).pdf"), "abababababababab-HD_1_Bill_Text_.pdf")
@@ -181,7 +201,9 @@ class Extract(unittest.TestCase):
 
     def listed(self):
         f = self.ws / too_big.LIST
-        return [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+        got = [json.loads(x) for x in f.read_text().splitlines()] if f.exists() else []
+        valid(self, got)
+        return got
 
     def errors(self):
         f = self.ws / too_big.ERRORS
@@ -201,19 +223,20 @@ class Extract(unittest.TestCase):
         name = te.create_safe_filename(PDF_URL, "Bill Text", "pdf")
         self.assertFalse((self.files / name).exists())  # not in refs/govbot/files
         self.assertEqual(len(self.gh.uploads()), 1)
-        self.assertEqual(self.gh.assets[0]["name"], f"{sha[:16]}-HD1.pdf")
+        self.assertEqual(self.gh.assets[0]["name"], f"{sha[:16]}-{name}")
         text = (self.files / name.replace(".pdf", "_extracted.txt")).read_text()
         self.assertIn(f"Original Not Kept: {too_big.LIMIT + 1} bytes, sha256 {sha}", text)
         self.assertIn(f"kept as a download on this repo's releases page: https://github.com/{REPO}/releases/download/"
-                      f"govbot-originals-too-big/{sha[:16]}-HD1.pdf", text)
+                      f"govbot-originals-too-big/{sha[:16]}-{name}", text)
         self.assertIn("AN ACT making appropriations", text)
         [e] = self.listed()
         self.assertEqual({k: e[k] for k in ("bill", "version", "url", "media_type", "bytes", "sha256", "limit_bytes",
                                             "text_kept", "found_by", "path", "asset", "kept_sha256_verified")},
                          {"bill": BILL, "version": "Bill Text", "url": PDF_URL, "media_type": "application/pdf",
                           "bytes": too_big.LIMIT + 1, "sha256": sha, "limit_bytes": too_big.LIMIT, "text_kept": True,
-                          "found_by": "extract", "path": None, "asset": f"{sha[:16]}-HD1.pdf", "kept_sha256_verified": True})
-        self.assertTrue(e["kept_at"].endswith(f"/{sha[:16]}-HD1.pdf"))
+                          "found_by": "extract", "path": f"{BILL}/files/{name}", "asset": f"{sha[:16]}-{name}",
+                          "kept_sha256_verified": True})
+        self.assertTrue(e["kept_at"].endswith(f"/{sha[:16]}-{name}"))
         self.assertRegex(e["seen_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(self.errors(), {})
         # the next run has it: nothing downloaded, nothing uploaded or listed again, and the bill isn't held up
@@ -282,18 +305,129 @@ class Extract(unittest.TestCase):
         self.assertEqual(list(self.files.iterdir()), [])
         self.assertEqual([(e["text_kept"], e["kept_sha256_verified"]) for e in self.listed()], [(False, True)])
 
+    def test_a_document_over_the_ceiling_isnt_downloaded_and_is_too_big(self):
+        md = self.metadata(XML_URL, "text/xml")
+        te.reset_error_tracking()
+        with mock.patch.object(te, "download_bill_text", return_value=None), \
+                mock.patch.object(te, "get_last_download_too_big", return_value=3 * 1024 ** 3), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(te.extract_bill_text_from_metadata(md, self.files), (False, "too_big"))
+        self.assertIn(f"::error::HD1: {XML_URL} is over {too_big.MAX_DOWNLOAD} bytes", out.getvalue())
+        self.assertEqual([r["url"] for r in te.get_failed_bills_summary()["too_big"]], [XML_URL])  # in the run's lists
+
+    def test_a_pdf_kept_with_no_text_is_held_and_not_downloaded_again(self):
+        md = self.metadata(PDF_URL, "application/pdf")
+        with self.pdf(bytes(too_big.LIMIT + 1), text=None), redirect_stdout(io.StringIO()):
+            te.extract_bill_text_from_metadata(md, self.files)
+        self.assertEqual(te.versions_not_held(md, self.files), [])
+        with mock.patch.object(te, "extract_pdf", side_effect=AssertionError("downloaded again")), \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(te.extract_bill_text_from_metadata(md, self.files), (False, "no_text_layer+too_big"))
+        self.assertEqual(len(self.listed()), 1)
+
+    def test_a_kept_copy_of_other_bytes_than_the_text_was_read_from_isnt_held(self):
+        md = self.metadata(PDF_URL, "application/pdf")
+        self.run_once(md, bytes(too_big.LIMIT + 1))
+        name = te.create_safe_filename(PDF_URL, "Bill Text", "pdf")
+        text = self.files / name.replace(".pdf", "_extracted.txt")
+        self.assertEqual(te.versions_not_held(md, self.files), [])
+        text.write_text(text.read_text().replace(self.listed()[0]["sha256"], "0" * 64))  # read from other bytes
+        self.assertEqual(te.versions_not_held(md, self.files), ["Bill Text"])
+        text.unlink()  # or no text at all, when one was read
+        self.assertEqual(te.versions_not_held(md, self.files), ["Bill Text"])
+
+    def test_a_page_whose_bytes_change_adds_no_line_while_no_copy_is_kept(self):
+        md = self.metadata(PDF_URL, "application/pdf")
+        self.gh.fail_upload = True
+        for night in range(4):  # other bytes every night
+            self.run_once(md, bytes(too_big.LIMIT) + bytes([night + 1]))
+        [e] = self.listed()
+        [err] = self.errors().values()
+        self.assertEqual(err["tries"], 4)  # counted as one file, so the alarm still comes
+        self.gh.fail_upload = False
+        self.run_once(md, bytes(too_big.LIMIT) + b"\x09")
+        self.assertEqual([x["kept_sha256_verified"] for x in self.listed()], [False, True])
+        self.assertEqual(self.errors(), {})
+
     def test_an_xml_page_over_the_limit_isnt_parsed_its_copy_is_kept_once(self):
         md = self.metadata(XML_URL, "text/xml")
         body = b"<?xml version='1.0'?>" + bytes(too_big.LIMIT)
-        with mock.patch.object(te, "download_bill_text", return_value=body), \
+        with mock.patch.object(te, "download_bill_text", return_value=body) as download, \
                 mock.patch.object(te, "extract_text_from_xml", side_effect=AssertionError("parsed")), \
                 redirect_stdout(io.StringIO()):
-            for _ in range(2):  # downloaded again when the bill is (no text to hold); uploaded and listed once
+            for _ in range(3):  # its copy kept, there's no text to gain: downloaded, uploaded and listed once
                 self.assertEqual(te.extract_bill_text_from_metadata(md, self.files), (False, "too_big"))
+        self.assertEqual(download.call_count, 1)
+        self.assertEqual(te.versions_not_held(md, self.files), [])  # a rebuild doesn't send it down again
         self.assertEqual(list(self.files.iterdir()), [])
         [e] = self.listed()
         self.assertEqual((e["url"], e["bytes"], e["text_kept"], e["kept_sha256_verified"]), (XML_URL, len(body), False, True))
         self.assertEqual(len(self.gh.uploads()), 1)
+
+
+class Streamed:
+    """A streamed requests.Response, as far as common.read_body uses it."""
+
+    def __init__(self, body=b"", length=None, chunk=64):
+        self.body, self.chunk, self.read, self.closed = body, chunk, 0, False
+        self.headers = {"Content-Length": str(len(body) if length is None else length)}
+        self._content, self._content_consumed = False, False
+
+    def iter_content(self, n):
+        for i in range(0, len(self.body), self.chunk):
+            self.read += self.chunk
+            yield self.body[i:i + self.chunk]
+
+    def close(self):
+        self.closed = True
+
+
+class ReadBody(unittest.TestCase):
+    """common.read_body: every download read with a hard ceiling, and none over the limit held in memory whole."""
+
+    def setUp(self):
+        from utils import common
+        self.common = common
+        self.addCleanup(common.forget_last_download)
+
+    def test_a_body_up_to_the_limit_is_bytes_as_before(self):
+        r = Streamed(b"x" * 1000)
+        self.assertEqual(self.common.read_body(r, limit=1000, ceiling=5000), b"x" * 1000)
+        self.assertIs(type(r._content), bytes)
+
+    def test_a_bigger_one_is_read_from_a_temporary_file(self):
+        body = bytes(range(256)) * 20
+        got = self.common.read_body(Streamed(body), limit=1000, ceiling=10000)
+        self.assertIsInstance(got, memoryview)  # mapped from the file, not held in memory
+        self.assertEqual((len(got), bytes(got[:5]), hashlib.sha256(got).hexdigest()),
+                         (len(body), body[:5], hashlib.sha256(body).hexdigest()))
+        gh = FakeGitHub()  # and it uploads from there
+        keeper(gh).keep("a", len(body), hashlib.sha256(body).hexdigest(), data=got)
+        self.assertEqual(gh.assets[0]["digest"], "sha256:" + hashlib.sha256(body).hexdigest())
+
+    def test_a_content_length_over_the_ceiling_isnt_read_at_all(self):
+        r = Streamed(b"x" * 10, length=3 * 1024 ** 3)
+        with self.assertRaises(self.common.TooLarge):
+            self.common.read_body(r)
+        self.assertEqual((r.read, r.closed, self.common.get_last_download_too_big()), (0, True, 3 * 1024 ** 3))
+
+    def test_a_body_that_passes_the_ceiling_as_it_comes_is_stopped_there(self):
+        r = Streamed(b"x" * 10000, length=0)  # a server that says nothing useful
+        with self.assertRaises(self.common.TooLarge):
+            self.common.read_body(r, limit=1000, ceiling=5000)
+        self.assertTrue(r.closed)
+        self.assertLessEqual(r.read, 5000 + 64)
+
+    def test_download_with_retry_gives_up_at_once_and_says_why(self):
+        r = Streamed(b"x", length=3 * 1024 ** 3)
+        r.status_code = 200
+        r.raise_for_status = lambda: None
+        with mock.patch.object(self.common.session, "get", return_value=r) as get, \
+                mock.patch.object(self.common.time, "sleep"), redirect_stdout(io.StringIO()):
+            self.assertIsNone(self.common.download_with_retry("https://example.org/huge.pdf"))
+        self.assertEqual(get.call_count, 1)  # not retried
+        self.assertTrue(get.call_args.kwargs["stream"])
+        self.assertIn("too big", self.common.get_last_download_error())
 
 
 def sparse(path: Path, size: int):

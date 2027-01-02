@@ -21,6 +21,9 @@ from .common import (
     record_failed_bill,
     get_failed_bills_summary,
     get_last_download_error,
+    get_last_download_too_big,
+    forget_last_download,
+    read_body,
     reset_error_tracking,
     rotate_session,
     get_congress_gov_headers,
@@ -142,19 +145,19 @@ def download_congress_gov_content(url: str) -> bytes:
 
             # Now try the target URL
             response = session.get(
-                target_url, headers=warmup_headers, timeout=45, verify=False
+                target_url, headers=warmup_headers, timeout=45, verify=False, stream=True
             )
             if response.status_code == 200:
-                return response.content
+                return read_body(response)
 
             # If /text failed, try original URL
             if target_url != url:
                 print(f"   🔄 Session warming: trying original URL: {url}")
                 response = session.get(
-                    url, headers=warmup_headers, timeout=45, verify=False
+                    url, headers=warmup_headers, timeout=45, verify=False, stream=True
                 )
                 if response.status_code == 200:
-                    return response.content
+                    return read_body(response)
         except:
             pass
 
@@ -175,17 +178,17 @@ def download_congress_gov_content(url: str) -> bytes:
             print(f"   🔄 Curl fallback: trying /text endpoint: {target_url}")
 
         response = session.get(
-            target_url, headers=curl_headers, timeout=45, verify=False
+            target_url, headers=curl_headers, timeout=45, verify=False, stream=True
         )
         if response.status_code == 200:
-            return response.content
+            return read_body(response)
 
         # If /text failed, try original URL
         if target_url != url:
             print(f"   🔄 Curl fallback: trying original URL: {url}")
-            response = session.get(url, headers=curl_headers, timeout=45, verify=False)
+            response = session.get(url, headers=curl_headers, timeout=45, verify=False, stream=True)
             if response.status_code == 200:
-                return response.content
+                return read_body(response)
 
         return None
 
@@ -246,11 +249,13 @@ def candidate_paths(url: str, media_type: str, item_note: str, files_dir: Path, 
 
 
 def held(metadata_file: Path, content_file: Path, text_file: Path, url: str) -> bool:
-    """Extract has this version: its original and its text, or its text alone when the original was too big for
-    refs/govbot/files and its copy is kept on the repo's release (too_big.LIST says so, verified)."""
-    if not text_file.exists():
-        return False
-    return content_file.exists() or too_big.is_kept(too_big.listed(metadata_file.parent, url))
+    """Extract has this version: its original and its text; or, for an original too big for refs/govbot/files, its
+    copy kept on the repo's release (too_big.LIST says so, verified) with the text read from those bytes, or alone
+    when it had no text to read (too_big.holds)."""
+    if content_file.exists():
+        return text_file.exists()
+    name = ("documents/" if content_file.parent.name == "documents" else "") + content_file.name
+    return too_big.holds(metadata_file.parent, url, too_big.files_path(metadata_file.parent, name), text_file)
 
 
 def versions_not_held(metadata_file: Path, files_dir: Path) -> list:
@@ -352,6 +357,16 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     content_file = target_dir / filename
                     text_file = target_dir / text_filename
 
+                    if held(metadata_file, content_file, text_file, url) and not text_file.exists():
+                        # too big for refs/govbot/files, its copy kept on the release, and no text to read from it
+                        # (too_big.holds): not downloaded again; its reasons are as when it was downloaded
+                        print(f"   ⏭️  {array_name} '{item_note}' ({filename}) is kept on the repo's release with no "
+                              f"text to read from it (too big to parse, or no text layer) — not downloaded again")
+                        content_failure_reasons.add("too_big")
+                        if "pdf" in media_type.lower():
+                            content_failure_reasons.add("no_text_layer")
+                        continue
+
                     if held(metadata_file, content_file, text_file, url):
                         print(
                             f"   ⏭️  Already have {array_name} '{item_note}' "
@@ -363,6 +378,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
 
                     target_dir.mkdir(parents=True, exist_ok=True)
                     print(f"   📥 Downloading: {url} (type: {media_type})")
+                    forget_last_download()
 
                     # Download content based on media type
                     content = None
@@ -398,6 +414,22 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         print(f"   ⚠️ Unsupported media type: {media_type}")
                         continue
 
+                    if not content and get_last_download_too_big():
+                        # over too_big.MAX_DOWNLOAD (2 GiB): more than a release asset can hold, so not downloaded
+                        size = get_last_download_too_big()
+                        print(f"::error::{bill_id}: {url} is over {too_big.MAX_DOWNLOAD} bytes ({size} seen), more than "
+                              f"govbot can keep a copy of anywhere yet: not downloaded, and its reason is too_big")
+                        record_failed_bill(
+                            bill_id=bill_id,
+                            error_type="too_big",
+                            error_message=get_last_download_error() or f"over {too_big.MAX_DOWNLOAD} bytes",
+                            url=url,
+                            metadata_file=str(metadata_file),
+                            additional_info={"media_type": media_type, "item_note": item_note, "bytes_seen": size},
+                        )
+                        content_failure_reasons.add("too_big")
+                        continue
+
                     if not content:
                         print(f"   ❌ Failed to download: {url}")
                         error_message = (
@@ -428,7 +460,8 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                               f"refs/govbot/files, so the original goes on the repo's release; listed in {too_big.LIST}"
                               + ("; its text is kept" if text_kept else ""))
                         big = too_big.record(metadata_file.parent, url=url, version=item_note, media_type=media_type,
-                                             size=size, sha256=sha, text_kept=text_kept, data=content)
+                                             size=size, sha256=sha, text_kept=text_kept, data=content,
+                                             path=too_big.files_path(metadata_file.parent, content_file.relative_to(files_dir).as_posix()))
                         if not text_kept:
                             record_failed_bill(
                                 bill_id=bill_id,
@@ -800,8 +833,8 @@ def process_bills_in_batch(
     failed_summary = get_failed_bills_summary()
     failed_bills = [
         {"bill_id": r["bill_id"], "error_type": r["error_type"], "error_message": r["error_message"]}
-        for category in ("failed_downloads", "failed_parsing", "failed_saves")
-        for r in failed_summary[category]
+        for category in ("failed_downloads", "failed_parsing", "failed_saves", "too_big")
+        for r in failed_summary.get(category, [])
     ]
     failed_bills += failed_bills_rebuild
     for bill, why in (two_branch.rebuild_failed if two_branch is not None else []):
