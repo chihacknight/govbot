@@ -304,16 +304,29 @@ expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
 expect "said so" "$(grep -c "Kept both sides' lines of .windycivi/originals_too_big.jsonl" "$D/out")" 1
 expect "one line per file, hr1 with its copy" "$(git -C "$ORIGIN" show main:.windycivi/originals_too_big.jsonl | jq -r '[(.bill | split("/") | last), (.kept_at // "none")] | join(" ")' | tr '\n' ,)" "hr1 https://x/kept,hr2 none,hr3 none,"
 expect "no commit with markers" "$(marker_commits)" 0
-setup too-big-list-broken  # a side jq can't read: nothing pushed, not "ours" quietly
+setup too-big-list-bad-lines  # a conflict marker and a cut line on extract's side: pushed, the marker gone
 line hr1 a 2027-01-01T00:00:00Z > "$D/seed/.windycivi/originals_too_big.jsonl"
 seed_more "listed"
-echo 'not json' >> "$O/.windycivi/originals_too_big.jsonl"; other_push "broken"
+{ echo '<<<<<<< HEAD'; printf '{"bill": "cut'; } >> "$O/.windycivi/originals_too_big.jsonl"; other_push "bad lines"
 line hr3 c 2027-01-04T00:00:00Z >> "$R/.windycivi/originals_too_big.jsonl"
 echo '{"motion": "run"}' >> "$R/$VLOG"
-before="$(origin_head)"
 run_script
-expect "exit 1" "$rc" 1
-expect "origin untouched" "$(origin_head)" "$before"
-expect "::error:: names the list" "$(grep -c "^::error::  .windycivi/originals_too_big.jsonl\$" "$D/out")" 1
+expect "exit 0" "$rc" 0
+expect "pushed" "$(origin_head)" "$(git -C "$R" rev-parse HEAD)"
+expect "the good lines, then the cut line as it was" "$(git -C "$ORIGIN" show main:.windycivi/originals_too_big.jsonl | cut -c1-60 | tr '\n' '|')" \
+  "$(line hr1 a 2027-01-01T00:00:00Z | cut -c1-60)|$(line hr3 c 2027-01-04T00:00:00Z | cut -c1-60)|{\"bill\": \"cut|"
+# (the other clone's own commit has the marker, so marker_commits counts it; the run's doesn't, as just checked)
+
+echo ".windycivi/errors/originals_not_kept.json, changed on both sides: merged against the base"
+setup too-big-errors
+mkdir -p "$D/seed/.windycivi/errors"
+echo '{"hr1": {"tries": 1}, "hr2": {"tries": 1}}' > "$D/seed/.windycivi/errors/originals_not_kept.json"
+seed_more "errors"
+echo '{"hr2": {"tries": 1}, "hr3": {"tries": 1}}' > "$O/.windycivi/errors/originals_not_kept.json"; other_push "hr1 kept"
+echo '{"hr1": {"tries": 1}, "hr2": {"tries": 2}, "hr4": {"tries": 1}}' > "$R/.windycivi/errors/originals_not_kept.json"
+echo '{"motion": "run"}' >> "$R/$VLOG"
+run_script
+expect "exit 0" "$rc" 0
+expect "hr1 stays cleared, the rest of both sides" "$(git -C "$ORIGIN" show main:.windycivi/errors/originals_not_kept.json | jq -c 'map_values(.tries)')" '{"hr2":2,"hr3":1,"hr4":1}'
 
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi

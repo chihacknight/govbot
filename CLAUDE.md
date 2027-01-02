@@ -272,7 +272,8 @@ over 95 MiB (GitHub refuses 100 MiB; one would fail every save's `files` push, a
 ref: its bytes go, as a stopgap until Tamara picks a separate store, on the data repo's own release
 `govbot-originals-too-big` (made on first use: prerelease, `make_latest` false, never edited; asset
 `<sha256[:16]>-<name>`, never replaced; `GOVBOT_RELEASE_TOKEN` = the action's github-token), and on main's append-only
-`.windycivi/originals_too_big.jsonl` (with `kept_at`, `kept_sha256_verified`). A version is held only once its copy
+`.windycivi/originals_too_big.jsonl` (with `kept_at`, `kept_verified_by` sha256|size; a line that doesn't parse is
+skipped with an `::error::`, never fatal). A version is held only once its copy
 is; a failed upload is an `::error::`, a step-summary line and a try counted in `.windycivi/errors/originals_not_kept.json`,
 and the bill is extracted again every run until kept; a kept version isn't downloaded again (with no text, it stays
 too_big). A PDF's text is still kept; the builder's line gets a `too_big` caveat with the limit and size, and
@@ -280,7 +281,8 @@ too_big). A PDF's text is still kept; the builder's line gets a `too_big` caveat
 over 95 MiB goes to a temporary file, never whole into memory (`common.read_body`). `FilesView.record` refuses any new
 file over it with an `::error::` (extract moves it to a spool in `.git` and keeps and lists it the same way; the seed
 lists it before its builder runs), so no push through it can carry one. On a save conflict the list takes both sides'
-lines (`utils/merge_list.jq`, in save.sh and format's commit_and_push.sh). Schema: `schemas/govbot.originals_too_big.schema.json`.
+lines (`utils/merge_list.jq`) and its errors file is merged against the base (`utils/merge_errors.jq`), in save.sh and
+format's commit_and_push.sh. No token is "not configured", not a counted try. Schema: `schemas/govbot.originals_too_big.schema.json`.
 
 ## Pages Dashboard
 

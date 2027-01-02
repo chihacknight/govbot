@@ -18,7 +18,8 @@
 #   substance_rebuild and substance_rebuild_failed,
 #   top-level _processing); ours for
 #   substance.jsonl and .windycivi/, but both sides' lines for .windycivi/originals_too_big.jsonl (only ever added
-#   to: utils/merge_list.jq); .extraction_unavailable.json rebuilt from the merged marks (it's rebuilt after
+#   to: utils/merge_list.jq) and both sides' entries for .windycivi/errors/originals_not_kept.json (utils/
+#   merge_errors.jq); .extraction_unavailable.json rebuilt from the merged marks (it's rebuilt after
 #   every merge, conflict or not). Any other conflict, including a file deleted on one side (a bill removed
 #   from main while extract ran) or a metadata.json extract's stamp can't be put back in (jq fails: the server's
 #   file doesn't parse or is empty), stops the save with the merge aborted: a merge is never left open, and an
@@ -91,14 +92,19 @@ relist() {
 }
 
 # .windycivi/originals_too_big.jsonl, conflicted: the union of both sides' lines (utils/merge_list.jq; a side
-# that deleted it adds none). Written in .git first, so no half-written file is staged; a jq that fails stops the
-# save. "Ours" would drop every line the server's side added (another run's files over the limit).
+# that deleted it adds none; a line that doesn't parse is kept as it is, a conflict marker line dropped). Written in
+# .git first, so no half-written file is staged; a jq that fails anyway stops the save. "Ours" would drop every line
+# the server's side added (another run's files over the limit).
+# .windycivi/errors/originals_not_kept.json, conflicted (or deleted on one side: it goes when empty): merged against
+# the base (utils/merge_errors.jq), so an entry one side cleared (its copy kept) stays cleared. A side that doesn't
+# parse: ours, as for the rest of .windycivi/ (an error list, written again by the next failure).
 TOO_BIG_LIST=.windycivi/originals_too_big.jsonl
+TOO_BIG_ERRORS=.windycivi/errors/originals_not_kept.json
 merge_too_big_list() {
   local f="$1"
-  git show ":2:$f" > "$JQ_OUT.ours" 2>/dev/null || : > "$JQ_OUT.ours"
-  git show ":3:$f" > "$JQ_OUT.theirs" 2>/dev/null || : > "$JQ_OUT.theirs"
-  if ! jq -c -s -f "$HERE/../utils/merge_list.jq" "$JQ_OUT.ours" "$JQ_OUT.theirs" > "$JQ_OUT"; then
+  { git show ":2:$f" 2>/dev/null || true; echo; } > "$JQ_OUT.ours"
+  { git show ":3:$f" 2>/dev/null || true; echo; } > "$JQ_OUT.theirs"
+  if ! jq -r -n -R -f "$HERE/../utils/merge_list.jq" "$JQ_OUT.ours" "$JQ_OUT.theirs" > "$JQ_OUT"; then
     rm -f "$JQ_OUT" "$JQ_OUT.ours" "$JQ_OUT.theirs"
     unresolved "couldn't merge both sides of $f: jq failed"
   fi
@@ -107,6 +113,29 @@ merge_too_big_list() {
   git add -- "$f"
   echo "  ✓ kept both sides' lines of $f"
 }
+merge_too_big_errors() {
+  local f="$1" s
+  for s in 1 2 3; do git show ":$s:$f" > "$JQ_OUT.$s" 2>/dev/null || : > "$JQ_OUT.$s"; done
+  if jq -n -S --indent 2 --slurpfile b "$JQ_OUT.1" --slurpfile o "$JQ_OUT.2" --slurpfile t "$JQ_OUT.3" \
+       -f "$HERE/../utils/merge_errors.jq" > "$JQ_OUT" 2>/dev/null; then
+    if [ "$(jq -c . "$JQ_OUT")" = "{}" ]; then
+      git rm -q --cached -- "$f" 2>/dev/null || true
+      rm -f -- "$f"
+    else
+      mkdir -p "$(dirname "$f")"
+      mv "$JQ_OUT" "$f"
+      git add -- "$f"
+    fi
+    echo "  ✓ merged both sides' entries of $f"
+  elif [ -s "$JQ_OUT.2" ]; then
+    git checkout --ours -- "$f"
+    git add -- "$f"
+  else
+    git rm -q --cached -- "$f" 2>/dev/null || true
+    rm -f -- "$f"
+  fi
+  rm -f "$JQ_OUT" "$JQ_OUT.1" "$JQ_OUT.2" "$JQ_OUT.3"
+}
 
 resolve() {
   local f stages ours left="" list=""
@@ -114,6 +143,7 @@ resolve() {
     [ -n "$f" ] || continue
     if [ "$f" = "$LIST" ]; then list=1; continue; fi  # rebuilt below, once the marks are resolved
     if [ "$f" = "$TOO_BIG_LIST" ]; then merge_too_big_list "$f"; continue; fi
+    if [ "$f" = "$TOO_BIG_ERRORS" ]; then merge_too_big_errors "$f"; continue; fi
     stages=$(git ls-files -u -- "$f" | awk '{print $3}' | sort -u | tr -d '\n')
     case "$stages" in
       *2*3*) ;;

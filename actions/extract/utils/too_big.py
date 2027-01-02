@@ -20,12 +20,12 @@ Above LIMIT, extract (text_extraction.py) doesn't write the original into refs/g
   save, so main's list never names an asset the server lacks.
 - the file is added to LIST, .windycivi/originals_too_big.jsonl on main (schemas/govbot.originals_too_big.schema.json):
   bill, version, link, path, media type, size, sha256, when seen, the asset's name, and kept_at (the asset's
-  download link) with kept_sha256_verified (the uploaded asset's size, and its sha256 where GitHub gives one,
-  match). The list is only ever added to: one line per file (bill, link, sha256, path), one more if a later run
+  download link) with kept_verified_by ("sha256": GitHub's digest of the uploaded asset matches; "size": GitHub
+  gave no digest, and the size matches) and kept_sha256_verified (true only for "sha256"). The list is only ever added to: one line per file (bill, link, sha256, path), one more if a later run
   keeps a copy an earlier one couldn't, and never a second line with no copy for the same link or path. It is
   committed with the rest of .windycivi/ at every save; a save that meets the server's list takes both sides'
   lines (save.sh, format's commit_and_push.sh; merge_list.jq).
-- a version is held once its copy is kept (kept_sha256_verified): with its text, when the text was read from it
+- a version is held once its copy is kept and checked (is_kept): with its text, when the text was read from it
   (the text's HEADER line names the same sha256), or alone when there is no text to read (an HTML or XML page
   this big, a PDF with no text layer). So a kept version isn't downloaded again; after #730 a version with no
   text is tried again on #730's 15-day retry only.
@@ -109,19 +109,36 @@ _ENTRIES = {}  # workspace -> ((mtime_ns, size), lines): the list is read once, 
 
 
 def entries(workspace: Path) -> list:
+    """The list's lines. One that doesn't parse (a conflict marker, a cut line) is skipped with an ::error:: naming
+    its line number, so one bad line never stops extract or the builder; it stays in the file, and the save's merge
+    keeps it as it is (merge_list.jq), until a person fixes it."""
     path = Path(workspace) / LIST
     if not path.exists():
         return []
     st = path.stat()
     key, got = _ENTRIES.get(str(path), (None, None))
     if key != (st.st_mtime_ns, st.st_size):
-        got = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+        got = []
+        for n, x in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if not x.strip():
+                continue
+            try:
+                e = json.loads(x)
+            except ValueError as err:
+                e = err
+            if isinstance(e, dict):
+                got.append(e)
+            else:
+                print(f"::error::{LIST} line {n} isn't a JSON object ({e if isinstance(e, ValueError) else type(e).__name__}): "
+                      "skipped; a person needs to fix it")
         _ENTRIES[str(path)] = ((st.st_mtime_ns, st.st_size), got)
     return got
 
 
 def is_kept(entry: Optional[dict]) -> bool:
-    return bool(entry and entry.get("kept_at") and entry.get("kept_sha256_verified") is True)
+    """A copy is kept, and checked: by GitHub's sha256 digest of the asset, or by its size where GitHub gave none."""
+    return bool(entry and entry.get("kept_at") and (entry.get("kept_sha256_verified") is True or
+                                                   entry.get("kept_verified_by") in ("sha256", "size")))
 
 
 def files_path(bill_dir: Path, name: str) -> Optional[str]:
@@ -281,18 +298,23 @@ class Releases:
             page += 1
 
     @staticmethod
+    def checked_by(asset: dict) -> str:
+        return "sha256" if asset.get("digest") else "size"
+
+    @staticmethod
     def matches(asset: dict, size: int, sha256: str) -> bool:
         digest = asset.get("digest")
         return asset.get("state") == "uploaded" and asset.get("size") == size and (not digest or digest == f"sha256:{sha256}")
 
     def keep(self, name: str, size: int, sha256: str, data: Optional[bytes] = None, file: Optional[Path] = None) -> dict:
-        """Upload the file as asset `name` unless the same bytes are there already. {kept_at, verified, note}."""
+        """Upload the file as asset `name` unless the same bytes are there already. {kept_at, by, note}: by is
+        "sha256" when GitHub's digest of the asset matched, "size" when GitHub gave no digest."""
         rel = self.release()
         for a in self.assets(rel):
             if a.get("name") != name:
                 continue
             if self.matches(a, size, sha256):
-                return {"kept_at": a["browser_download_url"], "verified": True, "note": "already on the release"}
+                return {"kept_at": a["browser_download_url"], "by": self.checked_by(a), "note": "already on the release"}
             if a.get("state") == "uploaded":
                 raise KeepFailed(f"the release has an asset named {name} with other bytes ({a.get('size')} bytes, "
                                  f"{a.get('digest') or 'no digest'}); it is never replaced")
@@ -317,7 +339,7 @@ class Releases:
             self._req("DELETE", f"{self.api}/repos/{self.repo}/releases/assets/{a['id']}", (204, 404))
             raise KeepFailed(f"the uploaded asset doesn't match ({a.get('size')} bytes, {a.get('digest') or 'no digest'}, "
                              f"state {a.get('state')}); it was deleted, and the next run tries again")
-        return {"kept_at": a["browser_download_url"], "verified": True, "note": "uploaded"}
+        return {"kept_at": a["browser_download_url"], "by": self.checked_by(a), "note": "uploaded"}
 
 
 _KEEPERS = {}
@@ -335,10 +357,17 @@ def keeper_for(workspace: Path):
         if not token:
             _KEEPERS[ws] = (None, "no token (GOVBOT_RELEASE_TOKEN isn't set)")
         elif not m:
-            _KEEPERS[ws] = (None, f"origin isn't a github.com repo ({origin or 'none'})")
+            _KEEPERS[ws] = (None, f"origin isn't a github.com repo ({shown(origin) or 'none'})")
         else:
             _KEEPERS[ws] = (Releases(m.group(1), token), None)
     return _KEEPERS[ws]
+
+
+def shown(url: str) -> str:
+    """A URL as it may be written anywhere (a log, a committed file): no user or password, no query or fragment."""
+    url = re.sub(r"^([a-z][a-z0-9+.-]*://)[^@/]*@", r"\1", url.strip(), flags=re.I)  # https://user:token@host/...
+    url = re.sub(r"^[^@/:]+@(?=[^/]+:)", "", url)  # git@host:path
+    return re.split(r"[?#]", url, 1)[0]
 
 
 def now() -> str:
@@ -353,10 +382,17 @@ def summary(text: str):
             f.write(text + "\n")
 
 
-def _errors(ws: Path, key: str, failure: Optional[dict]) -> int:
-    """Record (or, with None, clear) a file whose copy couldn't be kept in ERRORS; returns its tries so far."""
+def _errors(ws: Path, key: str, failure: Optional[dict], counted: bool = True) -> int:
+    """Record (or, with None, clear) a file whose copy couldn't be kept in ERRORS; returns its tries so far. Not
+    counted: no upload was tried (nothing set up to try it with), so it isn't a try."""
     path = Path(ws) / ERRORS
-    errs = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    try:
+        errs = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except ValueError:
+        print(f"::error::{ERRORS} doesn't parse: written again from this run's failures")
+        errs = {}
+    if not isinstance(errs, dict):
+        errs = {}
     if failure is None:
         if key not in errs:
             return 0
@@ -364,7 +400,7 @@ def _errors(ws: Path, key: str, failure: Optional[dict]) -> int:
         tries = 0
     else:
         old = errs.get(key) or {}
-        tries = old.get("tries", 0) + 1
+        tries = old.get("tries", 0) + (1 if counted else 0)
         errs[key] = {**failure, "tries": tries, "first_failed_at": old.get("first_failed_at") or failure["last_failed_at"]}
     if errs:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -387,7 +423,7 @@ def record(bill_dir: Path, *, url: Optional[str], version: Optional[str], media_
     name = asset_name(sha256, path or (url or "").split("?")[0].rsplit("/", 1)[-1])
     entry = {"bill": bill, "version": version, "url": url, "path": path, "media_type": media_type, "bytes": size,
              "sha256": sha256, "limit_bytes": LIMIT, "text_kept": text_kept, "found_by": found_by, "seen_at": now(),
-             "asset": name, "kept_at": None, "kept_sha256_verified": False}
+             "asset": name, "kept_at": None, "kept_sha256_verified": False, "kept_verified_by": None}
     same = [e for e in entries(ws) if key(e) == key(entry)]
     if same and is_kept(same[-1]):
         if spooled:
@@ -400,10 +436,11 @@ def record(bill_dir: Path, *, url: Optional[str], version: Optional[str], media_
     why = None
     if keeper is None:
         keeper, why = keeper_for(ws)
+    tried = keeper is not None  # else not set up: no token, or origin isn't on github.com (why says which)
     if keeper is not None:
         try:
             got = keeper.keep(name, size, sha256, data=data, file=file)
-            entry.update(kept_at=got["kept_at"], kept_sha256_verified=got["verified"])
+            entry.update(kept_at=got["kept_at"], kept_sha256_verified=got["by"] == "sha256", kept_verified_by=got["by"])
             print(f"   📦 kept on the repo's {RELEASE_TAG} release ({got['note']}): {got['kept_at']}")
         except Exception as e:  # any failure: not kept, said loudly below, tried again next run
             why = f"{type(e).__name__}: {e}"
@@ -421,16 +458,22 @@ def record(bill_dir: Path, *, url: Optional[str], version: Optional[str], media_
         # counted under the link's first line with no copy, so a page whose bytes change still reaches the alarm
         tries = _errors(ws, "|".join(str(x) for x in key(waiting or entry)), {
             "bill": bill, "url": url, "path": path, "bytes": size, "sha256": sha256, "asset": name,
-            "last_failed_at": entry["seen_at"], "last_error": why, "retried": retried})
-        alarm = f" It has failed {tries} times: a person needs to look." if tries >= ALARM_AFTER else ""
-        print(f"::error::An original too big for git has no copy kept: {label}. The upload to the {RELEASE_TAG} "
-              f"release failed ({why}).{alarm} Listed in {ERRORS}; "
+            "last_failed_at": entry["seen_at"], "last_error": why, "retried": retried,
+            **({} if tried else {"not_configured": True})}, counted=tried)
+        alarm = f" It has failed {tries} times: a person needs to look." if tried and tries >= ALARM_AFTER else ""
+        what = (f"The upload to the {RELEASE_TAG} release failed ({why})" if tried else
+                f"Keeping copies isn't configured here ({why}), so no upload was tried")
+        print(f"::error::An original too big for git has no copy kept: {label}. {what}.{alarm} Listed in {ERRORS}; "
               + ("the bill is extracted again next run." if url else f"tried again: {retried}."))
-        summary(f"- ❌ Original too big for git, no copy kept (try {tries}): {label}: {why}.{alarm}")
+        summary(f"- ❌ Original too big for git, no copy kept ({f'try {tries}' if tried else 'not configured'}): "
+                f"{label}: {why}.{alarm}")
     if not is_kept(entry) and (same or waiting is not None):
         return same[-1] if same else waiting  # an earlier line says there's no copy yet: not written again
     out = Path(ws) / LIST
     out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists() and out.stat().st_size and not out.read_bytes().endswith(b"\n"):
+        with open(out, "a", encoding="utf-8") as f:
+            f.write("\n")  # a cut last line stays its own line
     with open(out, "a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     _ENTRIES.pop(str(out), None)

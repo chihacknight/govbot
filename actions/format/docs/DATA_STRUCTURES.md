@@ -562,7 +562,8 @@ asset and `kept_at`; only added to). A PDF's text is still kept, and its `substa
 the size, with `original.branch` `release` once the copy is kept. An upload that failed is counted in
 `.windycivi/errors/originals_not_kept.json` and tried again each run. `url`, `version` and `media_type` are null
 on a line for a file no link of the bill's names (found by the files guard or the seed); `kept_at` is null until a
-copy is kept. Schema: `schemas/govbot.originals_too_big.schema.json`; details: `actions/extract/utils/too_big.py`.
+copy is kept, and `kept_verified_by` says how it was checked (`sha256`, GitHub's digest; or `size`, where GitHub
+gave none). Schema: `schemas/govbot.originals_too_big.schema.json`; details: `actions/extract/utils/too_big.py`.
 
 **Any change to a vote's member rows is a correction, renames included** (decided
 2026-11-24). On 2026-01-01 GA's scraper renamed one voter from "ISLAM PARKES" to

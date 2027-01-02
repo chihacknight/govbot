@@ -133,7 +133,7 @@ class Release(unittest.TestCase):
         self.assertIn("jurisdiction", create["body"])
         self.assertNotIn(" state", create["body"])  # public wording: jurisdiction
         self.assertEqual(got, {"kept_at": f"https://github.com/{REPO}/releases/download/govbot-originals-too-big/abcd-HD1.pdf",
-                               "verified": True, "note": "uploaded"})
+                               "by": "sha256", "note": "uploaded"})
         self.assertFalse([c for c in gh.calls if c[0] in ("PATCH", "PUT")])  # the release is never edited
 
     def test_the_same_bytes_already_there_arent_uploaded_again(self):
@@ -142,7 +142,7 @@ class Release(unittest.TestCase):
                         assets=[{"id": 1, "name": "abcd-HD1.pdf", "size": 5, "state": "uploaded", "digest": f"sha256:{sha}",
                                  "browser_download_url": "https://github.com/x/y/releases/download/t/abcd-HD1.pdf"}])
         got = keeper(gh).keep("abcd-HD1.pdf", 5, sha, data=b"hello")
-        self.assertEqual((got["verified"], got["note"]), (True, "already on the release"))
+        self.assertEqual((got["by"], got["note"]), ("sha256", "already on the release"))
         self.assertEqual(gh.uploads(), [])
         self.assertFalse([c for c in gh.calls if c[0] == "POST"])  # no release made either
 
@@ -277,11 +277,43 @@ class Extract(unittest.TestCase):
         self.assertEqual(te.versions_not_held(md, self.files), [])
         self.assertEqual(too_big.not_kept(self.bill), [])
 
-    def test_no_token_is_a_failure_too(self):
+    def test_no_token_is_not_configured_said_but_not_counted_as_a_try(self):
+        md = self.metadata(PDF_URL, "application/pdf")
         with mock.patch.object(too_big, "keeper_for", return_value=(None, "no token (GOVBOT_RELEASE_TOKEN isn't set)")):
-            _, out = self.run_once(self.metadata(PDF_URL, "application/pdf"), bytes(too_big.LIMIT + 1))
-        self.assertIn("no token (GOVBOT_RELEASE_TOKEN isn't set)", out)
-        self.assertEqual(too_big.not_kept(self.bill), [PDF_URL])
+            for _ in range(4):
+                _, out = self.run_once(md, bytes(too_big.LIMIT + 1))
+        self.assertIn("Keeping copies isn't configured here (no token (GOVBOT_RELEASE_TOKEN isn't set))", out)
+        self.assertNotIn("a person needs to look", out)
+        [err] = self.errors().values()
+        self.assertEqual((err["tries"], err["not_configured"]), (0, True))
+        self.assertIn("no copy kept (not configured)", self.summary.read_text())
+        self.assertEqual(too_big.not_kept(self.bill), [PDF_URL])  # still not held: tried again where it can be
+
+    def test_a_copy_github_gives_no_digest_for_is_checked_by_size_and_says_so(self):
+        self.gh.upload_digest = False
+        md = self.metadata(PDF_URL, "application/pdf")
+        self.run_once(md, bytes(too_big.LIMIT + 1))
+        [e] = self.listed()
+        self.assertEqual((e["kept_sha256_verified"], e["kept_verified_by"]), (False, "size"))
+        self.assertEqual(te.versions_not_held(md, self.files), [])
+
+    def test_a_bad_line_in_the_list_is_skipped_loudly_and_breaks_nothing(self):
+        md = self.metadata(PDF_URL, "application/pdf")
+        self.run_once(md, bytes(too_big.LIMIT + 1))
+        good = (self.ws / too_big.LIST).read_text()
+        (self.ws / too_big.LIST).write_text("<<<<<<< HEAD\n" + good + '{"bill": "cut of')  # a marker and a cut line
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(te.versions_not_held(md, self.files), [])  # the good line still counts
+            self.assertFalse(te.should_skip_bill_for_text_extraction(md, two_branch=True) is None)
+        self.assertIn(f"::error::{too_big.LIST} line 1 isn't a JSON object", out.getvalue())
+        self.assertIn(f"::error::{too_big.LIST} line 3 isn't a JSON object", out.getvalue())
+        # a new line goes on its own line, after the cut one
+        with redirect_stdout(io.StringIO()):
+            too_big.record(self.bill, url=XML_URL, version="v", media_type="text/xml", size=too_big.LIMIT + 1,
+                           sha256="9" * 64, text_kept=False, data=b"x" * 10)
+        lines = (self.ws / too_big.LIST).read_text().splitlines()
+        self.assertEqual((lines[2], json.loads(lines[3])["url"]), ('{"bill": "cut of', XML_URL))
 
     def test_a_pdf_at_the_limit_is_kept_as_before(self):
         body = bytes(too_big.LIMIT)
@@ -363,6 +395,34 @@ class Extract(unittest.TestCase):
         [e] = self.listed()
         self.assertEqual((e["url"], e["bytes"], e["text_kept"], e["kept_sha256_verified"]), (XML_URL, len(body), False, True))
         self.assertEqual(len(self.gh.uploads()), 1)
+
+
+class Origin(unittest.TestCase):
+    """keeper_for's reason is written in a committed file: never with the origin's credentials (review S3)."""
+
+    def test_an_origin_url_is_never_written_with_its_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "ws"
+            bill = ws / BILL
+            bill.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q", str(ws)], check=True)
+            for origin, shown in (("https://user:t0ken@mirror.example/x?key=1", "https://mirror.example/x"),
+                                  ("git@gitlab.example:o/r.git", "gitlab.example:o/r.git")):
+                subprocess.run(["git", "-C", str(ws), "remote", "remove", "origin"], capture_output=True)
+                subprocess.run(["git", "-C", str(ws), "remote", "add", "origin", origin], check=True)
+                too_big._KEEPERS.clear()
+                with mock.patch.dict(os.environ, {"GOVBOT_RELEASE_TOKEN": "t"}):
+                    self.assertEqual(too_big.keeper_for(ws), (None, f"origin isn't a github.com repo ({shown})"))
+            subprocess.run(["git", "-C", str(ws), "remote", "set-url", "origin", "https://user:t0ken@mirror.example/x"], check=True)
+            too_big._KEEPERS.clear()
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"GOVBOT_RELEASE_TOKEN": "t"}), redirect_stdout(out):
+                too_big.record(bill, url=XML_URL, version="v", media_type="text/xml", size=10, sha256="9" * 64,
+                               text_kept=False, data=b"x" * 10)
+            too_big._KEEPERS.clear()
+            written = out.getvalue() + (ws / too_big.ERRORS).read_text() + (ws / too_big.LIST).read_text()
+            self.assertIn("mirror.example", written)
+            self.assertNotIn("t0ken", written)
 
 
 class Streamed:

@@ -46,16 +46,20 @@ keep_our_deletes_in_windycivi() {
 
 # .windycivi/originals_too_big.jsonl is only ever added to (actions/extract/utils/too_big.py): a conflict on it
 # takes both sides' lines (actions/extract/utils/merge_list.jq), not ours, which would drop every line extract's
-# side added. Run after `git checkout --ours .windycivi/`. A jq that fails leaves it unmerged (guard_unresolved).
+# side added; a line that doesn't parse is kept as it is, a conflict marker line dropped. Its errors file,
+# .windycivi/errors/originals_not_kept.json, merges against the base (merge_errors.jq), so an entry one side cleared
+# stays cleared. Run after `git checkout --ours .windycivi/`. A list jq can't merge anyway stays unmerged
+# (guard_unresolved); an errors file that doesn't parse keeps ours, like the rest of .windycivi/.
 TOO_BIG_LIST=.windycivi/originals_too_big.jsonl
-MERGE_LIST_JQ="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../extract/utils/merge_list.jq"
+TOO_BIG_ERRORS=.windycivi/errors/originals_not_kept.json
+EXTRACT_UTILS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../extract/utils"
 merge_too_big_list() {
   local f="$TOO_BIG_LIST" dir
   git diff --name-only --diff-filter=U -- "$f" | grep -qx "$f" || return 0
   dir="$(mktemp -d)"
-  git show ":2:$f" > "$dir/ours" 2>/dev/null || : > "$dir/ours"
-  git show ":3:$f" > "$dir/theirs" 2>/dev/null || : > "$dir/theirs"
-  if jq -c -s -f "$MERGE_LIST_JQ" "$dir/ours" "$dir/theirs" > "$dir/merged"; then
+  { git show ":2:$f" 2>/dev/null || true; echo; } > "$dir/ours"
+  { git show ":3:$f" 2>/dev/null || true; echo; } > "$dir/theirs"
+  if jq -r -n -R -f "$EXTRACT_UTILS/merge_list.jq" "$dir/ours" "$dir/theirs" > "$dir/merged"; then
     mkdir -p "$(dirname "$f")"
     mv "$dir/merged" "$f"
     git add -- "$f"
@@ -63,6 +67,24 @@ merge_too_big_list() {
   else
     echo "::error::Couldn't merge both sides' lines of $f (jq failed)"
   fi
+  rm -rf "$dir"
+}
+merge_too_big_errors() {
+  local f="$TOO_BIG_ERRORS" dir s
+  git diff --name-only --diff-filter=U -- "$f" | grep -qx "$f" || return 0
+  dir="$(mktemp -d)"
+  for s in 1 2 3; do git show ":$s:$f" > "$dir/$s" 2>/dev/null || : > "$dir/$s"; done
+  if jq -n -S --indent 2 --slurpfile b "$dir/1" --slurpfile o "$dir/2" --slurpfile t "$dir/3" \
+       -f "$EXTRACT_UTILS/merge_errors.jq" > "$dir/merged" 2>/dev/null; then
+    if [ "$(jq -c . "$dir/merged")" = "{}" ]; then
+      git rm -q --cached -- "$f" 2>/dev/null || true
+      rm -f -- "$f"
+    else
+      mv "$dir/merged" "$f"
+      git add -- "$f"
+    fi
+    echo "  ✓ Merged both sides' entries of $f"
+  fi  # else: ours, already on disk (git checkout --ours .windycivi/), settled as the rest of .windycivi/
   rm -rf "$dir"
 }
 
@@ -220,6 +242,7 @@ else
     keep_our_deletes_in_windycivi
     git checkout --ours .windycivi/ 2>/dev/null || true
     merge_too_big_list
+    merge_too_big_errors
 
     # Anything else still conflicted (a vote or action log both sides appended to): abort, push nothing
     guard_unresolved
@@ -262,6 +285,7 @@ else
         keep_our_deletes_in_windycivi
         git checkout --ours .windycivi/ 2>/dev/null || true
         merge_too_big_list
+        merge_too_big_errors
         # Anything else still conflicted: abort, push nothing (as after the first pull)
         guard_unresolved
         git add -A "${NOT_SCRAPER[@]}" 2>/dev/null || true

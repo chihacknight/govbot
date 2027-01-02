@@ -794,10 +794,11 @@ class ForExtract(unittest.TestCase):
         self.assertIn("AN ACT relating to something", hb1["text"])
         big = {c["code"]: c["says"] for c in hb1["caveats"]}
         self.assertEqual(big["too_big"], (
-            "The original is over the 95 MB limit govbot sets, to stay under GitHub's 100 MB file limit (this one is "
-            "130.2 MB), so govbot didn't keep a copy with the other originals. It is listed in the repo's .windycivi/originals_too_big.jsonl "
-            "to be kept in a separate store, which isn't set up yet; until then the link is to the state's file. The "
-            "text here was read from that file when govbot downloaded it."))
+            "The original is over the 95 MiB limit govbot sets, to stay under GitHub's 100 MiB file limit (this one is "
+            "130.2 MiB). Govbot keeps files this big as a download on the repo's releases page; this one's copy isn't "
+            "kept yet (the upload failed, or isn't set up where this ran, and govbot tries again at the next run; see "
+            ".windycivi/originals_too_big.jsonl), so until then the link is to the state's file. The text here was read "
+            "from that file when govbot downloaded it."))
         self.assertIn("from_pdf", big)
         # the same line as before, but for the original
         [was] = [l for l in self.lines(before, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
@@ -806,7 +807,7 @@ class ForExtract(unittest.TestCase):
         [hb2] = [l for l in self.lines(out, "HB2") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
         self.assertEqual((hb2["status"], hb2["original"], hb2["link"]), ("tried_failed", None, "https://example.org/HB2.pdf"))
         self.assertEqual([c["code"] for c in hb2["caveats"]], ["too_big"])
-        self.assertIn("(this one is 100 MB)", hb2["caveats"][0]["says"])
+        self.assertIn("(this one is 100 MiB)", hb2["caveats"][0]["says"])
         self.assertNotIn("The text here", hb2["caveats"][0]["says"])
 
     def test_a_version_kept_on_the_release_points_at_its_copy(self):
@@ -829,8 +830,8 @@ class ForExtract(unittest.TestCase):
                                            "source_url": "https://example.org/HB1.pdf", "other_formats": []})
         big = {c["code"]: c["says"] for c in hb1["caveats"]}
         self.assertEqual(big["too_big"], (
-            "The original is over the 95 MB limit govbot sets, to stay under GitHub's 100 MB file limit (this one is "
-            "130.2 MB), so govbot keeps "
+            "The original is over the 95 MiB limit govbot sets, to stay under GitHub's 100 MiB file limit (this one is "
+            "130.2 MiB), so govbot keeps "
             f"it, byte for byte, as a download on the repo's releases page instead: {url} (see 'original'). The text "
             "here was read from that file when govbot downloaded it."))
         [hb2] = [l for l in self.lines(out, "HB2") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
@@ -869,6 +870,22 @@ class ForExtract(unittest.TestCase):
         [hb1] = [l for l in self.lines(out2, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
         self.assertEqual(hb1["original"]["branch"], "files")
 
+    def test_a_bad_line_in_the_list_is_skipped_loudly(self):
+        os.remove(f"{self.froot}/{self.base}/HB1/files/HB1_Introduced.pdf")
+        os.makedirs(f"{self.repo}/.windycivi", exist_ok=True)
+        write(f"{self.repo}/.windycivi/originals_too_big.jsonl", "<<<<<<< HEAD\n")
+        self.too_big_entry("HB1", kept_at="https://github.com/o/r/releases/download/t/a", kept_verified_by="size",
+                           asset="a")
+        with open(f"{self.repo}/.windycivi/originals_too_big.jsonl", "a") as f:
+            f.write('{"bill": "cut')
+        out = f"{self.tmp.name}/out"
+        r = self.build(out)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 1 isn't a JSON object", r.stderr)
+        self.assertIn(".windycivi/originals_too_big.jsonl line 3 isn't a JSON object", r.stderr)
+        [hb1] = [l for l in self.lines(out, "HB1") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
+        self.assertEqual(hb1["original"]["branch"], "release")  # checked by size (no digest) counts as kept
+
     def test_a_version_at_the_limit_or_not_listed_is_built_as_before(self):
         before = f"{self.tmp.name}/before"
         self.assertEqual(self.build(before).returncode, 0)
@@ -889,8 +906,9 @@ class ForExtract(unittest.TestCase):
         out = f"{self.tmp.name}/out"
         self.assertEqual(self.build(out).returncode, 0)
         [hb2] = [l for l in self.lines(out, "HB2") if l["version"] == "Introduced" and l["source"] == "pdf_text"]
-        self.assertEqual(hb2["caveats"], [{"code": "too_big", "says": "The document is over govbot's size limit for "
-                                           "keeping a copy, so govbot didn't keep one."}])
+        self.assertEqual(hb2["caveats"], [{"code": "too_big", "says": "The document is over a size limit govbot sets "
+                                           "for keeping a copy (95 MiB in git, or 2 GiB, the most a download on the "
+                                           "repo's releases page can be), so govbot didn't keep one."}])
 
     def test_a_fetched_document_over_the_fetchs_limit_says_20_mb(self):
         bill = f"{self.repo}/{self.base}/HB1"

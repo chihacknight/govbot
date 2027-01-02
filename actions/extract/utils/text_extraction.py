@@ -24,6 +24,7 @@ from .common import (
     get_last_download_too_big,
     forget_last_download,
     read_body,
+    TooLarge,
     reset_error_tracking,
     rotate_session,
     get_congress_gov_headers,
@@ -158,6 +159,8 @@ def download_congress_gov_content(url: str) -> bytes:
                 )
                 if response.status_code == 200:
                     return read_body(response)
+        except TooLarge:
+            raise  # over the ceiling already: not read again by the fallback below
         except:
             pass
 
@@ -192,6 +195,9 @@ def download_congress_gov_content(url: str) -> bytes:
 
         return None
 
+    except TooLarge as e:
+        print(f"   ❌ Too big to download: {e} ({url})")
+        return None
     except Exception as e:
         print(f"   ❌ Failed to download congress.gov content: {e}")
         return None

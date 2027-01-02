@@ -378,14 +378,35 @@ class SaveScript(unittest.TestCase):
         self.assertEqual([(e["bill"].rsplit("/", 1)[1], e["kept_at"]) for e in got],
                          [("HB1", None), ("HB2", kept), ("HB3", None)])  # one line each, HB2's with its copy
 
-    def test_a_too_big_list_jq_cant_read_stops_the_save(self):
-        self.scraper_writes({".windycivi/originals_too_big.jsonl": "not json\n"})
-        self.main = git(self.repo.bare, "rev-parse", "main")
+    def test_a_bad_line_on_either_side_of_the_too_big_list_doesnt_stop_the_save(self):
+        # review S2: the server's side has a conflict marker and a cut line; the save goes through, the marker goes,
+        # the cut line stays as it is (extract and the builder say it needs fixing)
+        self.scraper_writes({".windycivi/originals_too_big.jsonl":
+                             "<<<<<<< HEAD\n" + self.too_big_line("HB1", "a", "2027-01-03T00:00:00Z") + '{"bill": "cut'})
         write(self.ws / ".windycivi" / "originals_too_big.jsonl", self.too_big_line("HB3", "c", "2027-01-05T00:00:00Z"))
         r = save(self.ws, self.view.git_dir)
-        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
-        self.assertIn("couldn't merge both sides of .windycivi/originals_too_big.jsonl", r.stdout)
-        self.unchanged()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = self.repo.show("main", ".windycivi/originals_too_big.jsonl").decode().splitlines()
+        self.assertEqual([json.loads(x)["bill"].rsplit("/", 1)[1] for x in got[:2]], ["HB1", "HB3"])
+        self.assertEqual(got[2:], ['{"bill": "cut'])
+
+    def test_a_conflict_on_the_errors_file_keeps_both_sides_but_not_one_cleared(self):
+        path = ".windycivi/errors/originals_not_kept.json"
+        e = lambda tries: {"bill": "b", "tries": tries}
+        base = {"HB1": e(1), "HB2": e(1)}
+        other = self.repo.checkout("other")
+        write(other / path, json.dumps(base))
+        git(other, "add", "-A"); git(other, "commit", "-qm", "errors"); git(other, "push", "-q", "origin", "main")
+        git(self.ws, "pull", "-q", "--no-rebase", "origin", "main")
+        self.main = None
+        # the server: HB1 kept since (cleared), HB3 new; here: HB2 tried again, HB4 new
+        self.scraper_writes({path: json.dumps({"HB2": e(1), "HB3": e(1)})})
+        write(self.ws / path, json.dumps({"HB1": e(1), "HB2": e(2), "HB4": e(1)}))
+        r = save(self.ws, self.view.git_dir)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("merged both sides' entries of", r.stdout)
+        got = json.loads(self.repo.show("main", path))
+        self.assertEqual({k: v["tries"] for k, v in got.items()}, {"HB2": 2, "HB3": 1, "HB4": 1})
 
     def test_a_conflict_on_the_list_itself_is_resolved_by_rebuilding_it(self):
         other = self.repo.checkout("other")
@@ -604,21 +625,23 @@ class EndToEnd(unittest.TestCase):
             [intro] = [l for l in lines if l["version"] == "Introduced" and l["source"] == "state_text"]
             self.assertEqual(intro["status"], "tried_failed")
             self.assertEqual(intro["caveats"][0]["code"], "too_big")
-            self.assertIn("listed in the repo's .windycivi/originals_too_big.jsonl", intro["caveats"][0]["says"])
+            self.assertIn("this one's copy isn't kept yet", intro["caveats"][0]["says"])
+            self.assertIn("see .windycivi/originals_too_big.jsonl", intro["caveats"][0]["says"])
         filed = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/HB1/substance.jsonl").decode().splitlines()]
         self.assertEqual([l["status"] for l in filed if l["version"] == "Filed" and l["source"] == "state_text"], ["have"])
-        # no copy could be kept (no token here: GitHub's releases are faked in test_too_big): said, and counted
+        # no copy could be kept (no token here: GitHub's releases are faked in test_too_big): said, and recorded
+        # as not configured, not as a failed try
         self.assertIn("::error::An original too big for git has no copy kept", out)
         errors = json.loads(self.repo.show("main", ".windycivi/errors/originals_not_kept.json"))
-        self.assertEqual(sorted((e["url"], e["tries"]) for e in errors.values()),
-                         [(f"{self.site.url}/{b}.xml", 1) for b in ("HB1", "HB2")])
-        # so the next run takes both bills again, downloads them again, and counts a second try; the list as it was
+        self.assertEqual(sorted((e["url"], e["tries"], e["not_configured"]) for e in errors.values()),
+                         [(f"{self.site.url}/{b}.xml", 0, True) for b in ("HB1", "HB2")])
+        # so the next run takes both bills again and downloads them again; still no try counted; the list as it was
         rc, out, last = self.extract(EXTRACT_MAX_ORIGINAL_BYTES="150", GOVBOT_RELEASE_TOKEN="")
         self.assertEqual((rc, last.returncode), (0, 0), out + last.stdout + last.stderr)
         self.assertIn("original(s) too big for git with no copy kept yet - processing", out)
         self.assertEqual(sorted(self.site.asked[2:]), ["/HB1.xml", "/HB2.xml"])
         errors = json.loads(self.repo.show("main", ".windycivi/errors/originals_not_kept.json"))
-        self.assertEqual({e["tries"] for e in errors.values()}, {2})
+        self.assertEqual({e["tries"] for e in errors.values()}, {0})
         self.assertEqual(len(self.repo.show("main", ".windycivi/originals_too_big.jsonl").splitlines()), 2)
         self.assertEqual(self.repo.tree(fb.REF), files_before)
 
@@ -1296,7 +1319,7 @@ class GuardEndToEnd(unittest.TestCase):
         self.run_extract()
         intro = self.line()
         self.assertEqual((intro["status"], intro["original"], intro["link"]), ("have", None, f"{self.SITE}/HB2.xml"))
-        self.assertIn("isn't set up yet; until then the link is to the state's file", intro["caveats"][-1]["says"])
+        self.assertIn("this one's copy isn't kept yet (the upload failed", intro["caveats"][-1]["says"])
         self.assertEqual(self.spooled(), [self.name])
         self.assertNotIn(f"{BILLS}/HB2/files/{self.name}", self.repo.tree(fb.REF))
         # the next run (nothing new written): the spool's file is uploaded, and HB2 built again, pointing at it

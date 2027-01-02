@@ -109,7 +109,7 @@ CAVEATS = {
     "http_error": "The state's server answered with an error (see 'state_note').",
     # Said with the limit that applied, and the size where known, by too_big_caveat (govbot extract's limit for
     # refs/govbot/files) and TOO_BIG_FETCH (the 2026-12-08 archive fetch's); this is for a reason with neither.
-    "too_big": "The document is over govbot's size limit for keeping a copy, so govbot didn't keep one.",
+    "too_big": "The document is over a size limit govbot sets for keeping a copy (95 MiB in git, or 2 GiB, the most a download on the repo's releases page can be), so govbot didn't keep one.",
     "large_pdf": "The PDF is over govbot's limit for a full read (300 pages or 20 MB; 'count' is its pages, when known): its text was read page by page with one tool, and it was not checked for struck-through (deleted) words.",
 }
 
@@ -117,24 +117,26 @@ TOO_BIG_FETCH = "The document is over 20 MB, so govbot didn't keep it."  # the 2
 
 
 def kept_copy(big):
-    """The entry's copy is kept on the repo's release, its size (and sha256 where GitHub gave one) checked."""
-    return bool(big.get("kept_at")) and big.get("kept_sha256_verified") is True
+    """The entry's copy is kept on the repo's release, checked by GitHub's sha256 digest (or its size where GitHub
+    gave none): as extract's too_big.is_kept."""
+    return bool(big.get("kept_at")) and (big.get("kept_sha256_verified") is True or
+                                         big.get("kept_verified_by") in ("sha256", "size"))
 
 
 def too_big_caveat(big, text_kept):
     """too_big for a version whose original govbot didn't keep in refs/govbot/files (over the limit govbot sets
     under GitHub's file size limit; actions/extract/utils/too_big.py): its entry in the repo's TOO_BIG_LIST gives the
-    limit that applied, the size and where the copy is kept, if it is. Sizes in MiB, called MB, like the limit."""
+    limit that applied, the size and where the copy is kept, if it is. Sizes in MiB, as GitHub's limit is."""
     mb = lambda n: f"{n / 1024 / 1024:.1f}".removesuffix(".0")
-    over = (f"The original is over the {mb(big['limit_bytes'])} MB limit govbot sets, to stay under GitHub's 100 MB "
-            f"file limit (this one is {mb(big['bytes'])} MB)")
+    over = (f"The original is over the {mb(big['limit_bytes'])} MiB limit govbot sets, to stay under GitHub's 100 MiB "
+            f"file limit (this one is {mb(big['bytes'])} MiB)")
     if kept_copy(big):
         says = (f"{over}, so govbot keeps it, byte for byte, as a download on the repo's releases page instead: "
                 f"{big['kept_at']} (see 'original').")
     else:
-        says = (f"{over}, so govbot didn't keep a copy with the other originals. It is listed in the repo's "
-                f"{TOO_BIG_LIST} to be kept in a separate store, which isn't set up yet; until then the link is to "
-                "the state's file.")
+        says = (f"{over}. Govbot keeps files this big as a download on the repo's releases page; this one's copy "
+                "isn't kept yet (the upload failed, or isn't set up where this ran, and govbot tries again at the next "
+                f"run; see {TOO_BIG_LIST}), so until then the link is to the state's file.")
     if text_kept:
         says += " The text here was read from that file when govbot downloaded it."
     return {"code": "too_big", "says": says}
@@ -289,9 +291,16 @@ def extract_step(kind, header):
 TOO_BIG_LIST = ".windycivi/originals_too_big.jsonl"
 TOO_BIG, TOO_BIG_PATH = {}, {}
 if REPO and os.path.exists(f"{REPO}/{TOO_BIG_LIST}"):
-    for raw in open(f"{REPO}/{TOO_BIG_LIST}", encoding="utf-8"):
+    for n, raw in enumerate(open(f"{REPO}/{TOO_BIG_LIST}", encoding="utf-8", errors="replace"), 1):
         if raw.strip():
-            rec = json.loads(raw)
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                rec = None
+            if not isinstance(rec, dict):  # a conflict marker, a cut line: skipped, loudly, as extract does
+                print(f"::error::{TOO_BIG_LIST} line {n} isn't a JSON object: skipped; a person needs to fix it",
+                      file=sys.stderr)
+                continue
             if rec.get("url"):
                 TOO_BIG[(rec["bill"], rec["url"])] = rec
             if rec.get("path"):
