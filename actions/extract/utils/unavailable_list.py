@@ -43,9 +43,10 @@ def _when(t):
     if not isinstance(t, str):
         return None
     try:
-        return datetime.datetime.fromisoformat(t.rstrip("Z"))
+        d = datetime.datetime.fromisoformat(t[:-1] + "+00:00" if t.endswith("Z") else t)
     except ValueError:
         return None
+    return d if d.tzinfo is None else (d - d.utcoffset()).replace(tzinfo=None)  # naive UTC, as build.py stamp_time
 
 
 def is_stale(proc: dict, mark: dict) -> bool:

@@ -546,6 +546,27 @@ class AnyRepo(RepoCase):
         self.assertEqual((got["Amended"]["status"], [c["code"] for c in got["Amended"]["caveats"]], got["Amended"]["state_note"]),
                          ("tried_failed", ["original_held_no_text"], None))
 
+    def test_stamps_with_an_offset_are_read_not_a_failed_build(self):
+        # a checked_at written with an offset against a "Z" stamp used to fail the bill's build (naive vs aware)
+        got = self.failed_bill(self.recorded(at="2027-01-01T13:13:13-06:00"), good="2027-01-01T19:13:13Z")
+        self.assertEqual(got["Enrolled"]["status"], "tried_failed")  # the same moment: current
+        self.tearDown(); self.setUp()
+        got = self.failed_bill(self.recorded(at="2027-01-01T19:13:12+00:00"), good="2027-01-01T19:13:13Z")
+        self.assertEqual(got["Enrolled"]["status"], "link_only")  # a second before the good run: out of date
+        self.tearDown(); self.setUp()
+        make_bill(self.repo, "fl", "2027", "HB1", with_text=False)
+        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md["versions"] = [{"note": "Enrolled", "date": "2027-02-02", "links": [pdf(self.GONE_URL)]}]
+        md["_processing"] = {"text_extraction_latest_update": "2027-01-01T00:00:00Z",
+                             "text_extraction_unavailable": {"reason": "download_failed", "checked_at": "2027-01-02T00:00:00+00:00"}}
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        r = self.build("fl")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [l] = [l for l in self.lines("fl", "2027", "HB1") if l["label"] == "Enrolled"]
+        self.assertEqual((l["status"], [c["code"] for c in l["caveats"]]), ("tried_failed", ["download_failed"]))
+
     def test_the_bills_unavailable_mark_comes_first(self):
         make_bill(self.repo, "fl", "2027", "HB1", with_text=False)
         d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"

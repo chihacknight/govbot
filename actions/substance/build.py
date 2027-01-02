@@ -406,6 +406,17 @@ def load_earlier(cfg, sess):
     return out
 
 
+def stamp_time(t):
+    """One of extract's stamps as a naive UTC datetime ("Z", an offset such as "+00:00" or "-06:00", or none: taken as
+    UTC), or None when it can't be read. Same as actions/extract/utils/text_extraction.py _utc_naive, so a stamp
+    written with an offset compares with one written with "Z" instead of failing the bill's build."""
+    try:
+        d = datetime.datetime.fromisoformat(t[:-1] + "+00:00" if t.endswith("Z") else t)
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return d if d.tzinfo is None else (d - d.utcoffset()).replace(tzinfo=None)
+
+
 def current_unavailable(proc):
     """(extract's 'unavailable' record if it is current, else None; the record if it is stale, else None).
     Extract writes text_extraction_unavailable when a run gets no text and text_extraction_latest_update when
@@ -413,12 +424,7 @@ def current_unavailable(proc):
     rec = proc.get("text_extraction_unavailable")
     if not rec:
         return None, None
-    def when(t):
-        try:
-            return datetime.datetime.fromisoformat((t or "").rstrip("Z"))
-        except ValueError:
-            return None
-    good, checked = when(proc.get("text_extraction_latest_update")), when(rec.get("checked_at"))
+    good, checked = stamp_time(proc.get("text_extraction_latest_update")), stamp_time(rec.get("checked_at"))
     if good and (not checked or good > checked):
         return None, rec
     return rec, None
@@ -432,14 +438,9 @@ def current_version_failures(proc):
     recs = proc.get("text_extraction_version_failures")
     if not isinstance(recs, dict) or not recs:
         return {}
-    def when(t):
-        try:
-            return datetime.datetime.fromisoformat((t or "").rstrip("Z"))
-        except (TypeError, ValueError, AttributeError):
-            return None
-    good = when(proc.get("text_extraction_latest_update"))
+    good = stamp_time(proc.get("text_extraction_latest_update"))
     def current(r):
-        checked = when(r.get("checked_at"))
+        checked = stamp_time(r.get("checked_at"))
         return not good or (checked is not None and checked >= good)
     return {u: r for u, r in recs.items() if isinstance(r, dict) and current(r)}
 
