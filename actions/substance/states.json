@@ -117,12 +117,16 @@
   "checked_on": "2026",
   "rebuild": {
    "*": "",
-   "2027": "2027-01-01-nh-map-text"
+   "2027": "2027-01-02-nh-substance"
   },
   "fields": {
    "title": {
     "source": "state_title",
     "label": "title"
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subject (the Legislature's subject code)"
    }
   },
   "version_sources": [
@@ -131,7 +135,13 @@
     "source": "amendment_text"
    }
   ],
-  "document_sources": [],
+  "document_sources": [
+   {
+    "match": "Report$",
+    "source": "committee_report",
+    "label_note": "a Senate hearing or committee report page"
+   }
+  ],
   "cut_from_text": [
    {
     "source": "state_summary",
@@ -144,7 +154,7 @@
     "source": "fiscal_note",
     "label": "Fiscal note (printed at the end of the bill, by the Legislative Budget Assistant)",
     "versions": ".",
-    "start": "FISCAL ?NOTE",
+    "start": "(?i)FISCAL ?NOTE",
     "end": "\\Z"
    }
   ]
