@@ -20,6 +20,8 @@ What it will and won't do:
   so a name that redirects to a moved repo is never taken. Repos are created public: the
   orgs' secrets are shared with public repos.
 - It updates a repo only when GitHub answers with exactly that name (no redirect).
+- When it has just created a pair's scraper repo (not on an update, and not for a `schedule: manual`
+  pair), it starts that repo's first scrape once (start_first_scrape). A failed start only warns.
 """
 
 import argparse
@@ -33,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import yaml
@@ -329,6 +332,38 @@ def layout_warning(pair, gh=None):
         return (f"  ⚠️  {pair['data_full']} has no {LAYOUT_MARKER}: extract refuses it (the old layout is "
                 f"retired). Don't apply over it until it's made fresh.")
     return f"  ⚠️  couldn't check {pair['data_full']}'s {LAYOUT_MARKER} ({(r.stderr or '').strip()[-200:]})"
+
+
+# A new pair's first scrape is started by apply, not left to the cron: a first night left to the cron broke in
+# three places (text extraction and its restart job red on an empty data repo, format reading a scrape still in
+# progress); hand-started first runs avoided all three (Pipeline, design B, 2027-01-02). Tamara: a run apply
+# starts counts.
+FIRST_SCRAPE_WORKFLOW = "openstates-scrape.yml"
+DISPATCH_TRIES, DISPATCH_WAIT = 5, 3  # a workflow pushed seconds ago can take a moment to register
+
+
+def start_first_scrape(pair, gh=None, tries=DISPATCH_TRIES, wait=DISPATCH_WAIT, sleep=time.sleep):
+    """Start the new scraper repo's first scrape: one workflow_dispatch of openstates-scrape.yml on main with its
+    default inputs, so the session comes from the workflow. Tried `tries` times, `wait` s apart. True when
+    started. A failure only warns, with how to start it by hand: the repos are already made."""
+    full = pair["scraper_full"]
+    gh = gh or (lambda args: subprocess.run(["gh", "api", *args], capture_output=True, text=True))
+    path = f"repos/{full}/actions/workflows/{FIRST_SCRAPE_WORKFLOW}/dispatches"
+    err = ""
+    for i in range(1, tries + 1):
+        r = gh(["-X", "POST", path, "-f", "ref=main"])
+        if r.returncode == 0:
+            print(f"  ▶️  started first scrape on {full}: https://github.com/{full}/actions/workflows/"
+                  f"{FIRST_SCRAPE_WORKFLOW}")
+            return True
+        err = " ".join(((r.stderr or "") + " " + (r.stdout or "")).split())
+        if i < tries:
+            print(f"  … try {i} of {tries} to start the first scrape on {full} failed ({err[-200:]}); "
+                  f"trying again in {wait} s")
+            sleep(wait)
+    print(f"  ⚠️  couldn't start the first scrape on {full} ({err[-200:]}). The repos are made; start it by "
+          f"hand: gh workflow run {FIRST_SCRAPE_WORKFLOW} -R {full} --ref main")
+    return False
 
 
 def run(cmd, cwd=None, input=None):
@@ -688,8 +723,10 @@ def main(argv=None):
                 raise SystemExit(f"❌ {pair['key']} has no `seed: true` in jurisdictions.yml")
             seed_data_repo(pair, old, raw=args.raw)
             continue
+        statuses, ok = {}, {}  # ok: created, or updated, in this run
         for full, folder in rendered.items():
             status, detail = moved_mod.repo_status(full)
+            statuses[full] = status
             # only a data repo that exists: a contents 404 can't tell a missing marker from a missing repo
             warning = layout_warning(pair) if status == "exists" and full == pair["data_full"] else None
             if warning:
@@ -710,12 +747,27 @@ def main(argv=None):
             else:
                 desc = f"🏛️ {pair['name']}, session {pair['session']}"
                 if status == "missing":
-                    created = create_repo(full, folder, old, desc, data=full == pair["data_full"])
+                    created = ok[full] = create_repo(full, folder, old, desc, data=full == pair["data_full"])
                     # Seed only a data repo this run just created: never re-seed a live one.
                     if created and full == pair["data_full"] and pair["seed_from"]:
                         seed_data_repo(pair, old, raw=args.raw)
                 else:
-                    update_repo(full, folder, old, data=full == pair["data_full"])
+                    ok[full] = update_repo(full, folder, old, data=full == pair["data_full"])
+        # The first scrape: only for a scraper repo this run created (and pushed its workflow to), after the data
+        # repo (and its seed) is done, so the scrape's format has somewhere to go. Never on an update.
+        new_pair = statuses.get(pair["scraper_full"]) == "missing" and pair["schedule"] != "manual"
+        if args.command == "plan" and new_pair:
+            print(f"\n  on creation: would start first scrape on {pair['scraper_full']} "
+                  f"({FIRST_SCRAPE_WORKFLOW}, its default inputs)")
+        elif args.command == "plan" and statuses.get(pair["scraper_full"]) == "missing":
+            print(f"\n  on creation: no first scrape (schedule: manual)")
+        if args.command == "apply" and new_pair and ok.get(pair["scraper_full"]):
+            if ok.get(pair["data_full"]):
+                start_first_scrape(pair)
+            else:
+                print(f"  ⚠️  not starting the first scrape on {pair['scraper_full']}: {pair['data_full']} wasn't "
+                      f"made or updated. Once it is: gh workflow run {FIRST_SCRAPE_WORKFLOW} "
+                      f"-R {pair['scraper_full']} --ref main")
         if args.command == "plan" and pair["seed_from"]:
             print(f"\n  on creation: seed {pair['data_full']} with sessions/{pair['session']} from {pair['seed_from']}")
         if args.command == "plan" and pair["repo_secrets"]:

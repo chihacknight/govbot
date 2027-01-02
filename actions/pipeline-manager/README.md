@@ -48,6 +48,20 @@ the scraper repo and `templates/openstates-to-ocd-files` for the data repo, with
   `refs/govbot/files`, never on main), also when that first push failed and the next `apply` updates the
   empty repo. A repo with commits never gets the marker from `apply`; `plan` warns about a data repo without it.
 - `apply` needs explicit `--session`s; nothing runs it automatically.
+- When `apply` has just created a pair's scraper repo and pushed its workflow, it starts that repo's
+  first scrape. This is one `workflow_dispatch` of `openstates-scrape.yml` on main with the default
+  inputs, so the session comes from the workflow.
+  - It runs after the data repo (and its seed) is done.
+  - It's tried up to 5 times, 3 s apart, because a new workflow can take a moment to register.
+  - It prints `started first scrape on <repo>` and the workflow's page.
+  - It never runs on an update, never for a `schedule: manual` pair, and never when the data repo
+    wasn't made.
+  - If the dispatch fails, it warns with the `gh workflow run` line to start it by hand, and the apply
+    still finishes.
+  - `plan` shows `would start first scrape` for a new pair.
+  - Why: a first night left to the cron broke in three places (extract and its restart job red on the
+    empty data repo, format reading a scrape still in progress). Hand-started first runs had none of
+    these (2027-01-02).
 - An update also replaces each repo's `README.md` with the rendered one, so a section written there by
   hand is lost. A patched session's notice comes from its `patch:` entry (below); sources and gaps go
   in the data repo's `PROVENANCE.md`, which `apply` never writes.

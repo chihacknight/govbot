@@ -271,6 +271,7 @@ class Tool(unittest.TestCase):
         tool.update_repo = lambda full, folder, old, gh_run=None, data=False: updated.append((full, data)) or True
         tool.seed_data_repo = lambda *a, **k: True
         tool.layout_warning = lambda *a, **k: None
+        saved_start, tool.start_first_scrape = tool.start_first_scrape, lambda *a, **k: True
         try:
             for status in ("missing", "exists"):  # created, then (a later apply) updated
                 tool.moved_mod.repo_status = lambda full, gh_run=None: (status, "")
@@ -282,9 +283,79 @@ class Tool(unittest.TestCase):
         finally:
             (tool.create_repo, tool.update_repo, tool.moved_mod.repo_status, tool.seed_data_repo,
              tool.layout_warning) = saved
+            tool.start_first_scrape = saved_start
         want = [("govbot-data/tx-90r", True), ("govbot-openstates-scrapers/tx-90r-scraper", False)]
         self.assertEqual(sorted(made), want)
         self.assertEqual(sorted(updated), want)
+
+    def test_first_scrape_is_one_dispatch_tried_briefly(self):
+        pair = {"scraper_full": "govbot-openstates-scrapers/tx-90r-scraper"}
+        path = "repos/govbot-openstates-scrapers/tx-90r-scraper/actions/workflows/openstates-scrape.yml/dispatches"
+
+        def api(codes):  # one answer per call: 0 = dispatched (204), else 404 (the workflow isn't registered yet)
+            calls = []
+            def run(args):
+                calls.append(args)
+                code = codes[len(calls) - 1]
+                return subprocess.CompletedProcess(args, code, "", "" if code == 0 else "gh: Not Found (HTTP 404)")
+            run.calls = calls
+            return run
+        for codes, started, n in (([0], True, 1), ([1, 1, 0], True, 3), ([1] * 5, False, 5)):
+            fake, slept, out = api(codes), [], io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(tool.start_first_scrape(pair, gh=fake, sleep=slept.append), started)
+            self.assertEqual(fake.calls, [["-X", "POST", path, "-f", "ref=main"]] * n)  # default inputs: none sent
+            self.assertEqual(slept, [3] * (n - 1))  # 5 tries, 3 s apart, no wait after the last
+            text = out.getvalue()
+            if started:
+                self.assertIn("started first scrape on govbot-openstates-scrapers/tx-90r-scraper: https://github.com/"
+                              "govbot-openstates-scrapers/tx-90r-scraper/actions/workflows/openstates-scrape.yml", text)
+            else:
+                self.assertIn("⚠️  couldn't start the first scrape on govbot-openstates-scrapers/tx-90r-scraper "
+                              "(gh: Not Found (HTTP 404))", text)
+                self.assertIn("The repos are made; start it by hand: gh workflow run openstates-scrape.yml "
+                              "-R govbot-openstates-scrapers/tx-90r-scraper --ref main", text)
+            self.assertEqual(text.count("HTTP 404"), n - started)  # every failed try is shown
+
+    def test_apply_starts_the_first_scrape_of_a_pair_it_created_only(self):
+        scraper, data = "govbot-openstates-scrapers/tx-90r-scraper", "govbot-data/tx-90r"
+        saved = (tool.create_repo, tool.update_repo, tool.moved_mod.repo_status, tool.seed_data_repo,
+                 tool.layout_warning, tool.start_first_scrape)
+
+        def apply(status, created=(scraper, data), command="apply", **tx):
+            started, out = [], io.StringIO()
+            tool.moved_mod.repo_status = lambda full, gh_run=None: (status[full], "")
+            tool.create_repo = lambda full, folder, old, desc, gh_run=None, data=False: full in created
+            tool.update_repo = lambda full, folder, old, gh_run=None, data=False: True
+            tool.start_first_scrape = lambda pair, **k: started.append(pair["scraper_full"]) or True
+            with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(out):
+                cfg = Path(tmp) / "j.yml"
+                cfg.write_text(yaml.safe_dump(self.config(**tx)))
+                tool.main([command, "-c", str(cfg), "-o", tmp + "/out", "--session", "tx-90r"])
+            return started, out.getvalue()
+        tool.seed_data_repo = lambda *a, **k: True
+        tool.layout_warning = lambda *a, **k: None
+        try:
+            new, old_pair = {scraper: "missing", data: "missing"}, {scraper: "exists", data: "exists"}
+            self.assertEqual(apply(new)[0], [scraper])
+            self.assertEqual(apply(old_pair)[0], [])  # an update never starts one
+            self.assertEqual(apply({scraper: "missing", data: "exists"})[0], [scraper])  # data repo made earlier
+            self.assertEqual(apply(new, schedule="manual")[0], [])
+            self.assertEqual(apply(new, created=(data,))[0], [])  # the scraper repo wasn't made (name taken)
+            started, out = apply(new, created=(scraper,))  # the data repo wasn't made: the scrape would have nowhere to go
+            self.assertEqual(started, [])
+            self.assertIn(f"⚠️  not starting the first scrape on {scraper}: {data} wasn't made", out)
+            # plan says so, for a new pair only
+            started, out = apply(new, command="plan")
+            self.assertEqual(started, [])
+            self.assertIn(f"on creation: would start first scrape on {scraper} (openstates-scrape.yml", out)
+            self.assertNotIn("would start first scrape", apply(old_pair, command="plan")[1])
+            out = apply(new, command="plan", schedule="manual")[1]
+            self.assertNotIn("would start first scrape", out)
+            self.assertIn("on creation: no first scrape (schedule: manual)", out)
+        finally:
+            (tool.create_repo, tool.update_repo, tool.moved_mod.repo_status, tool.seed_data_repo,
+             tool.layout_warning, tool.start_first_scrape) = saved
 
     def test_plan_warns_about_a_data_repo_without_the_marker(self):
         calls = []
