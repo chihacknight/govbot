@@ -478,13 +478,25 @@ def link_name(lk):
     return urllib.parse.unquote(path.rstrip("/").rsplit("/", 1)[-1]) or (lk.get("url") or "")
 
 
+def split_line(l, label):
+    """A carried document line made before each_link split its document (label the note, the other links its
+    original's other_formats), as this link's own line; unchanged, made_by too, when it is that already. Links of
+    the document that had no line of their own get link_only lines: their fetched bytes need a run with --documents."""
+    o = l["original"]
+    if l["label"] == label and not (o or {}).get("other_formats"):
+        return l
+    return {**l, "label": label, "original": {**o, "other_formats": []} if o else o, "made_by": MADE_BY}
+
+
 def documents_by_rule(md, cfg, stats):
-    """[(document, its rule, the links its lines are made from, label)] for the bill's documents a rule sorts (the
-    rest are counted in stats). A document is one line, for its first link, the others being other formats of it,
-    unless its rule says each_link: then each of several links is a document of its own, with no other formats,
-    labelled by the note and the link's name (or 'file 2 of 3' when the names don't tell them apart). WA's "Report"
-    lists the analysis before the hearing and each committee's report under one note. A document with one link
-    is read the same way either way."""
+    """[(document, its rule, the links its lines are made from, label, split)] for the bill's documents a rule sorts
+    (the rest are counted in stats). A document is one line, for its first link, the others being other formats of
+    it, unless its rule says each_link: then each of its different links (a link listed twice is one) is a document
+    of its own (split), with no other formats, labelled by the note and the link's name: its file name, or where the
+    file names are alike its query ('fileAttachmentId=656575', DE's), else its whole link, so a label stays with its
+    file whatever the order. WA's "Report" lists the analysis before the hearing and each committee's report under
+    one note. Each such link also gets its own also_inside line: the section is in each file. A document with one
+    link is read the same way either way."""
     out = []
     for d in md.get("documents") or []:
         rule = first_match(cfg.get("document_sources", []), d.get("note", ""))
@@ -492,13 +504,21 @@ def documents_by_rule(md, cfg, stats):
             stats["documents_unmapped"][d.get("note", "")[:40]] += 1
             continue
         links = d.get("links") or [{}]
+        if rule.get("each_link"):
+            first = {}
+            for lk in links:  # each URL once
+                first.setdefault(lk.get("url"), lk)
+            links = list(first.values())
         if not (rule.get("each_link") and len(links) > 1):
-            out.append((d, rule, links, d.get("note")))
+            out.append((d, rule, d.get("links") or [{}], d.get("note"), False))
             continue
         names = [link_name(lk) for lk in links]
-        if len(set(names)) < len(names) or not all(names):
-            names = [f"file {i} of {len(links)}" for i in range(1, len(links) + 1)]
-        out.extend((d, rule, [lk], f"{d['note']} ({n})" if d.get("note") else n) for lk, n in zip(links, names))
+        for alt in (lambda lk: urllib.parse.unquote(urllib.parse.urlsplit(lk.get("url") or "").query),
+                    lambda lk: lk.get("url") or ""):
+            if len(set(names)) == len(names) and all(names):
+                break
+            names = [alt(lk) for lk in links]
+        out.extend((d, rule, [lk], f"{d['note']} ({n})" if d.get("note") else n, True) for lk, n in zip(links, names))
     return out
 
 
@@ -774,7 +794,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     used_names = set()  # files/documents/ names in this bill, lower-cased (a clone on macOS ignores case)
     url_paths = {}  # a fetched document's url -> its path, so a document listed twice is one file
     sha_paths = {}  # ... and its sha256 -> its path, so two links to the same bytes are one file too
-    for d, rule, links, label in documents_by_rule(md, cfg, stats):
+    for d, rule, links, label, split in documents_by_rule(md, cfg, stats):
         s = rule["source"]
         common = dict(by_settings=True, label=label, date=d.get("date") or None, state_note=rule.get("label_note"),
                       written_by=rule.get("written_by") or rows[s].get("written_by") or None)
@@ -790,6 +810,8 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
             held = next((l["original"] for l in carried_used[again] if l["status"] == "have"), None)
         elif carried:  # --carry-over: the fetch's lines for this document, as they are
             carried_used[carried] = carried_docs.pop(carried)
+            if split:  # made before each_link split the document: now this link's own line (its label, no other formats)
+                carried_used[carried] = [split_line(l, label) for l in carried_used[carried]]
             for l in carried_used[carried]:
                 add(l)
             stats["carried_over"]["documents"] += len(carried_used[carried])

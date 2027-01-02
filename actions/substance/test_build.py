@@ -976,17 +976,78 @@ class EachLink(RepoCase):
         self.assertEqual([(l["id"], l["label"]) for l in old],
                          [(f"state_summary:url:{reports[0]['url']}", "Report"), (f"fiscal_note:url:{de[0]['url']}", "Fiscal Note")])
         # each_link: a line per link, each with its own id and link, labelled by its file name (DE's names are all
-        # "GetPdfDocument": by their place instead)
+        # "GetPdfDocument": by their query instead)
         self.assertEqual([(l["id"], l["link"], l["label"], l["status"]) for l in new],
                          [(f"state_summary:url:{x['url']}", x["url"], f"Report ({n})", "link_only") for x, n in
                           zip(reports, ("1195 HBA HOUS 25.htm", "1195 HBR APP 25.htm", "1195 HBR HOUS 25.htm"))]
-                         + [(f"fiscal_note:url:{x['url']}", x["url"], f"Fiscal Note (file {i} of 2)", "link_only")
-                            for i, x in enumerate(de, 1)])
+                         + [(f"fiscal_note:url:{x['url']}", x["url"], f"Fiscal Note (fileAttachmentId={n})", "link_only")
+                            for x, n in zip(de, (656574, 656575))])
         self.assertTrue(all(l["state_note"] == "a bill report" for l in new[:3]))
         self.assertEqual(new[0]["where_to_get_it"], old[0]["where_to_get_it"])
         # a document with one link: byte for byte the same with each_link or without
         with open(f"{before}/wa/2025-2026/HB1001/substance.jsonl", "rb") as f, \
              open(f"{after}/wa/2025-2026/HB1001/substance.jsonl", "rb") as g:
+            self.assertEqual(f.read(), g.read())
+
+    def test_labels_stay_with_their_files_and_a_link_listed_twice_is_one(self):
+        """Review of #726, nits 1 and 2: reversing the links moves no label; the same URL twice is one file, and the
+        other files keep their names."""
+        a, b = (html_link(WA_REPORT + f) for f in ("5%20HBA%20HOUS%2025.htm", "5%20HBR%20APP%2025.htm"))
+        de = [pdf(f"https://legis.delaware.gov/json/BillDetail/GetPdfDocument?fileAttachmentId={n}") for n in (1, 2)]
+        self.bill("HB5", [{"note": "Report", "date": "", "links": [a, a, b]},
+                          {"note": "Fiscal Note", "date": "", "links": de[::-1]}])
+        commit_all(self.repo)
+        r = self.build_with(self.states(True))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        new = self.docs(self.lines("wa", "2025-2026", "HB5"))
+        self.assertEqual([(l["link"], l["label"]) for l in new],
+                         [(a["url"], "Report (5 HBA HOUS 25.htm)"), (b["url"], "Report (5 HBR APP 25.htm)"),
+                          (de[1]["url"], "Fiscal Note (fileAttachmentId=2)"), (de[0]["url"], "Fiscal Note (fileAttachmentId=1)")])
+        self.assertFalse([l for l in new if "listed again" in (l["state_note"] or "")])
+
+    def test_a_carried_line_from_before_each_link_becomes_its_links_own(self):
+        """Review of #726, should-fix 1: fetched lines made with each_link off, rebuilt with it on and --carry-over
+        (extract's rebuild, no fetch record): link 1's carried line takes its new label and drops the other links
+        from other_formats, since they have lines of their own now. A second such run changes nothing."""
+        links = [html_link(WA_REPORT + f) for f in ("7%20HBA%20HOUS%2025.htm", "7%20HBR%20APP%2025.htm")]
+        self.bill("HB7", [{"note": "Report", "date": "", "links": links}])
+        commit_all(self.repo)
+        fetch = f"{self.tmp.name}/fetched"
+        os.makedirs(f"{fetch}/blobs")
+        body = b"<html><body><p>The analysis before the hearing, in its own words.</p></body></html>"
+        sha = hashlib.sha256(body).hexdigest()
+        write(f"{fetch}/blobs/{sha}", body)
+        write(f"{fetch}/wa.jsonl", json.dumps({"bill_dir": "country:us/state:wa/sessions/2025-2026/bills/HB7",
+                                               "url": links[0]["url"], "at": "2026-12-08T04:00:00Z", "http": None,
+                                               "content_type": "text/html", "outcome": "ok", "sha256": sha,
+                                               "bytes": len(body)}) + "\n")
+        out1 = f"{self.tmp.name}/out1"
+        r = self.build_with(self.states(False), "--documents", f"{fetch}/wa.jsonl", out=out1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        bill = f"{self.repo}/country:us/state:wa/sessions/2025-2026/bills/HB7"
+        for x in json.load(open(f"{out1}/wa.documents.json"))["files"]:  # as after the commit: the document held
+            os.makedirs(os.path.dirname(f"{self.repo}/{x['path']}"), exist_ok=True)
+            shutil.copy(f"{fetch}/blobs/{x['blob']}", f"{self.repo}/{x['path']}")
+        shutil.copy(f"{out1}/wa/2025-2026/HB7/substance.jsonl", f"{bill}/substance.jsonl")
+        old = self.docs(self.lines("wa", "2025-2026", "HB7", out=out1))
+        self.assertEqual([(l["label"], len(l["original"]["other_formats"])) for l in old], [("Report", 1)])
+        git(self.repo, "add", "-A")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "lines")
+        out2, out3 = f"{self.tmp.name}/out2", f"{self.tmp.name}/out3"
+        r = self.build_with(self.states(True), "--carry-over", out=out2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertTrue(json.load(open(f"{out2}/wa.checks.json"))["ok"])
+        new = self.docs(self.lines("wa", "2025-2026", "HB7", out=out2))
+        self.assertEqual([(l["id"], l["status"], l["label"], (l["original"] or {}).get("other_formats")) for l in new],
+                         [(old[0]["id"], "have", "Report (7 HBA HOUS 25.htm)", []),
+                          (f"state_summary:url:{links[1]['url']}", "link_only", "Report (7 HBR APP 25.htm)", None)])
+        self.assertEqual({k: v for k, v in new[0].items() if k not in ("label", "original", "made_by")},
+                         {k: v for k, v in old[0].items() if k not in ("label", "original", "made_by")})
+        shutil.copy(f"{out2}/wa/2025-2026/HB7/substance.jsonl", f"{bill}/substance.jsonl")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qam", "split")
+        r = self.build_with(self.states(True), "--carry-over", out=out3)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{out2}/wa/2025-2026/HB7/substance.jsonl", "rb") as f, open(f"{out3}/wa/2025-2026/HB7/substance.jsonl", "rb") as g:
             self.assertEqual(f.read(), g.read())
 
     def test_a_held_link_points_at_its_own_original(self):
