@@ -1085,10 +1085,21 @@ class BuiltRepoSettings(RepoCase):
                        ("FISCAL NOTE: As Introduced", "fiscal_note"),
                        ("House COW 02/18 - Amended by HHS - Bliss", "amendment_text"),
                        ("Senate ADD COW 06/09 - Shope flr amend (ref House Engrossed Bill)", "amendment_text"),
-                       ("HB 2133 Minority Report", "committee_report"), ("Governor's Letter", None)])
+                       ("HB 2133 Minority Report", "committee_report"), ("Governor's Letter", None),
+                       # label shapes from the 57th Legislature's 1st Regular Session (2025), as the review listed them
+                       ("Floor Amend to Bill - Smith", "amendment_text"), ("Floor amend to Engrossed Bill - Smith", "amendment_text"),
+                       ("Smith flr amend (ref Bill)", "amendment_text"), ("SUB Floor Amend - Smith", "amendment_text"),
+                       ("Governor's Leeter", None)])
         self.assertEqual([l["label"] for l in ls if l["source"] == "state_title"], ["short title"])
         status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
         self.assertEqual(status["amendment_summary"], "not_collected")
+        self.assertNotIn("{", json.dumps([l.get("where_to_get_it") for l in ls]))
+
+    def test_az_bill_not_heard_says_committee_minutes_not_collected(self):
+        ls = self.assert_sorted("az", "58th-1st-regular", versions=[("Introduced Version", "pdf_text")])
+        status = {l["source"]: l for l in ls if l["id"].endswith(":status")}
+        self.assertEqual(status["committee_report"]["status"], "not_collected")
+        self.assertIn("https://apps.azleg.gov/api/PublicDocument/", status["committee_report"]["where_to_get_it"])
 
     def test_sd_adopted_amendments_are_not_bill_text(self):
         # labels as South Dakota listed them in 2026

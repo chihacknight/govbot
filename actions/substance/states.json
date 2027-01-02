@@ -993,10 +993,10 @@
    {
     "match": "^FISCAL NOTE: ",
     "source": "fiscal_note",
-    "label_note": "the fiscal note for the version named, as a web page"
+    "label_note": "the fiscal note for the version named"
    },
    {
-    "match": "^(House|Senate) (ADD )?COW ",
+    "match": "^(House|Senate) (ADD )?COW |^Floor [Aa]mend to |flr amend \\(ref |^SUB Floor Amend",
     "source": "amendment_text",
     "label_note": "an amendment on a Committee of the Whole calendar (a committee's amendment or a floor amendment), as a PDF; the bill's versions list amendments too ('HOUSE - ...', 'SENATE - ...')"
    },
@@ -1006,7 +1006,7 @@
     "label_note": "a committee's minority report, as a PDF"
    },
    {
-    "match": "^Governor's Letter$",
+    "match": "^Governor's Le(tt|et)er$",
     "source": "pdf_text",
     "skip": true,
     "label_note": "the Governor's letter on the bill (signing or veto); not a source govbot tracks"
@@ -1102,7 +1102,7 @@
    "title": {
     "source": "state_title",
     "label": "subtitle",
-    "note": "Arkansas's subtitle ('TO AMEND THE LAW REGARDING ...'), not the long title ('AN ACT TO ...'), which is only in the bill's text"
+    "note": "Arkansas's subtitle ('TO AMEND THE LAW REGARDING ...'), not the long title ('AN ACT TO ...'), which is only in the bill's text. An appropriation's subtitle starts 'AN ACT FOR' (188 of 1,928 titles in 2025)."
    }
   },
   "version_sources": [
@@ -1115,7 +1115,7 @@
    {
     "match": "^(DFA|Other|FI)\\d+$",
     "source": "fiscal_note",
-    "label_note": "a fiscal impact statement or cost study, named by a code for who wrote it and a number (DFA1, FI1, Other1), as a PDF"
+    "label_note": "a fiscal impact statement or cost study, listed by a short code (DFA1, FI1, Other1), as a PDF"
    }
   ]
  }
