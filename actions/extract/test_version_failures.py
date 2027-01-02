@@ -5,12 +5,14 @@ it gets its text; an image-only PDF's original is kept. Downloads are stubbed.
 
     cd actions/extract && python3 -m unittest test_version_failures
 """
+import io
 import json
 import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from contextlib import redirect_stdout
 from unittest import mock
 
 HERE = Path(__file__).parent
@@ -81,6 +83,20 @@ class Extract(unittest.TestCase):
         with mock.patch.object(T, "extract_pdf", lambda url, f: asked.append(url) or site(pages)(url, f)):
             T.extract_bill_text_from_metadata(self.md, self.files, {})
         self.assertEqual(asked, [BILL])  # the law is held: not asked for
+
+    def test_an_image_only_pdf_too_large_to_push_isnt_kept_and_is_still_recorded(self):
+        out = io.StringIO()
+        with mock.patch.object(T, "MAX_ORIGINAL_BYTES", len(SCAN) - 1), redirect_stdout(out):
+            ok, got = self.run_bill([("HB 24-10", BILL), ("P.L. 24-38", LAW)], {BILL: None, LAW: "AN ACT"})
+        self.assertEqual((ok, got), ((True, None), {BILL: {"version": "HB 24-10", "reason": "no_text_layer"}}))
+        _, name, _, _ = T.candidate_paths(BILL, "application/pdf", "HB 24-10", self.files)
+        self.assertFalse((self.files / name).exists())
+        self.assertIn(f"::warning::Not keeping the PDF without text {self.files / name} ({len(SCAN)} bytes)", out.getvalue())
+        # at the limit it's kept
+        with mock.patch.object(T, "MAX_ORIGINAL_BYTES", len(SCAN)):
+            self.run_bill([("HB 24-10", BILL), ("P.L. 24-38", LAW)], {BILL: None, LAW: "AN ACT"})
+        self.assertEqual((self.files / name).read_bytes(), SCAN)
+        self.assertEqual(T.MAX_ORIGINAL_BYTES, 95 * 1024 * 1024)
 
     def test_a_404_keeps_nothing(self):
         self.run_bill([("HLB 24-60", GONE), ("P.L. 24-38", LAW)], {LAW: "AN ACT"})
@@ -182,6 +198,13 @@ class Retry(unittest.TestCase):
 
     def test_a_time_that_cant_be_read_is_tried_again(self):
         self.assertFalse(self.skips("yesterday"))
+
+    def test_a_time_with_an_offset_is_read(self):
+        for days, skip in ((1, True), (15, False)):
+            t = datetime.utcnow() - timedelta(days=days)
+            self.assertEqual(self.skips(t.isoformat() + "+00:00"), skip, days)
+            # the same moment written in Chicago time
+            self.assertEqual(self.skips((t - timedelta(hours=6)).isoformat() + "-06:00"), skip, days)
 
     def test_the_old_layout_too(self):
         (self.bill / "substance.jsonl").unlink()

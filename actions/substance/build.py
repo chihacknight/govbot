@@ -445,12 +445,14 @@ def current_version_failures(proc):
 
 
 def version_failed(failed, links):
-    """(reason codes as caveats, checked_at) for the links of one version extract recorded as failed; None if none."""
-    recs = [failed[x["url"]] for x in links or [] if x.get("url") in failed]
-    if not recs:
+    """(reason codes as caveats, checked_at, the first link recorded) for the links of one version extract recorded
+    as failed; None if none."""
+    tried = [x for x in links or [] if x.get("url") in failed]
+    if not tried:
         return None
+    recs = [failed[x["url"]] for x in tried]
     codes = list(dict.fromkeys(r.get("reason") or "" for r in recs))
-    return extract_reasons({"reason": "+".join(codes)}), max(str(r.get("checked_at") or "") for r in recs)
+    return extract_reasons({"reason": "+".join(codes)}), max(str(r.get("checked_at") or "") for r in recs), tried[0]
 
 
 def extract_reasons(rec):
@@ -646,7 +648,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                          where_to_get_it="the link"))
             elif vfail:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="tried_failed", label=note, version=note,
-                         by_settings=bool(rule), date=v.get("date") or None, link=lk.get("url"), caveats=vfail[0],
+                         by_settings=bool(rule), date=v.get("date") or None, link=vfail[2].get("url"), caveats=vfail[0],
                          state_note=vfail_note, where_to_get_it="the link"))
             else:
                 add(line(bill_key, s, rows[s], id=f"{s}:url:{lk.get('url')}", status="link_only", label=note, version=note,

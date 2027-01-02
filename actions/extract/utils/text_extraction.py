@@ -425,15 +425,20 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path, versio
                         print(f"   ❌ PDF has no extractable text: {url}")
                         # Keep the original anyway, byte for byte (originals are preservation, and a later
                         # reader may OCR it): with no _extracted.txt beside it, it's never taken for a version
-                        # we have, so the next try downloads it again
-                        print(f"   💾 Saving the PDF without text to: {content_file}")
-                        try:
-                            with open(content_file, "wb") as f:
-                                f.write(content)
-                        except Exception as e:
-                            print(f"   ❌ Error saving PDF: {e}")
-                            had_save_error = True
-                            continue
+                        # we have, so the next try downloads it again. Not one over MAX_ORIGINAL_BYTES: GitHub
+                        # refuses a file of 100 MiB or more, and the files push would then fail every night
+                        if len(content) > MAX_ORIGINAL_BYTES:
+                            print(f"::warning::Not keeping the PDF without text {content_file} ({len(content)} bytes): "
+                                  f"over {MAX_ORIGINAL_BYTES} bytes, too large for the files push")
+                        else:
+                            print(f"   💾 Saving the PDF without text to: {content_file}")
+                            try:
+                                with open(content_file, "wb") as f:
+                                    f.write(content)
+                            except Exception as e:
+                                print(f"   ❌ Error saving PDF: {e}")
+                                had_save_error = True
+                                continue
                         record_failed_bill(
                             bill_id=bill_id,
                             error_type="parsing",
@@ -994,12 +999,21 @@ NOT_READ = object()  # old layout: no version recorded
 # same checked_at) and replaced by every successful extraction, so a version that now has text drops out.
 VERSION_FAILURES = "text_extraction_version_failures"
 VERSION_RETRY_DAYS = 15  # the same wait as a bill marked unavailable
+# The largest original extract keeps, in bytes: GitHub refuses a file of 100 MiB or more in a push. Applies to an
+# image-only PDF kept without text (only that save checks it for now; a later change may put one rule on every save).
+MAX_ORIGINAL_BYTES = 95 * 1024 * 1024
+
+
+def _utc_naive(t: str) -> datetime:
+    """An ISO time as a naive UTC datetime: "Z", an offset ("+00:00", "-06:00") or none (taken as UTC)."""
+    d = datetime.fromisoformat(t[:-1] + "+00:00" if t.endswith("Z") else t)
+    return d if d.tzinfo is None else (d - d.utcoffset()).replace(tzinfo=None)
 
 
 def version_failures_age(failed: dict) -> Optional[int]:
     """Days since the oldest record was checked; None if one's time can't be read (retried, to be safe)."""
     try:
-        oldest = min(datetime.fromisoformat(r["checked_at"].rstrip("Z")) for r in failed.values())
+        oldest = min(_utc_naive(r["checked_at"]) for r in failed.values())
     except (TypeError, KeyError, ValueError, AttributeError):
         return None
     return (datetime.utcnow() - oldest).days

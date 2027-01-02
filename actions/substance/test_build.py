@@ -512,6 +512,21 @@ class AnyRepo(RepoCase):
             self.assertNotIn("hasn't saved", l["where_to_get_it"])
             self.assertFalse(self.codes(l) & {"reason_per_bill", "content_not_read"})  # the reason is this link's
 
+    def test_the_line_links_the_link_that_failed(self):
+        # a version whose first link wasn't tried (extract skips a type it doesn't download) and whose PDF got a 404
+        make_bill(self.repo, "fl", "2027", "HB1")
+        d = f"{self.repo}/country:us/state:fl/sessions/2027/bills/HB1"
+        md = json.load(open(f"{d}/metadata.json"))
+        md["versions"].append({"note": "Enrolled", "date": "2027-02-02", "links": [
+            {"url": "https://example.org/HB1.wpd", "media_type": "application/wordperfect"}, pdf(self.GONE_URL)]})
+        md["_processing"] = {"text_extraction_latest_update": "2027-01-01T19:13:13Z",
+                             "text_extraction_version_failures": {self.GONE_URL: self.recorded()[self.GONE_URL]}}
+        write(f"{d}/metadata.json", json.dumps(md))
+        commit_all(self.repo)
+        self.assertEqual(self.build("fl").returncode, 0)
+        [l] = [l for l in self.lines("fl", "2027", "HB1") if l["label"] == "Enrolled"]
+        self.assertEqual((l["status"], l["link"]), ("tried_failed", self.GONE_URL))
+
     def test_keyed_by_url_a_relabelled_note_keeps_its_record(self):
         got = self.failed_bill(self.recorded(), notes=("Amended HD1", "Enrolled CD1"))
         self.assertEqual({n: got[n]["status"] for n in ("Amended HD1", "Enrolled CD1")},
