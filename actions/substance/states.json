@@ -354,7 +354,7 @@
  },
  "mp": {
   "checked_on": "24",
-  "rebuild": "2027-01-01-mp-committee-report",
+  "rebuild": "2027-01-02-mp-version-failures",
   "fields": {
    "title": {
     "source": "state_title",
