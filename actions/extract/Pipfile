@@ -18,6 +18,7 @@ pdfplumber = "*"
 pypdf2 = "*"
 pymupdf = "*"
 beautifulsoup4 = "*"
+python-docx = "*"
 
 [dev-packages]
 

@@ -32,6 +32,7 @@ from .xml_extractor import extract_text_from_xml
 from .html_extractor import download_html_content, extract_text_from_html
 from .extractor_info import header_lines as extractor_header_lines
 from .pdf_extractor import extract_pdf, large_header_line
+from .docx_extractor import extract_docx, markup_header_line
 
 
 def create_safe_filename(
@@ -193,13 +194,40 @@ def download_congress_gov_content(url: str) -> bytes:
         return None
 
 
+DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
 # Media type preference order (best to worst)
 MEDIA_TYPE_PREFERENCE = [
     "text/xml",  # Best: Structured XML data
     "text/html",  # Good: HTML content
     "application/pdf",  # Acceptable: PDF files
+    # Word (.docx): read only when a version has none of the above (PR's Word-only versions), or they all failed.
+    # After PDF so a version that has a PDF keeps the text it has today (CT, PA: same text, same files, nothing
+    # downloaded again). Matched by its media type, or by a link ending .docx (is_docx_link).
+    DOCX_MEDIA_TYPE,
     "text/plain",  # Basic: Plain text
 ]
+
+
+def is_docx_link(url: str, media_type: str) -> bool:
+    """A Word (.docx) link: its media type says wordprocessingml, or it names no type extract reads (XML, HTML,
+    PDF) and its path ends .docx (any case, query ignored). Old Word (.doc, application/msword) isn't one: extract
+    doesn't read it yet (unread_format)."""
+    m = (media_type or "").lower()
+    if "wordprocessingml" in m:
+        return True
+    if any(t in m for t in ("xml", "html", "pdf")):
+        return False
+    return (url or "").lower().split("?")[0].split("#")[0].endswith(".docx")
+
+
+def candidate_kind(url: str, media_type: str) -> Optional[str]:
+    """How extract reads a candidate: 'docx', 'xml', 'html' or 'pdf' (None: not a type it downloads). Word is
+    checked first: its media type (...openxmlformats...wordprocessingml...) contains "xml"."""
+    if is_docx_link(url, media_type):
+        return "docx"
+    m = (media_type or "").lower()
+    return "xml" if "xml" in m else "html" if "html" in m else "pdf" if "pdf" in m else None
 
 
 def version_candidates(links):
@@ -213,7 +241,8 @@ def version_candidates(links):
             url = link.get("url")
             if not url or preferred_type in seen_types:
                 continue
-            if preferred_type in media_type.lower():
+            if preferred_type in media_type.lower() or (
+                    preferred_type == DOCX_MEDIA_TYPE and is_docx_link(url, media_type)):
                 candidates.append((url, media_type))
                 seen_types.add(preferred_type)
                 break
@@ -222,9 +251,9 @@ def version_candidates(links):
 
 def unread_format(links) -> Optional[str]:
     """Why extract reads none of one versions[] entry's links, when it has links but none of a type extract
-    downloads (XML, HTML or PDF; text/plain is listed but never downloaded): 'word_not_read' when one is a Word
-    file (msword / wordprocessingml, or a link ending .doc/.docx), else 'format_not_read'. None when it has no
-    link, or one extract downloads. This is the bill's reason when nothing else was tried ("no_versions_found"
+    downloads (labelled XML, HTML or PDF, or a Word .docx; text/plain is listed but never downloaded): 'word_not_read' when one
+    is an old Word file (msword, or a link ending .doc), else 'format_not_read'. None when it has no link, or one
+    extract downloads. This is the bill's reason when nothing else was tried ("no_versions_found"
     said no version existed: PR posts most versions only as Word). The substance builder has the same rule
     (actions/substance/build.py unread_format) and says it on the version's own line."""
     links = [link for link in links or [] if link.get("url")]
@@ -243,11 +272,8 @@ def candidate_paths(url: str, media_type: str, item_note: str, files_dir: Path, 
     entry has its own URL, so an existing file here is a direct, correct signal that we already have this exact
     document -- unlike inferring "did anything change" from the bill's actions[] (e.g. a vote), which says nothing
     about whether a new document actually exists."""
-    file_extension = (
-        "xml"
-        if "xml" in media_type.lower()
-        else "html" if "html" in media_type.lower() else "pdf"
-    )
+    kind = candidate_kind(url, media_type)
+    file_extension = kind if kind in ("docx", "xml", "html") else "pdf"
     filename = create_safe_filename(url, item_note, file_extension)
     # Handle both lowercase and uppercase extensions (e.g., .html vs .HTM)
     if filename.endswith(f".{file_extension}"):
@@ -381,22 +407,30 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     target_dir.mkdir(parents=True, exist_ok=True)
                     print(f"   📥 Downloading: {url} (type: {media_type})")
 
-                    # Download content based on media type
+                    # Download content based on media type (Word first: its media type contains "xml")
+                    kind = candidate_kind(url, media_type)
                     content = None
                     is_binary_content = False
                     has_visual_markup = False
                     pdf_tool = None
                     pdf_large = None
+                    docx_result = None
 
-                    if "xml" in media_type.lower():
+                    if kind == "docx":
+                        docx_result = extract_docx(url, download_with_retry)
+                        if docx_result:
+                            content = docx_result["raw_bytes"]
+                            is_binary_content = True
+                            pdf_tool = "python-docx"  # the tool named in the text's header
+                    elif kind == "xml":
                         content = download_bill_text(url)
                         is_binary_content = True
-                    elif "html" in media_type.lower():
+                    elif kind == "html":
                         content = download_html_content(
                             url, download_with_retry, download_congress_gov_content
                         )
                         is_binary_content = True
-                    elif "pdf" in media_type.lower():
+                    elif kind == "pdf":
                         pdf_result = extract_pdf(url, download_with_retry)
                         if pdf_result:
                             content = pdf_result["raw_bytes"]
@@ -434,7 +468,31 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         content_failure_reasons.add("download_failed")
                         continue
 
-                    if "pdf" in media_type.lower() and not extracted_text:
+                    if kind == "docx" and docx_result["text"] is None:
+                        # Not read, and not saved: an old binary Word file (.doc) or a password-protected one
+                        # behind a .docx link (word_old_format / word_encrypted: a later reader converts .doc;
+                        # until then the link is the state's copy), or not a Word file it can read (parsing_failed)
+                        reason = docx_result["reason"]
+                        print(f"   ❌ Word file not read ({reason}): {docx_result['error'] or 'see the reason'}: {url}")
+                        if reason == "parsing_failed":
+                            record_failed_bill(
+                                bill_id=bill_id,
+                                error_type="parsing",
+                                error_message=docx_result["error"],
+                                url=url,
+                                metadata_file=str(metadata_file),
+                                additional_info={
+                                    "media_type": media_type,
+                                    "item_note": item_note,
+                                },
+                            )
+                        content_failure_reasons.add(reason)
+                        continue
+
+                    if kind == "docx" and docx_result["kind"] != "docx":
+                        print(f"   ℹ️  A Word {docx_result['kind']} file behind a .docx link: read as a .docx (same body)")
+
+                    if kind == "pdf" and not extracted_text:
                         # Downloaded a genuine PDF, but no library could pull
                         # text out of it -- almost always a scanned/image-only
                         # PDF with no text layer, which none of pdfplumber /
@@ -465,11 +523,13 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                     # "raw text" view was actively confusing for anything
                     # reading the output (human or AI).
                     extracted_data = None
-                    if "xml" in media_type.lower():
+                    if kind == "docx":
+                        extracted_data = {"title": "", "official_title": "", "raw_text": docx_result["text"]}
+                    elif kind == "xml":
                         extracted_data = extract_text_from_xml(content)
-                    elif "html" in media_type.lower():
+                    elif kind == "html":
                         extracted_data = extract_text_from_html(content)
-                    elif "pdf" in media_type.lower():
+                    elif kind == "pdf":
                         extracted_data = {
                             "title": "",
                             "official_title": "",
@@ -498,7 +558,7 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                         content_failure_reasons.add("parsing_failed")
                         continue
 
-                    if "html" in media_type.lower() and extracted_data.get(
+                    if kind == "html" and extracted_data.get(
                         "is_placeholder"
                     ):
                         # A client-side-rendering loading shell, not real
@@ -544,6 +604,8 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                             f.write(extractor_header_lines(media_type, pdf_tool))
                             if pdf_large:
                                 f.write(large_header_line(pdf_large))
+                            if docx_result and docx_result["marks"]:
+                                f.write(markup_header_line(docx_result["marks"]))
                             if has_visual_markup:
                                 f.write(
                                     "Visual Markup Detected: true -- this document likely "

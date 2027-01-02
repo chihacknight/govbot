@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Offline tests: a version posted only in a format extract doesn't read (PR's Word files) gives the bill a reason
-that says so ("word_not_read", "format_not_read"), not "no_versions_found", and nothing is downloaded for it.
+"""Offline tests: a version posted only in a format extract doesn't read (PR's old Word .doc files) gives the bill a
+reason that says so ("word_not_read", "format_not_read"), not "no_versions_found", and nothing is downloaded for it.
+Word .docx is read (test_docx_reader).
 
     cd actions/extract && python3 -m unittest test_unread_format
 """
@@ -27,8 +28,12 @@ def no_download(*a, **k):
 
 class UnreadFormat(unittest.TestCase):
     def test_word_by_media_type_or_name(self):
-        for links in ([DOC], [DOCX], [DOCX_TYPED], [DOC, DOCX]):
-            self.assertEqual(T.unread_format(links), "word_not_read", links)
+        self.assertEqual(T.unread_format([DOC]), "word_not_read")
+        self.assertEqual(T.unread_format([{"url": "https://example.org/PC0595.DOC", "media_type": ""}]), "word_not_read")
+
+    def test_a_docx_is_read_by_media_type_or_name(self):
+        for links in ([DOCX], [DOCX_TYPED], [DOC, DOCX]):
+            self.assertIsNone(T.unread_format(links), links)
 
     def test_a_link_extract_reads_wins(self):
         self.assertIsNone(T.unread_format([DOC, PDF]))
@@ -63,11 +68,12 @@ class ExtractReason(unittest.TestCase):
             {"note": n, "date": "2025-05-05", "links": links} for n, links in versions.items()]}))
         (self.dir / "files").mkdir(exist_ok=True)
         with mock.patch.object(T, "extract_pdf", pdf), mock.patch.object(T, "download_bill_text", no_download), \
-                mock.patch.object(T, "download_html_content", no_download):
+                mock.patch.object(T, "download_html_content", no_download), \
+                mock.patch.object(T, "download_with_retry", no_download):  # a .docx is fetched with it
             return T.extract_bill_text_from_metadata(md, self.dir / "files")
 
     def test_word_only_is_word_not_read_and_downloads_nothing(self):
-        self.assertEqual(self.run_bill({"Radicado": [DOC], "Informe": [DOCX]}), (False, "word_not_read"))
+        self.assertEqual(self.run_bill({"Radicado": [DOC], "Informe": [DOC]}), (False, "word_not_read"))
 
     def test_word_and_a_pdf_uses_the_pdf(self):
         asked = []
@@ -99,7 +105,7 @@ class ExtractReason(unittest.TestCase):
         self.assertEqual(self.run_bill({}), (True, None))  # no versions: not an error, as before
 
     def test_a_word_only_version_is_not_a_version_not_held(self):
-        # a substance rebuild marks versions extract would download and files/ lacks; a Word file isn't one, so
+        # a substance rebuild marks versions extract would download and files/ lacks; a .doc file isn't one, so
         # its bill isn't sent down the full path every rebuild for nothing
         md = self.dir / "metadata.json"
         md.write_text(json.dumps({"versions": [{"note": "Radicado", "links": [DOC]}, {"note": "Ley", "links": [PDF]}]}))

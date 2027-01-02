@@ -21,9 +21,15 @@ def package_version(name: str) -> str:
 
 def extractor_for(media_type: str, pdf_tool: Optional[str] = None) -> Optional[Tuple[str, str]]:
     """(tool, version) for a text read from this media type; checked in the order text_extraction reads
-    them (XML, then HTML, then PDF). None when no tool is known, e.g. a PDF whose tool wasn't given."""
+    them (Word, then XML, then HTML, then PDF). pdf_tool: the PDF tool that returned the text, or "python-docx"
+    for a Word file (which may be known only by its link's name). None when no tool is known, e.g. a PDF whose
+    tool wasn't given."""
     m = (media_type or "").lower()
     python = f"Python {platform.python_version()}"
+    if pdf_tool == "python-docx":  # python-docx parses the file's XML with lxml
+        return "python-docx", f"{package_version('python-docx')}, {package_version('lxml')}, {python}"
+    if "wordprocessingml" in m:  # a Word media type contains "xml", but ElementTree didn't read it
+        return None
     if "xml" in m:
         return "Python xml.etree.ElementTree", python
     if "html" in m:
