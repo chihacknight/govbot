@@ -64,13 +64,13 @@ echo "forced anyway: goes ahead, with a warning"
 run "" FORCE_UPDATE=true
 expect "data-is-new=true" "$RC $GO" "0 data-is-new=true"
 expect "the partial-first-load warning" "$(has "$OUT" "::warning title=Partial first load::")" yes
-expect "kind exported" "$(has "$GE" "SCRAPE_KIND=auto-save")" yes
+expect "kind exported" "$(has "$GE" "SCRAPE_KIND=partial")" yes
 
 echo "a repo that has data, tonight's newest commit an auto-save: formatted, marked partial"
 run "0000000000000000000000000000000000000000"
 expect "data-is-new=true" "$RC $GO" "0 data-is-new=true"
 expect "the partial-scrape warning" "$(has "$OUT" "::warning title=Partial scrape::")" yes
-expect "exports" "$(has "$GE" "SCRAPER_DATA_SHA=$A1") $(has "$GE" "SCRAPE_KIND=auto-save") $(has "$GE" "SCRAPE_COMMITTED_AT=")" "yes yes yes"
+expect "exports" "$(has "$GE" "SCRAPER_DATA_SHA=$A1") $(has "$GE" "SCRAPE_KIND=partial") $(has "$GE" "SCRAPE_COMMITTED_AT=")" "yes yes yes"
 expect "summary line" "$(has "$GS" "Partial scrape")" yes
 
 echo "the same auto-save already processed: unchanged"
@@ -92,5 +92,41 @@ expect "data-is-new=true, complete" "$RC $GO $(has "$GE" "SCRAPE_KIND=complete")
 echo "the final commit already processed: unchanged"
 run "$F"
 expect "data-is-new=false" "$RC $GO" "0 data-is-new=false"
+
+echo "scrape_complete.sh: the rule"
+source "$HERE/scrape_complete.sh"
+K="$TMP/kinds"; git init -q -b main "$K"
+kc() {  # <message>: an empty commit with that message; prints its sha
+  git -C "$K" commit -q --allow-empty -m "$1"; git -C "$K" rev-parse HEAD
+}
+expect "an auto-save" "$(scrape_complete "$K" "$(kc "$AUTOSAVE")")" "no auto-save"
+expect "a final commit, no trailer" "$(scrape_complete "$K" "$(kc "$FINAL")")" "yes subject"
+expect "a refused night's final commit with the trailer" \
+  "$(scrape_complete "$K" "$(kc "$FINAL"$'\n\nScrape-Complete: no')")" "no trailer"
+expect "an accepted one" "$(scrape_complete "$K" "$(kc "$FINAL"$'\n\nScrape-Complete: yes')")" "yes trailer"
+expect "the trailer decides over the subject (case-insensitive)" \
+  "$(scrape_complete "$K" "$(kc "$AUTOSAVE"$'\n\nscrape-complete: YES')")" "yes trailer"
+expect "merged after a shrink" "$(scrape_complete "$K" "$(kc "🧩 Merged scrape data for nv after shrink")")" "no merged-after-shrink"
+expect "an older, other subject" "$(scrape_complete "$K" "$(kc "Automated scrape for nv")")" "yes subject"
+kmerge() {  # <first-parent message>: a run commit, a side commit, and the auto-merge on top; prints the merge's sha
+  local base; base=$(git -C "$K" rev-parse HEAD)
+  git -C "$K" checkout -q -b "side$RANDOM" "$base"; git -C "$K" commit -q --allow-empty -m "Update workflows"
+  local side; side=$(git -C "$K" rev-parse HEAD)
+  git -C "$K" checkout -q main; git -C "$K" commit -q --allow-empty -m "$1"
+  git -C "$K" merge -q --no-ff --no-edit -m "🔄 Auto-merge: kept scraped data" "$side"; git -C "$K" rev-parse HEAD
+}
+expect "an auto-merge over an auto-save" "$(scrape_complete "$K" "$(kmerge "$AUTOSAVE")")" "no auto-save"
+expect "an auto-merge over a final commit" "$(scrape_complete "$K" "$(kmerge "$FINAL")")" "yes subject"
+expect "run as a script too" "$(bash "$HERE/scrape_complete.sh" "$K" "$(kc "$AUTOSAVE")")" "no auto-save"
+
+echo "a first load whose newest commit is merged after a shrink: held, says why"
+M=$(commit_data bill_c.json "🧩 Merged scrape data for fl after shrink")
+run ""
+expect "held" "$RC $GO" "0 data-is-new=false"
+expect "the reason line" "$(has "$OUT" "ℹ️ First load held: the newest scrape isn't complete (merged-after-shrink ${M:0:7})")" yes
+echo "the same with an accepted trailer: goes ahead"
+T=$(commit_data bill_d.json "$FINAL"$'\n\nScrape-Complete: yes')
+run ""
+expect "data-is-new=true, complete by trailer" "$RC $GO $(has "$GE" "SCRAPE_KIND=complete") $(has "$GE" "SCRAPE_WHY=trailer")" "0 data-is-new=true yes yes"
 
 if [ "$fails" -eq 0 ]; then echo "OK"; else echo "FAILED: $fails"; exit 1; fi

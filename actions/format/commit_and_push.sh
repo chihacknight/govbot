@@ -140,10 +140,10 @@ git config --local user.name "github-actions[bot]"
 if [ -n "${SCRAPER_DATA_SHA:-}" ]; then
   mkdir -p ".windycivi"
   echo "$SCRAPER_DATA_SHA" > ".windycivi/last-processed-sha"
-  # ...and what kind of scrape commit it was (check_new_data.sh): "auto-save" means the scrape was still running,
-  # so this repo holds a partial night until the finished scrape is formatted. For the auditor and the Catalog.
-  printf '{"sha": "%s", "committed_at": "%s", "kind": "%s"}\n' \
-    "$SCRAPER_DATA_SHA" "${SCRAPE_COMMITTED_AT:-}" "${SCRAPE_KIND:-unknown}" > ".windycivi/last-processed-scrape.json"
+  # ...and whether it was a complete scrape (check_new_data.sh, by scrape_complete.sh's rule): "partial" means this
+  # repo holds a partial night (e.g. an auto-save of a scrape still running). For the auditor and the Catalog.
+  printf '{"sha": "%s", "committed_at": "%s", "kind": "%s", "why": "%s"}\n' \
+    "$SCRAPER_DATA_SHA" "${SCRAPE_COMMITTED_AT:-}" "${SCRAPE_KIND:-unknown}" "${SCRAPE_WHY:-}" > ".windycivi/last-processed-scrape.json"
 fi
 
 # Commit the actual deliverables: legislative data, pipeline metadata, and DCAT catalog
