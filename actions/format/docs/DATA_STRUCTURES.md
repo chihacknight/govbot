@@ -801,15 +801,16 @@ read the 2026 journals and filed 746 such votes under 2027-2028. Such a vote is 
 | Field | |
 |---|---|
 | `bill` | the bill folder, from the repo's root |
-| `route` | `filed` (a vote new to a real bill, tonight), `took_placeholder` (a real bill arrived in a placeholder folder: its lines from earlier nights, and tonight's correction of one of them), `folded` (a placeholder folder folded into the bill spelled differently) |
+| `route` | `filed` (a vote new to a real bill, tonight), `took_placeholder` (a real bill arrived in a placeholder folder: its lines from earlier nights, and tonight's correction of a vote whose earlier lines are all set aside), `folded` (a placeholder folder folded into the bill spelled differently) |
 | `from` | the placeholder folder (`folded` only) |
 | `reason` | `before_session_and_first_action`, `before_session_no_actions` (the bill has no actions) or `before_session_no_action_dates` (none of its actions has a date) |
 | `vote_date`, `session_start`, `first_action` | YYYY-MM-DD (the vote's own date, as written); `first_action` is null for both no-action reasons |
 | `night` | the run's `first_seen` exactly as format was given it: the scrape commit's time as `git log --format=%cI` gives it (ISO 8601 with the committer's offset, e.g. `+00:00`; not the `Z` form). Never null: without a stamp nothing is set aside |
 | `line` | the vote log line, byte for byte, as a string |
 
-- A vote already set aside for the bill (same `dedupe_key` and substance) isn't recorded again, by any route; a
-  corrected version is, once. A vote the bill's log already has is left to the log rules.
+- A version already recorded for the bill (same `dedupe_key` and substance) isn't recorded again, by any route or in
+  the same batch (a version the placeholder went back to is recorded the first time; its later log line still
+  leaves the log); a corrected version is, once. A vote the bill's log already has is left to the log rules.
 - A cut-off line (an interrupted write) is skipped with a `::warning::` and left as it is; format never rewrites
   the file.
 - The check uses what the bill has when the vote is filed. A vote set aside that comes back after its bill gains an

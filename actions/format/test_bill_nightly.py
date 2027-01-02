@@ -1409,8 +1409,54 @@ class VotesThatArentTheBills(Nights):
                 "ga", files, self.errors, {"2026": {"name": "2026", "date_folder": "2026-2026"}},
                 self.repo / ".windycivi" / "new_sessions_added.txt", self.repo, ts, self.repo,
                 first_seen=NIGHTS[1])
-        self.assertEqual(counts["votes"], 1)
+        self.assertEqual((counts["votes"], counts["votes_set_aside"]), (1, 1))
         self.assertEqual(len(self.aside()), 1)
+
+    def test_the_run_summary_says_how_many_were_set_aside(self):
+        # main.py itself: filed tonight, and taken out of a placeholder log.
+        from click.testing import CliRunner
+        import main as M
+
+        def run(n, *bills, votes=()):
+            scrape = self.root / f"main{n}"
+            scrape.mkdir()
+            (scrape / "jurisdiction_x.json").write_text(json.dumps({"legislative_sessions": [
+                {"identifier": "2026", "name": "2026", "start_date": "2026-01-12", "end_date": "2026-12-31"}]}))
+            for i, b in enumerate(bills):
+                (scrape / f"bill_{i}.json").write_text(json.dumps(b))
+            for i, v in enumerate(votes):
+                (scrape / f"vote_event_{i}.json").write_text(json.dumps(v))
+            r = CliRunner().invoke(M.main, ["--state", "ga", "--openstates-data-folder", str(scrape),
+                                           "--git-repo-folder", str(self.repo), "--first-seen", NIGHTS[n]])
+            self.assertEqual(r.exit_code, 0, r.output)
+            return r.output
+
+        quiet = run(0, bill(), votes=[self.vote()])
+        self.assertNotIn("Votes set aside", quiet)
+        run(1, bill(), votes=[self.vote("HB 70", identifier="ga-9", start=self.WRONG)])  # a placeholder
+        out = run(2, bill(), bill("HB 70"), votes=[self.vote(identifier="ga-8", start=self.WRONG)])
+        self.assertIn("Votes set aside: 2 (not their bill's;", out)  # 1 filed + 1 from the placeholder
+
+    def test_right_then_wrong_then_wrong_stays_in_one_place(self):
+        # The mirror of the flip back: an earlier line stays (the bill's), so
+        # tonight's correction stays with it.
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9")])
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=37)])
+        self.night(bill("HB 1"), bill(), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=40)])
+        self.assertEqual([l["vote_event"]["counts"][0]["value"] for l in self.votes()], [36, 40])
+        self.assertEqual([json.loads(r["line"])["vote_event"]["counts"][0]["value"] for r in self.aside()], [37])
+        before = self.snapshot()
+        self.night(bill("HB 1"), bill(), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=40)])
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_version_the_placeholder_went_back_to_is_recorded_once(self):
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9", start=self.WRONG)])
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9", start=self.WRONG, yes=37)])
+        self.night(bill("HB 1"), votes=[self.vote(identifier="ga-9", start=self.WRONG)])
+        self.assertEqual(len(self.votes()), 3)
+        self.night(bill("HB 1"), bill())
+        self.assertFalse(self.log_path().exists())
+        self.assertEqual([json.loads(r["line"])["vote_event"]["counts"][0]["value"] for r in self.aside()], [36, 37])
 
     def test_a_take_over_doesnt_record_a_vote_twice(self):
         # Built by hand (no night leads here today): the vote is already recorded for

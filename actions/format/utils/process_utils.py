@@ -171,4 +171,5 @@ def process_and_save(
         "bills": bill_count,
         "events": event_count,
         "votes": vote_event_count,
+        "votes_set_aside": filed["set_aside"],
     }

@@ -157,6 +157,10 @@ def main(
     print(f"Bills saved: {counts.get('bills', 0)}")
     print(f"Vote events saved: {counts.get('votes', 0)}")
     print(f"Placeholders cleaned: {cleanup_stats['placeholders_deleted']}")
+    set_aside = counts.get("votes_set_aside", 0) + cleanup_stats.get("votes_set_aside", 0)
+    if set_aside:
+        # Tonight's votes not logged as their bill's, and lines taken out of placeholder logs.
+        print(f"Votes set aside: {set_aside} (not their bill's; .windycivi/errors/placeholder_votes_set_aside.jsonl)")
     if cleanup_stats["orphans_found"] > 0:
         print(f"⚠️  Orphaned bills found: {cleanup_stats['orphans_found']} (see report)")
     if event_stats:

@@ -131,12 +131,8 @@ def fold_into_bill(
     if aside:
         raws = A.raw_lines(ghost / VOTE_EVENT_LOG_FILE)
         assert len(raws) == len(ghost_lines)
-        # Not recorded twice: a vote tonight's filing already set aside for the bill.
-        done = A.set_aside_already(repo_root, bill)
-        A.write(repo_root, bill, "folded", [
-            (raws[at], aside[at]) for at in sorted(aside)
-            if A.identity(ghost_lines[at].get("vote_event") or {}) not in done
-        ], first_seen, ghost)
+        # Each version once: not one tonight's filing already set aside for the bill.
+        A.write_once(repo_root, bill, "folded", ghost_lines, raws, aside, first_seen, ghost)
         A.say(bill, len(aside), "folded")
 
     ghost_by_id: Dict[str, List[dict]] = {}
@@ -267,12 +263,9 @@ def cleanup_placeholders(
                 if aside:
                     raws = A.raw_lines(log)
                     assert len(raws) == len(lines)
-                    # Not recorded twice: a vote already set aside for the bill.
-                    done = A.set_aside_already(repo_root, bill_folder)
-                    A.write(repo_root, bill_folder, "took_placeholder", [
-                        (raws[at], aside[at]) for at in sorted(aside)
-                        if A.identity(lines[at].get("vote_event") or {}) not in done
-                    ], first_seen)
+                    # Each version once (a version the placeholder went back to, or one
+                    # already recorded for the bill, isn't recorded again).
+                    A.write_once(repo_root, bill_folder, "took_placeholder", lines, raws, aside, first_seen)
                     kept = [r for at, r in enumerate(raws) if at not in aside]
                     if kept:
                         log.write_bytes(b"".join(kept))

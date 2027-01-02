@@ -13,14 +13,16 @@ byte, as a string). Three routes lead there:
   (handlers/vote_event.py, file_votes). A vote already set aside for the bill (same
   dedupe_key and substance) isn't written again; a corrected version is, once.
 - "took_placeholder": a real bill arrived in a placeholder folder; its lines from
-  earlier nights are checked, and so is tonight's correction of a vote whose last
-  earlier line is set aside (on that night tonight's scrape is filed against the
-  placeholder's log, so a changed version is logged as a correction). Tonight's
+  earlier nights are checked, and so is tonight's correction of a vote whose
+  earlier lines are all set aside (on that night tonight's scrape is filed against
+  the placeholder's log, so a changed version is logged as a correction). Tonight's
   other lines were checked as they were filed.
 - "folded": a placeholder folder folded into the bill spelled differently.
 
-On every route, a vote already recorded for the bill (same dedupe_key and
-substance) isn't recorded again: the file holds each version once.
+On every route, a version already recorded for the bill (same dedupe_key and
+substance) isn't recorded again, in the same batch or a later one: the file holds
+each version once (a version the placeholder went back to is recorded the first
+time only; the log line it came from still leaves the log).
 
 Surveyed 2027-01-02 on every data repo: the rule sets aside 0 of the 98,742 votes on
 real bills and 0 of usa-119's 157 folded votes, and all 746 of IA's. Votes that
@@ -134,25 +136,27 @@ def earlier_lines_to_set_aside(
 ) -> Dict[int, dict]:
     """Which of a placeholder folder's lines aren't the bill's: index -> why. Lines
     from earlier nights (first_seen isn't this run's) that why_not sets aside, and
-    tonight's lines under an id whose last earlier line is set aside, when why_not
+    tonight's lines under an id whose earlier lines are all set aside, when why_not
     sets them aside too: tonight's scrape was filed against the placeholder's log, so
-    a changed version of such a vote was logged as its correction. When the id's
-    last earlier line stays (its vote was the bill's), tonight's correction stays
-    with it, and the log rules go on from there. Tonight's other lines are the
-    bill's own scrape, checked as they were filed. Nothing without a run stamp."""
+    a changed version of such a vote was logged as its correction. When any earlier
+    line of the id stays (its vote was the bill's), tonight's correction stays with
+    it, and the log rules go on from there: either way the vote ends up in one
+    place. Tonight's other lines are the bill's own scrape, checked as they were
+    filed. Nothing without a run stamp."""
     if not start or first_seen is None:
         return {}
     first = first_action(metadata_file)
-    aside, last_earlier = {}, {}
+    aside, earlier = {}, {}
     for at, line in enumerate(lines):
         if line.get("first_seen") != first_seen:
             why = why_not(line.get("vote_event") or {}, start, first)
             if why:
                 aside[at] = why
             if line.get("id") is not None:
-                last_earlier[line.get("id")] = at
+                earlier.setdefault(line.get("id"), []).append(at)
     for at, line in enumerate(lines):
-        if line.get("first_seen") == first_seen and last_earlier.get(line.get("id"), -1) in aside:
+        ats = earlier.get(line.get("id"))
+        if line.get("first_seen") == first_seen and ats and all(a in aside for a in ats):
             why = why_not(line.get("vote_event") or {}, start, first)
             if why:
                 aside[at] = why
@@ -210,6 +214,21 @@ def write(repo_root: Path, bill: Path, route: str, raws: Iterable[Tuple[bytes, d
         rows.append(row)
     _append(_file(repo_root), rows, "vote_event", keep_order=True)
     return len(rows)
+
+
+def write_once(repo_root: Path, bill: Path, route: str, lines: List[dict], raws: List[bytes],
+               why: Dict[int, dict], first_seen: Optional[str], source: Optional[Path] = None) -> int:
+    """Record the lines at `why`'s indexes (`lines` parsed, `raws` their bytes), in
+    order, each version once: one already recorded for the bill, or earlier in this
+    batch, is skipped. Returns how many were written."""
+    done = set_aside_already(repo_root, bill)
+    pairs = []
+    for at in sorted(why):
+        key = identity(lines[at].get("vote_event") or {})
+        if key not in done:
+            done.add(key)
+            pairs.append((raws[at], why[at]))
+    return write(repo_root, bill, route, pairs, first_seen, source)
 
 
 def say(bill: Path, count: int, route: str) -> None:
