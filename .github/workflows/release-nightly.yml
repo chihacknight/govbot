@@ -2,8 +2,34 @@ name: Govbot Nightly
 
 on:
   workflow_dispatch:
+  # A merge to main builds and publishes a new nightly only when it changes what the nightly is built from:
+  # the pull-request list below, plus the generated locale table (it is compiled into govbot, so a session
+  # merge must ship it) and VERSION. Other merges (pipeline, docs, data settings) leave the last nightly in
+  # place, and so skip Windows nightly and the end-to-end test, which run after a nightly is published.
+  # To publish one by hand, run this workflow from the Actions tab.
   push:
     branches: [ "main" ]
+    paths:
+      - ".github/workflows/release-nightly.yml"
+      - "VERSION"
+      - "actions/govbot/**"
+      - "!actions/govbot/**/*.md"
+      - "!actions/govbot/tests/**"
+      - "!actions/govbot/mocks/**"
+      - "!actions/govbot/tapes/**"
+      - "!actions/govbot/examples/**"
+      - "!actions/govbot/scripts/**"
+      - "!actions/govbot/action.yml"
+      - "!actions/govbot/justfile"
+      - "actions/mcp/**"
+      - "!actions/mcp/**/*.md"
+      - "!actions/mcp/scenarios/**"
+      - "!actions/mcp/__snapshots__/**"
+      - "!actions/mcp/scripts/**"
+      - "actions/mcp/scripts/build-bundle.sh"
+      - "scripts/windows-checkout.sh"
+      - "scripts/windows_sparse_dirs.py"
+      - "scripts/windows-vc-runtime.sh"
   # The files the CLI and the bundle are built from (as desktop-release.yml's list, plus the scripts the build runs),
   # not docs, tests or tapes.
   pull_request:
