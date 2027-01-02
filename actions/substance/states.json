@@ -964,7 +964,7 @@
   "fields": {
    "title": {
     "source": "state_title",
-    "label": "short title"
+    "label": "title"
    },
    "other_titles": {
     "source": "state_title",
@@ -1010,7 +1010,7 @@
    "title": {
     "source": "state_title",
     "label": "subject heading",
-    "note": "California's short subject heading; the long title ('An act to amend ...') is in OpenStates' extras.impact_clause, which govbot doesn't read."
+    "note": "California's short subject heading. For a bill (AB, SB), the long title ('An act to amend ...') is in OpenStates' extras.impact_clause, which govbot doesn't read; for resolutions and constitutional amendments that field is empty."
    },
    "abstracts": {
     "source": "state_summary",
@@ -1036,7 +1036,7 @@
    ]
   },
   "text_notes": {
-   "html": "The text starts with leginfo.legislature.ca.gov's page heading and menus ('Bill Text - AB-100 ... skip to content home accessibility FAQ ... Quick Search ...') before the bill's own words."
+   "html": "Every text starts with 'Bill Text - ' and the measure's number (for a bill, also its subject heading), then leginfo.legislature.ca.gov's menus ('skip to content home accessibility FAQ ... Quick Search ...') and the list of the measure's versions, before the measure's own words."
   }
  },
  "de": {
@@ -1079,7 +1079,7 @@
    "title": {
     "source": "state_summary",
     "label": "abstract",
-    "note": "Tennessee's abstract (its heading, what the bill does as introduced, amended or enacted, then the laws it amends), which OpenStates files as the title. It isn't the caption (the bill's title), which govbot doesn't collect, and it isn't the longer Bill Summary on the bill's page, which OpenStates' scraper stopped finding."
+    "note": "Tennessee's abstract (its heading, what the bill does as introduced, amended or enacted, then the laws it amends), which OpenStates files as the title. For a memorial resolution ('Memorials, Death - ...') it is only the index heading and whom or what the memorial is for. It isn't the caption (the bill's title), which govbot doesn't collect, and it isn't the Bill Summary on the bill's page (its Summary tab), which OpenStates' scraper stopped finding."
    },
    "subject": {
     "source": "state_tags",

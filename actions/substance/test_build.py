@@ -1045,7 +1045,7 @@ class BuiltRepoSettings(RepoCase):
             title="Regulate imitation meat and egg products", abstracts=[{"note": "long title", "abstract": long}],
             other_titles=[{"note": "long title", "title": long}, {"note": "long title", "title": long}], subject=["Agriculture"])
         self.assertEqual([(l["label"], l["text"]) for l in ls if l["source"] == "state_title"],
-                         [("short title", "Regulate imitation meat and egg products"), ("long title", long)])
+                         [("title", "Regulate imitation meat and egg products"), ("long title", long)])
         self.assertNotIn(long, [l["text"] for l in ls if l["source"] == "state_summary"])
 
     def test_tn_title_is_the_abstract_and_amendments_are_not_bill_text(self):
