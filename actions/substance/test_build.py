@@ -570,6 +570,20 @@ class NewRepoSettings(unittest.TestCase):
         self.assertFalse([f for f in c["flags"] if "the same text in" in f], c["flags"])
         self.assertEqual([(e["groups"], e["bills"]) for e in c["repeated_texts"]["expected"]], [(1, 5)])
 
+    def test_in_vehicle_resolutions_are_an_expected_repeat(self):
+        # as Indiana filed SJR 6 to SJR 15 in 2027: empty joint resolutions that read the same apart from their numbers
+        text = ("*SJ96%02d*\nIntroduced Version\nSENATE JOINT\nRESOLUTION No. %d\n_____\nDIGEST OF INTRODUCED RESOLUTION\n"
+                "Citations Affected: The Constitution of the State of Indiana.\nSynopsis: Vehicle joint resolution. This proposed "
+                "amendment has not been previously agreed to by a general assembly.")
+        for n in range(6, 11):
+            made_up(self.repo, "in", "2027", f"SJR{n}", versions=["Introduced Senate Resolution (S)"],
+                    texts={"Introduced Senate Resolution (S)": text % (n, n)})
+        commit_all(self.repo)
+        self.assertEqual(self.build("in").returncode, 0)
+        c = json.load(open(f"{self.out}/in.checks.json"))
+        self.assertFalse([f for f in c["flags"] if "the same text in" in f], c["flags"])
+        self.assertEqual([(e["groups"], e["bills"]) for e in c["repeated_texts"]["expected"]], [(1, 5)])
+
     def test_ga_long_title_code_titles_and_versions_sorted(self):
         ls, by = self.run_one(
             "ga", "2025_26", "HB1020", subject=["LABOR AND INDUSTRIAL RELATIONS"],
@@ -1038,6 +1052,45 @@ class BuiltRepoSettings(RepoCase):
         ls = self.sorted_lines("me", "133")
         status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
         self.assertEqual((status["fiscal_note"], status["committee_report"]), ("none_for_this_bill", "not_collected"))
+
+    def test_in_fiscal_notes_amendments_and_digest(self):
+        # labels as Indiana listed them in 2026 and 2027
+        ls = self.assert_sorted("in", "2027", versions=[("Introduced House Bill (H)", "pdf_text"), ("Engrossed Senate Bill (H)", "pdf_text")],
+            documents=[("Fiscal Note: HB1084.01.INTR.FN001", "fiscal_note"), ("Fiscal Note: SB0119.06.ENRH.FN001", "fiscal_note"),
+                       ("Floor Amendment: SB0250.04.COMH.AMH001", "amendment_text"),
+                       ("Committee Amendment: SB0221.01.INTR.AMS02", "amendment_text")],
+            abstracts=[{"note": "Digest", "abstract": "Allows individuals with a terminal illness ..."}])
+        self.assertEqual([l["label"] for l in ls if l["source"] == "state_summary"], ["digest"])
+        fiscal = next(l for l in ls if l["source"] == "fiscal_note")["state_note"]
+        self.assertIn("403", fiscal); self.assertIn("https://iga.in.gov/pdf-documents/", fiscal)
+        self.assertEqual(next(l for l in ls if l["source"] == "state_title")["label"], "short description")
+
+    def test_in_bill_without_a_listed_amendment_says_amendments_not_collected(self):
+        # OpenStates lists only the latest version's amendments (1 of 115 amended bills in 2026 had any),
+        # so "none for this bill" would be false for most amended bills
+        ls = self.assert_sorted("in", "2027", versions=[("Introduced House Bill (H)", "pdf_text")],
+                                documents=[("Fiscal Note: HB1001.01.INTR.FN001", "fiscal_note")])
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        self.assertEqual(status["amendment_text"], "not_collected")
+
+    def test_va_amendments_fiscal_statements_and_stage_summaries(self):
+        # labels as OpenStates lists Virginia's bills in va-2027 (its 2026 bills carried over, and 2027's)
+        ls = self.assert_sorted("va", "2027", versions=[
+            ("Prefiled and ordered printed; Offered 01-14-2026 26101251D", "pdf_text"),
+            ("Committee substitute printed 26107759D-H1", "pdf_text"), ("HB591E", "pdf_text")],
+            documents=[("Amendment: HB1398AHC1", "amendment_text"), ("Amendment: SB782ASC1", "amendment_text"),
+                       ("Fiscal Impact Statement: SB860F160", "fiscal_note")],
+            abstracts=[{"note": "SUMMARY AS INTRODUCED", "abstract": "Transportation network companies; ..."},
+                       {"note": "SUMMARY AS PASSED HOUSE", "abstract": "Motor vehicle sales and use tax; exemption. ..."}])
+        self.assertEqual([l["label"] for l in ls if l["source"] == "state_summary"], ["SUMMARY AS INTRODUCED", "SUMMARY AS PASSED HOUSE"])
+        self.assertEqual(next(l for l in ls if l["source"] == "state_title")["label"], "catchline")
+
+    def test_va_bill_without_a_listed_fiscal_statement_is_not_collected(self):
+        # OpenStates lists statements for only a few bills: a bill without one isn't "none for this bill"
+        self.one_bill("va", "2027", versions=["HB1195"])
+        commit_all(self.repo)
+        fn = [l for l in self.sorted_lines("va", "2027") if l["source"] == "fiscal_note"]
+        self.assertEqual([l["status"] for l in fn], ["not_collected"])
 
     def test_nv_long_title_amendments_and_work_sessions(self):
         ls = self.assert_sorted("nv", "84", versions=[
