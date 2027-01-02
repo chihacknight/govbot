@@ -4,7 +4,7 @@ were checked on, and a repo holding several sessions (sessions.py). Made-up repo
 
     cd actions/substance && python3 test_build.py      (needs jsonschema)
 """
-import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
+import csv, hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -509,6 +509,15 @@ def builder():
 
 OR_SUMMARY = ("measure summary (not the plain-language Digest, which is a separate line when collected; the text keeps "
               "Oregon's HTML tags: words inside [<i>...</i>] are deleted, words inside <b>...</b> are new)")
+
+
+class SourceMapShape(unittest.TestCase):
+    def test_every_row_has_the_header_s_columns(self):
+        # an unquoted comma in a cell shifts the row's later columns (the builder reads them by name)
+        with open(f"{HERE}/source_map.csv", encoding="utf-8", newline="") as f:
+            rows = list(csv.reader(f))
+        bad = [r[:2] for r in rows[1:] if r and len(r) != len(rows[0])]
+        self.assertEqual(bad, [])
 
 
 class NewRepoSettings(unittest.TestCase):
@@ -1103,6 +1112,73 @@ class BuiltRepoSettings(RepoCase):
         # no citations: OpenStates leaves out enacted sections, so that's not "none for this bill"
         cites = next(l for l in ls if l["source"] == "state_statutes")
         self.assertEqual((cites["status"], cites["where_to_get_it"].split(";")[0]), ("not_collected", "bill JSON sectionAffectedList[].secNo"))
+
+
+    def test_wi_amendments_are_not_bill_text_and_documents_are_sorted(self):
+        ls = self.assert_sorted("wi", "2025", versions=[
+            ("Bill Text", "pdf_text"), ("Text as Enrolled", "pdf_text"), ("Enrolled Joint Resolution", "pdf_text"),
+            ("Senate Amendment 1", "amendment_text"), ("Assembly Substitute Amendment 1", "amendment_text")],
+            documents=[("AB464: Fiscal Estimate From DOR", "fiscal_note"),
+                       ("ASA1-AB204: Fiscal Estimate From DOR (Supplemental)", "fiscal_note"),
+                       ("AB499: Health Insurance Mandate Report", "fiscal_note"),
+                       ("AB1213 ROCP for Committee on Agriculture", "committee_report"),
+                       ("SB69: Report of the Joint Survey Committee on Tax Exemptions", "committee_report"),
+                       ("LC Amendment Memo", "amendment_summary"),
+                       ("LC Bill Hearing Materials", None), ("Amendment Histories", None),
+                       ("Wisconsin Ethics Commission information", None), ("2025 Senate Bill 1146", None),
+                       ("2025 Wisconsin Act 33: LC Act Memo", "state_summary")])
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        # hearing materials may hold the authors' testimony among others': not collected, never "none"
+        self.assertEqual(status["sponsor_statement"], "not_collected")
+
+    def test_wi_and_ny_site_menus_are_named_on_the_text(self):
+        for st, sess, url, fname, words in [
+                ("wi", "2025", "https://docs.legis.wisconsin.gov/2025/related/proposals/ab100", "bill_content_Bill_Text.html",
+                 "Wisconsin Legislature: AB100: Bill Text Skip navigation Home Documents ... Menu»2025»Related Documents»Proposal Text»"
+                 "AB100: Bill Text Up Up 2025 - 2026 LEGISLATURE " + "words. " * 20 + "Citations Administrative Code Index Reference lines Clear highlighting"),
+                ("ny", "2025-2026", "https://assembly.state.ny.us/leg/?default_fld=&bn=A00100&Text=Y", "bill_content_Bill_Text.html",
+                 "Bill Search and Legislative Information | New York State Assembly Skip to main content ... A00100 Summary:BILL NOA00100 ... "
+                 "A00100 Text: STATE OF NEW YORK " + "words. " * 20 + "Go to top Sitemap Request Information Directions and Maps")]:
+            with self.subTest(st=st):
+                d = self.one_bill(st, sess)
+                self.saved_version(d, url, "Bill Text", "text/html", fname, "<html><body><p>text</p></body></html>", words)
+                commit_all(self.repo)
+                text = [l for l in self.sorted_lines(st, sess) if l["source"] == "state_text"]
+                self.assertEqual([l["status"] for l in text], ["have"])
+                self.assertIn("page_text_mixed_in", {c["code"] for c in text[0]["caveats"]})
+                self.assertIn("heading and menu", text[0]["state_note"])
+
+    def test_nc_adopted_amendments_are_not_bill_text(self):
+        ls = self.assert_sorted("nc", "2025", versions=[
+            ("Filed", "pdf_text"), ("Edition 2", "pdf_text"), ("Ratified", "pdf_text"), ("SL 2025-29", "pdf_text"),
+            ("Adopted", "pdf_text"), ("Adopted Amendment A1", "amendment_text"), ("Adopted Amendment A2: ACE-7-V-4", "amendment_text")],
+            documents=[("Amend Tabled A10 Amendment", None), ("Edition 2 Fiscal Note", None),
+                       ("Conf Com Reported Conference Report", "committee_report")])
+        status = {l["source"]: l["status"] for l in ls if l["id"].endswith(":status")}
+        # fiscal notes aren't read yet: not collected, not "none"
+        self.assertEqual(status.get("fiscal_note"), "not_collected")
+
+    def test_nc_and_wi_a_bill_with_no_amendment_line_isnt_none(self):
+        # only some amendments are collected (NC: adopted ones; WI: OpenStates misses some offered), so no "none"
+        for st, first in (("nc", "Filed"), ("wi", "Bill Text")):
+            with self.subTest(st=st):
+                self.one_bill(st, "2025", versions=[first])
+                commit_all(self.repo)
+                am = [l["status"] for l in self.sorted_lines(st, "2025") if l["source"] == "amendment_text"]
+                self.assertEqual(am, ["not_collected"])
+                # a bill no conference committee reported on has no conference report (NC); WI's committee records
+                cr = [l["status"] for l in self.sorted_lines(st, "2025") if l["source"] == "committee_report"]
+                self.assertEqual(cr, ["none_for_this_bill"])
+
+    def test_ny_text_not_available_page_is_a_placeholder(self):
+        d = self.one_bill("ny", "2025-2026")
+        self.saved_version(d, "https://assembly.state.ny.us/leg/?default_fld=&bn=A03002&Text=Y", "Bill Text", "text/html",
+                           "bill_content_Bill_Text.html", "<html><body><p>text</p></body></html>",
+                           "Bill Search and Legislative Information | New York State Assembly ... State Debt Budget.Go to top"
+                           "A03002 Text:Text not availableGo to top Sitemap Request Information Directions and Maps")
+        commit_all(self.repo)
+        text = [l for l in self.sorted_lines("ny", "2025-2026") if l["source"] == "state_text"]
+        self.assertEqual([(l["status"], [c["code"] for c in l["caveats"]]) for l in text], [("tried_failed", ["placeholder_only"])])
 
 
 if __name__ == "__main__":
