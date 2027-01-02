@@ -150,7 +150,7 @@ expect "47 h: the notice counts from the first auto-save" "$(has "$OUT" "::notic
 expect "47 h: summary says when it goes red" "$(has "$GS" "red after 48 h")" yes
 run "" NOW_EPOCH=$((T0 + 49 * H))
 expect "49 h: red, nothing loaded" "$RC $GO" "1 data-is-new=false"
-expect "49 h: the error" "$(has "$OUT" "::error title=First load waiting::First load waiting more than 48 h for a complete scrape; the last complete-scrape marker is missing. Start a scrape by hand. (auto-save ${LA:0:7}, waiting 49 h)")" yes
+expect "49 h: the error" "$(has "$OUT" "::error title=First load waiting::First load waiting more than 48 h for a complete scrape (auto-save ${LA:0:7}, waiting 49 h). Nothing loaded: check the scraper repo's runs; start one if none is running.")" yes
 expect "49 h: nothing marked processed" "$(has "$GE" "SCRAPER_DATA_SHA=")" no
 expect "49 h: summary" "$(has "$GS" "First load waiting more than 48 h")" yes
 run "" NOW_EPOCH=$((T0 + 49 * H)) FORCE_UPDATE=true
@@ -180,6 +180,11 @@ git clone -q --depth 2 "file://$S" "$TMP/scenC-clone" 2>/dev/null; S="$TMP/scenC
 expect "the clone is shallow" "$(git -C "$S" rev-parse --is-shallow-repository)" true
 run ""
 expect "red: waiting 49 h, seen only after the fetch" "$RC $GO $(has "$OUT" "Fetching the last 50 h") $(has "$OUT" "waiting 49 h")" "1 data-is-new=false yes yes"
+
+echo "the shallow edge, but the fetch fails (no remote): measures what it has, and says it may be under-counted"
+rm -rf "$S"; git clone -q --depth 2 "file://$TMP/scenC" "$S" 2>/dev/null; git -C "$S" remote set-url origin "file://$TMP/nowhere"
+run ""
+expect "held (sees 3 h), with the warning" "$RC $GO $(has "$OUT" "waiting 3 h") $(has "$OUT" "⚠️ Couldn't fetch older scraper history")" "0 data-is-new=false yes yes"
 
 echo "N1: a final commit that changes nothing in _data still says Scrape-Complete: yes"
 S="$TMP/scenD"; newrepo "$S"

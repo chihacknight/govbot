@@ -18,8 +18,9 @@
 # - The hold lasts at most HOLD_HOURS (48: the longest scrape timeout is Ida's 42 h), counted from the oldest of
 #   the incomplete _data commits since the last complete one. After that the run goes RED and loads nothing: the
 #   scrape ended without its final commit (it failed or timed out after its auto-saves), or every night since the
-#   last complete one was refused, and someone has to start a scrape by hand. Red shows in the auditor and in
-#   Needs-you; a green hold doesn't.
+#   last complete one was refused. The wait adds up across scrape runs, so a retry still running can be past 48 h
+#   too: the message says to check the scraper repo's runs. The red is a failed format run in Actions; the
+#   auditor doesn't see it yet (it files a never-formatted repo as "no record"; Jurisdictions' auditor PR).
 # - A later load that isn't complete goes ahead (the repo already has data; a partial night adds to it) but says
 #   so: a warning, a summary line, and SCRAPE_KIND=partial, which commit_and_push.sh writes to
 #   .windycivi/last-processed-scrape.json.
@@ -74,8 +75,11 @@ LAST_PROCESSED_SHA=$(marker_sha "$MARKER_FILE")
 # - A commit at the clone's shallow edge shows in `git log -- _data` whether it touched _data or not, so it is no
 #   proof of a complete scrape: an incomplete one there still counts, a "complete" one ends the look unproved.
 # - If the look ends at the edge within HOLD_HOURS (--depth 20 is ~10 h of 30-minute auto-saves), fetch the last
-#   HOLD_HOURS + 2 h and look again, once. Without a remote (tests, the replay) it measures what it has, which is
-#   never longer than the real wait.
+#   HOLD_HOURS + 2 h and look again, once. If that fetch fails (and always without a remote: tests, the replay) it
+#   measures what the clone holds, which can under-count the wait; a failed fetch says so.
+# - Each commit is judged by scrape_complete alone, not by scrape_complete_data's later-commit "yes". Today that
+#   changes nothing (no trailers yet). Once trailers exist, a complete scrape whose final commit changed nothing in
+#   _data doesn't end the run of incomplete commits here, so the wait can be overstated, and go red early.
 waiting_since() {
   local c pass edge shallow
   for pass in 1 2; do
@@ -93,7 +97,10 @@ waiting_since() {
       return 0
     fi
     echo "🔍 Fetching the last $(( HOLD_HOURS + 2 )) h of scraper history, to see how long the first load has waited"
-    git -C "$SCRAPER_DIR" fetch -q --shallow-since="$(( HOLD_HOURS + 2 )) hours ago" origin 2>/dev/null || return 0
+    if ! git -C "$SCRAPER_DIR" fetch -q --shallow-since="$(( HOLD_HOURS + 2 )) hours ago" origin 2>/dev/null; then
+      echo "⚠️ Couldn't fetch older scraper history: the wait below counts only what the clone holds, and may be under-counted"
+      return 0
+    fi
   done
 }
 
@@ -107,8 +114,8 @@ if [ "$SCRAPE_KIND" = partial ] && [ -z "$LAST_PROCESSED_SHA" ]; then
     summary "## 📊 Format Summary for ${STATE}"
     summary ""
     if [ "$AGE_S" -ge $(( HOLD_HOURS * 3600 )) ]; then
-      echo "::error title=First load waiting::First load waiting more than ${HOLD_HOURS} h for a complete scrape; the last complete-scrape marker is missing. Start a scrape by hand. (${WHAT}, waiting ${AGE})"
-      summary "❌ **First load waiting more than ${HOLD_HOURS} h** for a complete scrape (\`${WHAT}\`, waiting ${AGE}). Nothing loaded. Start a scrape by hand."
+      echo "::error title=First load waiting::First load waiting more than ${HOLD_HOURS} h for a complete scrape (${WHAT}, waiting ${AGE}). Nothing loaded: check the scraper repo's runs; start one if none is running."
+      summary "❌ **First load waiting more than ${HOLD_HOURS} h** for a complete scrape (\`${WHAT}\`, waiting ${AGE}). Nothing loaded: check the scraper repo's runs; start one if none is running."
       out "data-is-new=false"
       exit 1
     fi
