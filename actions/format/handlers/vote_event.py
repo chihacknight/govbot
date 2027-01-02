@@ -86,6 +86,7 @@ def file_votes(
     pending_votes: dict[Path, list],
     STATE_ABBR: str,
     findings: Optional[list] = None,
+    relabelled: Optional[dict] = None,
 ) -> dict[str, int]:
     """Write each bill's votes (bill folder -> every line tonight's scrape holds
     for it) with append_votes, once per bill.
@@ -121,7 +122,7 @@ def file_votes(
                 identifier = lines[0].get("bill_id") or bill_dir.name
                 with open(placeholder_file, "w", encoding="utf-8") as f:
                     json.dump({"identifier": identifier, "placeholder": True}, f, indent=2)
-        append_votes(bill_dir, lines, STATE_ABBR, findings=findings)
+        append_votes(bill_dir, lines, STATE_ABBR, findings=findings, relabelled=relabelled)
 
     if stats["matched_ignoring_case"]:
         print(

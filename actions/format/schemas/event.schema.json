@@ -1,0 +1,89 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/chihacknight/govbot/actions/format/schemas/event.schema.json",
+  "title": "Event",
+  "description": "One event (a committee hearing, etc.): sessions/{session_id}/events/{timestamp}_{name}_{hash}.json. OpenStates' scraped event as the scraper wrote it, without _id and scraped_at (main.sh strips them). Saved under the session of the first bill in its agenda that the repo holds. Written from usa-119's 766 events (2027-01-01); fields OpenStates adds later are allowed.",
+  "type": "object",
+  "required": ["name", "start_date", "agenda"],
+  "properties": {
+    "name": {"type": "string", "description": "The event's name, e.g. 'Subcommittee Hearings Held - HR 4219 - Water, Wildlife and Fisheries Subcommittee'. Its first 40 characters (as a slug) and a hash of it name the file."},
+    "all_day": {"type": "boolean"},
+    "start_date": {"type": "string", "description": "ISO 8601, as the source gives it (usa: the day at 04:00 or 05:00 UTC, i.e. midnight Eastern; no time of day). Names the file."},
+    "end_date": {"type": "string", "description": "ISO 8601, or empty."},
+    "status": {"type": "string", "description": "OpenStates' status: confirmed, tentative, cancelled or passed."},
+    "classification": {"type": "string"},
+    "description": {"type": "string"},
+    "upstream_id": {"type": "string"},
+    "location": {
+      "type": "object",
+      "properties": {
+        "name": {"type": "string"},
+        "note": {"type": "string"},
+        "coordinates": {"type": ["object", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "media": {"type": "array"},
+    "documents": {"type": "array"},
+    "links": {"type": "array"},
+    "participants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "entity_type"],
+        "properties": {
+          "name": {"type": "string"},
+          "entity_type": {"type": "string", "description": "organization or person."},
+          "note": {"type": "string"},
+          "organization_id": {"type": "string", "description": "OpenStates' pseudo id, e.g. '~{\"name\": \"Indian Affairs Committee\"}'."}
+        },
+        "additionalProperties": true
+      }
+    },
+    "agenda": {
+      "type": "array",
+      "description": "The items on the event's agenda. The bills it takes up are in related_entities.",
+      "items": {
+        "type": "object",
+        "required": ["related_entities"],
+        "properties": {
+          "description": {"type": "string"},
+          "classification": {"type": "array"},
+          "related_entities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "entity_type"],
+              "properties": {
+                "name": {"type": "string", "description": "As the source writes it, e.g. 'S 3706'. For a bill, with the spaces removed it is the bill's folder name (bills/S3706): that is how format finds the bill."},
+                "entity_type": {"type": "string", "description": "bill, organization, person, vote_event, ..."},
+                "note": {"type": "string", "description": "e.g. 'consideration'."},
+                "bill_id": {"type": "string", "description": "OpenStates' pseudo id for a bill, e.g. '~{\"identifier\": \"S 3706\"}'. Not a folder name."}
+              },
+              "additionalProperties": true
+            }
+          },
+          "subjects": {"type": "array"},
+          "media": {"type": "array"},
+          "notes": {"type": "array"},
+          "order": {"type": "integer"},
+          "extras": {"type": "object"}
+        },
+        "additionalProperties": true
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["url"],
+        "properties": {"url": {"type": "string"}, "note": {"type": "string"}},
+        "additionalProperties": true
+      }
+    },
+    "extras": {"type": "object"},
+    "jurisdiction": {"type": "object"}
+  },
+  "not": {"anyOf": [{"required": ["_id"]}, {"required": ["scraped_at"]}]},
+  "additionalProperties": true
+}

@@ -1,3 +1,10 @@
-# 🏛️ Guam (38th) Open States Scraper
+# 🏛️ Guam (38th) Open States Scraper (Paused)
 
-Runs the official openstates docker container to scrape data for legislation and push on a nightly basis.
+Scheduled scraping is paused — Guam (38th) is currently out of session.
+
+The workflow can still be triggered manually via workflow_dispatch when needed.
+
+It has no schedule because its session in
+[`jurisdictions.yml`](https://github.com/chihacknight/govbot/blob/main/actions/pipeline-manager/jurisdictions.yml)
+says `schedule: manual`. Give the session a schedule there and re-run `jurisdictions.py` to
+turn scheduled scraping back on.

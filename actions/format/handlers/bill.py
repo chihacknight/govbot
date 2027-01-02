@@ -32,6 +32,27 @@ CONTENT_FIELDS = ("title", "other_titles", "subject", "abstracts", "citations", 
 # Compared without regard to order: Congress's scraper returns a bill's other titles in a different order every
 # night (about 1,850 usa-119 bills), with the same titles. Versions and documents keep their order.
 UNORDERED_FIELDS = ("other_titles",)
+# Jurisdictions whose other_titles format sorts, by (title, note), so metadata.json stops being rewritten in a
+# new order every night. The key is the jurisdiction, so every session is covered (usa-119 and usa-120,
+# ca-20252026 and ca-20272028). Add one only when its order means nothing: usa's and ca's scrapers build the list
+# from a set(), so the order is random and every note is empty (survey 2027-01-01: usa-119 reordered about
+# 1,800 bills a night, ca-20252026 about 280 a scrape). Never add "oh": its other_titles are one long title per
+# version, in version order, and the position is the only link to the version. Substance's line ids
+# (state_title:other_titles:<i>) follow this order from the bill's next substance rebuild on, so sorted lists
+# also keep those ids steady; until then a bill's other_titles:<i> can name a different title than metadata.json's.
+SORTED_OTHER_TITLES = frozenset({"usa", "ca"})
+
+
+def sort_other_titles(state_abbr: str, data: dict[str, Any]) -> None:
+    """Sort data's other_titles in place when state_abbr is in SORTED_OTHER_TITLES."""
+    titles = data.get("other_titles")
+    if state_abbr.lower() not in SORTED_OTHER_TITLES or not isinstance(titles, list):
+        return
+    data["other_titles"] = sorted(
+        titles,
+        key=lambda t: (str(t.get("title") or ""), str(t.get("note") or ""), json.dumps(t, sort_keys=True))
+        if isinstance(t, dict) else ("", "", json.dumps(t, sort_keys=True)),
+    )
 
 
 def content_digest(metadata: dict[str, Any]) -> dict[str, str]:
@@ -111,6 +132,24 @@ def _record_new_bill_seen(latest_timestamps: LatestTimestamps) -> None:
     bucket[today] = bucket.get(today, 0) + 1
 
 
+def scrape_action_keys(
+    STATE_ABBR: str, files: list[tuple[str, dict[str, Any]]], DATA_PROCESSED_FOLDER: Path
+) -> dict[str, set]:
+    """{bill folder: raw_action_key()s of all its files in the scrape}, for the bills with
+    more than one file (leftovers of a failed scrape, scrape.sh). Their folder is found the
+    way handle_bill finds it. A file with no session is skipped, as process_and_save skips it."""
+    keys: dict[str, set] = {}
+    count: dict[str, int] = {}
+    for filename, data in files:
+        if ("bill_" not in filename or not isinstance(data, dict) or not data.get("identifier")
+                or not data.get("legislative_session")):
+            continue
+        folder = str(build_bill_path(DATA_PROCESSED_FOLDER, STATE_ABBR, data["legislative_session"], data["identifier"]))
+        count[folder] = count.get(folder, 0) + 1
+        keys.setdefault(folder, set()).update(raw_action_key(a) for a in data.get("actions") or [])
+    return {folder: k for folder, k in keys.items() if count[folder] > 1}
+
+
 def handle_bill(
     STATE_ABBR: str,
     data: dict[str, Any],
@@ -182,6 +221,7 @@ def handle_bill(
             [action_line(a, bill_identifier, sources, session_id, first_seen) for a in actions],
             rewordings=rewordings,
             added=added,
+            tonight=guards.scrape_actions.get(str(save_path)) if guards is not None else None,
         )
 
         # Merge actions: preserve existing _processing fields, add new actions
@@ -244,6 +284,7 @@ def handle_bill(
             logged = append_actions(
                 save_path,
                 [action_line(a, bill_identifier, sources, session_id, first_seen) for a in actions],
+                tonight=guards.scrape_actions.get(str(save_path)) if guards is not None else None,
             )
 
             # Add processing timestamps to all actions
@@ -265,6 +306,9 @@ def handle_bill(
     # Save bill metadata with _processing fields. Every bill is rewritten every
     # night, so only write when something changed: an unchanged night leaves
     # the file untouched.
+    # Sorted here, just before writing, so a list the guard kept from metadata.json (tonight's scrape had
+    # none: usa HR1008) is sorted too. Nothing above reads the order (content_digest ignores it).
+    sort_other_titles(STATE_ABBR, data)
     metadata_file = save_path / "metadata.json"
     text = json.dumps(data, indent=2)
     if not metadata_file.exists() or metadata_file.read_text(encoding="utf-8") != text:

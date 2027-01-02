@@ -73,7 +73,7 @@ run logs to Grafana Cloud Loki — never the same run twice — in three modules
 
 - **[log_harvester.py](log_harvester.py)** — all GitHub-logs REST knowledge, the
   logs counterpart to the poller. For each repo it lists recent runs, ships only
-  those newer than the per-(repo, workflow) watermark, and for every new _completed_
+  those newer than the per-(repo, workflow) watermark or still waiting below it, and for every new _completed_
   run downloads the log archive, unpacks the top-level per-job logs, parses the
   RFC 3339 timestamp GitHub prefixes on every line, drops known-noise lines
   (`##[group]`/`##[endgroup]`, blanks), and applies the **volume policy**: full logs
@@ -88,14 +88,16 @@ run logs to Grafana Cloud Loki — never the same run twice — in three modules
   window ships nothing. Persisted between hourly sweeps by the Actions cache; a lost
   cache reads as empty and the harvester falls back to a bounded **one-day
   look-back**, recovering the last day rather than re-shipping a repo's whole
-  history. The look-back bounds _every_ sweep (not just a cold start), and the run
-  listing pages just far enough to cover it, so selection never wants a run the
-  listing didn't fetch. The flip side, by policy: a run created more than a day
-  before the sweep is outside the shipping contract even with a healthy watermark —
-  a collector outage longer than a day loses the overflow, the same budget trade as
-  the cold-start rule. The watermark advances only across contiguous shipped runs —
-  an in-progress run, one whose archive fetch failed, or a label the shipper would
-  reject halts advancement so it is retried next sweep, never stepped over.
+  history. The look-back bounds _every_ sweep (not just a cold start) and goes by when a
+  run **finished**, so a run that takes a day or two still ships. Two limits, by policy: a
+  collector outage longer than a day loses the overflow, and a run that isn't sent within
+  72 hours of being created never ships (the job prints a note). The listing pages just far enough to cover
+  those 72 hours, so selection never wants a run the listing didn't fetch.
+
+  A run that was seen but couldn't ship yet (still in progress, put off by the request
+  budget, or its download failed) doesn't hold up the runs after it. It is kept as
+  `"<key>#<run id>"` → its creation time until it ships, and no run ships twice. Only age
+  ends the wait: a run that GitHub leaves out of one listing stays waiting.
 - **[logs_shipper.py](logs_shipper.py)** + **[logs_push.py](logs_push.py)** — a pure
   encoder from labeled batches to the Loki push payload (reusing http_util's
   retry/backoff POST). Stream labels are capped at `org`/`state`/`workflow`/`outcome`;
@@ -131,15 +133,15 @@ the offsets are assigned in event-time order within each stream.
 - **GitHub API**: only single-page queries (`per_page` ≤ 3) — 2 per workflow (recent
   runs, latest success) + 1 per repo for the data-path commit, plus the logs leg's
   1 run-listing request per repo (one listing covers all its workflows; it pages up to 4
-  only when a page is full and still inside the 24 h window) and 1 archive download per
+  only when a page is full and doesn't reach back 72 hours, 2 repos today) and 1 archive download per
   _new_ run, since the watermark skips everything already shipped. GitHub starts the hourly
   logs job only 3 to 5 times a day, so a busy sweep covers 6 hours or more and downloads up
   to ~200 archives.
 
-  A sweep that spends its 300 requests leaves the rest for the next one. Archives go oldest
-  run first across the fleet, so what waits is the newest runs. That is a note in the job
+  A sweep that spends its 300 requests leaves the rest for the next one. Archives go in
+  the order the runs finished, so what waits is the newest. That is a note in the job
   summary, and the job stays green. It turns into an error, and a red job, once a waiting run
-  is over 12 hours old, because the next sweep can be 11 hours away and the window is 24.
+  finished over 12 hours ago, because the next sweep can be 11 hours away and the window is 24.
 
   A session pair can be in `jurisdictions.yml` before its repos exist. A 404 on a repo that
   never shipped logs is printed as "not created yet" and is not an error. A repo that shipped
@@ -660,8 +662,8 @@ un-encodable batch skipped); the watermark store (missing/empty file reads as `{
 writes round-trip); the harvester (archive unpack ignoring step folders, the RFC 3339
 line-timestamp parse including a fractional part, `##[group]`/`##[endgroup]` noise
 dropped, the volume policy — full logs for a failure, a 100-line tail for a success —
-the per-repo/workflow watermark advancing only across contiguous shipped runs so an
-in-progress run or a failed archive fetch is retried not skipped, the cold-start 24 h
+the per-repo/workflow watermark remembering a run it passes while still in progress, a
+failed archive fetch retried not skipped, the cold-start 24 h
 look-back, and per-repo error isolation); the Loki push wire format (URL, POST, Basic
 auth, `application/json`, missing-env guard) with a fake `urlopen`; the CLI's
 end-to-end idempotency (a re-run of the same window ships nothing) and recovery (a
@@ -671,7 +673,7 @@ nonzero but holds only its own watermark — the rest ship, save, and only the f
 one re-ships next sweep); `collect --logs-only`'s exit contract (harvest errors exit
 1; a malformed config is a clean CLI error); a corrupt watermark file reading as
 empty (bounded re-ship, never an hourly-recurring crash); run-listing pagination
-(stops at the look-back boundary anchored to the harvest `now`, short pages, the
+(stops at the 72-hour boundary anchored to the harvest `now`, short pages, the
 page cap, and unparseable timestamps never faking oldness); the log-fixture
 jurisdictions validating against `fleet-record.schema.json`; job identity and the
 original `event_time` pinned in structured metadata while entries carry

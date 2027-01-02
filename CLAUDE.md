@@ -191,7 +191,10 @@ Each bill folder holds `metadata.json` plus two append-only JSON Lines logs, wri
 `vote_event_logs.jsonl` (every roll call). Their purpose is "what's new since yesterday":
 the nightly scrape is the whole dataset, and each new entry is appended once, stamped with
 `first_seen` = the raw scrape's **commit time** (not the formatter's run time), so `git diff`
-of a night is exactly the new lines. Lines are never edited or reordered. A vote whose
+of a night is exactly the new lines. Lines are never edited or reordered.
+Exception: vote logs only. The one-time relabel tool (actions/format/relabel_vote_keys.py) may rewrite a
+repo's vote_event_logs.jsonl in one commit per repo, listed in .windycivi/relabels/; line order and
+first_seen stay unchanged, and only dedupe_key and id change. A vote whose
 substance changes later is appended again under the same `id`, so the last line always matches
 the latest scrape: each bill's votes are checked once per scrape, nothing is logged for a vote
 whose last line is in tonight's scrape (some scrapes hold two versions of one vote, which
@@ -202,7 +205,10 @@ OpenStates fixes it; details in Tamara's private notes). An action the scraper r
 "(H) 1st Reading") is appended under the paired action's `id` when the previous scrape
 (`metadata.json`) and tonight's have the same count on that date + chamber with unchanged
 actions in the same order (`find_rewordings`). Readers take the last line per `id`; an action
-keeps its first line's `first_seen`, a vote its correction's. A vote is also one vote with an
+keeps its first line's `first_seen`, a vote its correction's. A wording the source goes back to
+(A, B, A) is appended again under the same `id` when no file of the bill in tonight's scrape has
+the id's last wording; that line's `first_seen` is the night it came back, and it must not be
+removed as a duplicate. A vote is also one vote with an
 earlier line under another id when both carry the same `dedupe_key` (not CA's, a list
 position), or the same identifier, day and motion; different keys of one form (same website,
 or neither a URL) are two votes even under one id; a key that changed form (NC `[H]-285` to a
@@ -246,7 +252,9 @@ the first. Tests: `cd actions/format && python3 test_log_jsonl.py && python3 tes
 
 **Data repo layouts (originals).** A repo is in one of two layouts, and `.windycivi/layout` says which.
 Without that file it is the old layout (the govbot-history repos): each bill's `files/` folder (the documents as
-the state sent them, and their `*_extracted.txt`) is on `main`, under the bill. A fresh repo has the file,
+the state sent them, and their `*_extracted.txt`) is on `main`, under the bill. Extract's action refuses a
+repo with no marker: the old layout was retired on 2027-01-01, when every live data repo had the marker.
+A fresh repo has the file,
 containing `two_branch`: `main` holds the data and each bill's `substance.jsonl` and never an original,
 and the originals sit in `refs/govbot/files` at the same paths (`.../bills/<bill>/files/...`). That ref
 isn't a branch, so no clone or checkout downloads it. It is only ever added to, never merged into `main`,
@@ -1513,7 +1521,7 @@ just mocks wy il     # Update mock data for testing
 
 `govbot query bill --jurisdiction il --identifier "HB 304" [--session S]` (`src/query/bill.rs`, shape in `schemas/govbot.query.bill.schema.json`) prints one bill in full for the Desktop Explorer's bill panel: its `metadata.json` fields (links kept only if http(s) in any link key: `url`, `href`, `link`, `*_url` ...; a link-only entry with none left is dropped; versions, documents, sources, sponsorships, actions oldest first without the scraper's bookkeeping) plus `folder` and `citation`, and `votes` (roll calls oldest first, with counts, member votes and a citation to the jsonl line). It reads one folder (`scan::find_bill_folder`: the identifier with spaces removed; on a case-insensitive disk it re-reads under the identifier's own spelling), falling back to a scan only when no folder matches; the same number in several sessions is an error asking for `--session`. **AI summaries** (`src/summary.rs`): `govbot summarize` writes `<tags-dir>/country:us/state:<x>/sessions/<session>/summaries/summaries.json` (workspace, never a data repo; a map from bill folder name to headline, summary, source `text`|`abstract`, model, prompt_version, text_hash, chars_read, truncated, generated_at). `query bill` adds a `summary` object and `query bills` rows an `ai_summary` object built by `SummaryEntry::view`, which always carries the label "AI summary", `generated_by: "AI"`, `based_on` and a disclaimer; a damaged file gives `summary_error` (bill) or a caveat (bills), never a failure. Every surface (Desktop panel, MCP, anything new) shows it labelled and never as the bill's own text or abstract. **`govbot summarize`** (`src/summarize.rs`; flags `--jurisdiction --session --bill --tag --limit --all --force --dry-run --backend --max-chars --govbot-dir --tags-dir`) is the writer: it picks bills (`--bill`/`--tag`/`--limit`/`--all`, one of them required), reads `bill_content_*_extracted.txt` (newest by name) else the official abstract else nothing (a `no_text` entry, remembered), builds one prompt held to 17,000 characters in total (the bill gets what instructions and notes leave, at least 1,500; gemma3:4b answers nothing past ~21,000), reads the model's JSON back and drops it unless both fields are present and short and every number in it is in the source text, and skips a bill whose entry already has this `prompt_version` (bump `PROMPT_VERSION` when the prompt changes), model and `text_hash`. Models sit behind the `Backend` trait; only `FakeBackend` (`--backend fake`, first sentence of the text) exists, so the real runtime (Ollama, then embedded llama.cpp) is still to build.
 
-**Windows install:** the nightly Windows asset is `govbot-windows-x86_64.zip`: `govbot.exe` plus the Visual C++ runtime DLLs it needs, shipped next to it (Microsoft's redistributable files, app-local; ONNX Runtime has no static-runtime build). `DirectML.dll` (also an ONNX Runtime import) is not shipped: every Windows 10/11 desktop has it, and Server Core, which lacks it, isn't a target. `scripts/windows-vc-runtime.sh` copies them and checks with `dumpbin` that nothing else is needed; the Desktop installer ships them too (`tauri.windows.conf.json`). `install-nightly.ps1` and `govbot update` (`src/self_update.rs`) unpack the zip, check the new govbot starts, then swap each file in. **The Windows check:** `.github/workflows/windows.yml` runs on every PR that touches the CLI, MCP server, Desktop, install scripts or its own files, on `windows-latest`. Its four jobs are named `Windows: ...` (CLI tests plus a govbot.exe smoke test that clones a small state through the `:` to `_` mapping and queries it; MCP server tests; Desktop build, tests, installer and the Visual C++ runtime check; install and update). A Windows change is verified only when those are green.
+**Windows install:** the nightly Windows asset is `govbot-windows-x86_64.zip`: `govbot.exe` plus the Visual C++ runtime DLLs it needs, shipped next to it (Microsoft's redistributable files, app-local; ONNX Runtime has no static-runtime build). `DirectML.dll` (also an ONNX Runtime import) is not shipped: every Windows 10/11 desktop has it, and Server Core, which lacks it, isn't a target. `scripts/windows-vc-runtime.sh` copies them and checks with `dumpbin` that nothing else is needed; the Desktop installer ships them too (`tauri.windows.conf.json`). `install-nightly.ps1` and `govbot update` (`src/self_update.rs`) unpack the zip, check the new govbot starts, then swap each file in. **The Windows check:** `.github/workflows/windows.yml` runs on every PR that touches the CLI, MCP server, Desktop, install scripts or its own files (not docs, screenshots or the generated locale table), on `windows-latest`. Its four jobs are named `Windows: ...` (CLI tests plus a govbot.exe smoke test that clones a small state through the `:` to `_` mapping and queries it; MCP server tests; Desktop build, tests, installer and the Visual C++ runtime check; install and update). A Windows change is verified only when those are green.
 
 ## When in Doubt
 

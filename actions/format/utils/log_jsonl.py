@@ -8,6 +8,12 @@ never edited, reordered or removed. So `git diff` of a night's commit lists
 exactly the bills with new activity, and the added lines are exactly the new
 entries.
 
+The one exception: a one-time relabel of renamed vote keys
+(relabel_vote_keys.py), in vote logs only, one commit per repo, listed in
+.windycivi/relabels/, changes dedupe_key and id on the renamed votes' lines;
+line order and first_seen are unchanged. A reader diffing for new lines should
+skip a relabel commit.
+
 Before this, every action and vote was its own file under bills/{id}/logs/,
 plus a symlink to it under sessions/{session}/logs/. `convert_repo()` folds that
 old layout into this one.
@@ -35,7 +41,8 @@ One line, vote_event_logs.jsonl:
   suffix.
 - `first_seen` is when the scrape that first contained the entry was committed to
   the raw scraper repo, not the formatter's run time, so a backfill from the raw
-  history gets the right date. null when unknown (converted entries we have no
+  history gets the right date; on a line repeating a wording the source went back
+  to, the night it came back. null when unknown (converted entries we have no
   record for).
 - `chamber` is the plain value from the "~{"classification": "lower"}" string
   beside it, for readers that can't decode that.
@@ -55,6 +62,7 @@ for each id.
 from __future__ import annotations
 
 import hashlib
+import bisect
 import json
 import re
 from datetime import datetime
@@ -291,9 +299,17 @@ def _append(path: Path, lines: list[dict[str, Any]], kind: str, keep_order: bool
 
 
 def _unique_id(line: dict[str, Any], taken: set[str], identity: Any) -> None:
-    """Give `line` an id no other entry in its file has (in place)."""
+    """Give `line` an id no other entry in its file has (in place): its own id if free, else the id plus
+    "~" and a hash of `identity`, else (that one taken too) of `identity` and a count, until one is free.
+    The hash alone isn't enough: `identity` leaves out some of what tells two votes apart (vote_keys has no
+    dedupe_key), so two votes that differ only in their key got one id (NJ 221, 2027-01-01: 80 of a night's
+    3,886 new votes), and the writer then took the other vote's last line for this one's."""
     if line["id"] in taken:
-        line["id"] = f"{line['id']}~{_short_hash(identity)}"
+        base, n = line["id"], 1
+        line["id"] = f"{base}~{_short_hash(identity)}"
+        while line["id"] in taken:
+            n += 1
+            line["id"] = f"{base}~{_short_hash([identity, n])}"
     taken.add(line["id"])
 
 
@@ -302,12 +318,16 @@ def append_actions(
     new_lines: Iterable[dict[str, Any]],
     rewordings: Optional["Rewordings"] = None,
     added: Optional[list[dict[str, Any]]] = None,
+    tonight: Optional[set] = None,
 ) -> int:
     """Append the actions not already in the bill's action_logs.jsonl. Returns how
     many, and puts the appended lines in `added` when given. Pass
     find_rewordings(previous scrape's actions, tonight's) so a reworded action is
-    logged as a correction of the one it rewords (see find_rewordings)."""
-    return _append_actions_at(Path(bill_dir) / ACTION_LOG_FILE, new_lines, rewordings=rewordings, added=added)
+    logged as a correction of the one it rewords (see find_rewordings). `tonight`:
+    the action keys of every file of the bill in tonight's scrape, when it has more
+    than one (see select_new_actions)."""
+    return _append_actions_at(Path(bill_dir) / ACTION_LOG_FILE, new_lines, rewordings=rewordings, added=added,
+                              tonight=tonight)
 
 
 def raw_action_key(action: dict[str, Any]) -> tuple:
@@ -373,12 +393,19 @@ def find_rewordings(previous: Optional[list[dict[str, Any]]], current: list[dict
     return out
 
 
+def latest_keys(lines: Iterable[dict[str, Any]]) -> dict[str, tuple]:
+    """{id: action_key of that id's last line}: the wording readers take as current."""
+    return {line.get("id"): action_key(line.get("action") or {}) for line in lines}
+
+
 def select_new_actions(
     seen: set,
     taken: set,
     new_lines: Iterable[dict[str, Any]],
     rewordings: Optional[Rewordings] = None,
     id_of: Optional[dict[tuple, str]] = None,
+    latest_of: Optional[dict[str, tuple]] = None,
+    tonight: Optional[set] = None,
 ) -> list[dict[str, Any]]:
     """The lines of `new_lines` whose action isn't in `seen` (action_key()s already
     in the file), with ids made unique against `taken`. Updates both sets. The
@@ -386,12 +413,31 @@ def select_new_actions(
 
     A line that `rewordings` pairs with an action already in the file is a
     correction: it takes that action's id (`id_of`: action_key -> id of the
-    file's lines, updated here), and readers show the last line per id."""
+    file's lines, updated here), and readers show the last line per id.
+
+    A flip back (`latest_of`: id -> key of its last line, updated here): an action
+    already in the file whose id's last line has another wording, which tonight's
+    scrape doesn't have, is appended again as a correction with that id. Without
+    this, a wording the source went back to was never logged, and the last line
+    stayed on the middle one (usa-119 H.J.Res. 223, 12-22 -> 12-29 -> 12-31; one
+    Senate action in each of 33 bills). A and B both in tonight's scrape: nothing is added.
+    "Tonight's scrape" is every file of the bill in it (`tonight`: their action_key()s; the
+    keys of `new_lines` are always in it). Two copies of one bill that word an action
+    differently (leftovers of a failed scrape, scrape.sh) would otherwise each see the
+    other's wording as gone, and add a line for both every night."""
     to_add = []
     pairs = rewordings.pairs if rewordings else {}
+    new_lines = list(new_lines)
+    tonight = {action_key(line["action"]) for line in new_lines} | (tonight or set())
     for line in new_lines:
         key = action_key(line["action"])
         if key in seen:
+            old_id = id_of.get(key) if id_of is not None else None
+            latest = latest_of.get(old_id) if latest_of is not None and old_id is not None else None
+            if latest is not None and latest != key and latest not in tonight:
+                line["id"] = old_id  # the source went back to this wording: it is current again
+                latest_of[old_id] = key
+                to_add.append(line)
             continue
         seen.add(key)
         old_id = id_of.get(pairs[key]) if id_of is not None and key in pairs else None
@@ -401,6 +447,8 @@ def select_new_actions(
             _unique_id(line, taken, key)
         if id_of is not None:
             id_of[key] = line["id"]
+        if latest_of is not None:
+            latest_of[line["id"]] = key
         to_add.append(line)
     return to_add
 
@@ -411,12 +459,13 @@ def _append_actions_at(
     keep_order: bool = False,
     rewordings: Optional["Rewordings"] = None,
     added: Optional[list[dict[str, Any]]] = None,
+    tonight: Optional[set] = None,
 ) -> int:
     existing = read_lines(path)
     seen = {action_key(line.get("action") or {}) for line in existing}
     taken = {line.get("id") for line in existing}
     id_of = {action_key(line.get("action") or {}): line.get("id") for line in existing}
-    to_add = select_new_actions(seen, taken, new_lines, rewordings, id_of)
+    to_add = select_new_actions(seen, taken, new_lines, rewordings, id_of, latest_keys(existing), tonight)
     _append(path, to_add, "action", keep_order)
     if added is not None:
         added.extend(to_add)
@@ -466,20 +515,195 @@ def _find_vote(existing: list[dict[str, Any]], vote: dict[str, Any]) -> Optional
     return None
 
 
+def _day(vote: dict[str, Any]) -> str:
+    return str(vote.get("start_date") or "")[:10]
+
+
+def _under_key(existing: list[dict[str, Any]], key: str) -> list[dict[str, Any]]:
+    return [line for line in existing if _dedupe_key(line.get("vote_event") or {}) == key]
+
+
+def _substance(v: dict[str, Any], known: Optional[dict[int, str]]) -> str:
+    """vote_substance(v), from `known` (tonight's, by vote object, computed once per select_new_votes call)
+    when it has it."""
+    got = known.get(id(v)) if known else None
+    return got if got is not None else vote_substance(v)
+
+
+def _added_day(key: str, other_key: str, vote: dict[str, Any], existing: list[dict[str, Any]],
+               tonight: list[dict[str, Any]], twins: bool = True, known: Optional[dict[int, str]] = None) -> bool:
+    """Whether `key` looks like the logged `other_key` after the scraper added the vote's own start day to it:
+    `key` is `other_key` plus "_" and that day. NJ's scraper did this in 2026-12
+    ("S1379_upper_Reported_favorably_out_of_committee_SLA" became "..._SLA_2026-02-05"), some votes corrected
+    in the same scrape. Only that way round: a key that lost a day could be an undated key naming a vote of
+    another day. Not when:
+    - a logged line under `other_key` is of another day: NJ's undated key sometimes named roll calls of
+      different days (S3612, 06-24 and 06-28);
+    - `other_key` is still in tonight's scrape (`tonight`, every vote it holds for the bill): two roll calls;
+    - another of tonight's votes, under another key, is identical to the logged vote's newest version: that
+      one is the logged vote renamed (NJ's `_2` twins: A4071, A4077, A6319), and this one a new roll call.
+    A corrected `vote` (not identical to the logged one) is taken only when it is the same motion in the same
+    chamber and tonight holds no twin of `key` (`key` plus a separated part, as NJ's `_2`): with a twin, which
+    of the two is the old vote corrected can't be told from the keys (the twin may be it, also corrected), and
+    a new motion under a dated key is a new roll call in a partial scrape.
+    With twins=False the two twin tests are left out (_ambiguous_rename: which votes would be the rename but
+    for each other)."""
+    day = _day(vote)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or key != other_key + "_" + day:
+        return False
+    old = _under_key(existing, other_key)
+    if not old or any(_day(line.get("vote_event") or {}) != day for line in old):
+        return False
+    if any(_dedupe_key(v) == other_key for v in tonight):
+        return False
+    newest = old[-1].get("vote_event") or {}
+    substance = vote_substance(newest)
+    if twins and any(_dedupe_key(v) != key and _substance(v, known) == substance for v in tonight):
+        return False
+    if _substance(vote, known) == substance:
+        return True
+    if _squash(vote.get("motion_text")) != _squash(newest.get("motion_text")) \
+            or vote.get("organization") != newest.get("organization"):
+        return False
+    return not twins or not any(_dedupe_key(v).startswith(key) and len(_dedupe_key(v)) > len(key)
+                                and not _dedupe_key(v)[len(key)].isalnum() for v in tonight)
+
+
+def _added_part(key: str, other_key: str, vote: dict[str, Any], existing: list[dict[str, Any]],
+                tonight: list[dict[str, Any]], twins: bool = True, known: Optional[dict[int, str]] = None) -> bool:
+    """Whether `key` looks like the logged `other_key` after the scraper added a part to it (PR, 2026-12-29:
+    "...measures#29083" became "...#29083-0003"). All of:
+    - `key` is `other_key` plus a part that starts with a separator ("-", "_", "#"...), not a letter or digit:
+      neighbouring roll calls have keys of one form that differ in the middle (RI's votereport.asp?id=22710 and
+      22716, checked at the source; PA's committee rollcallid=1628 and 1629), and "id=2271" isn't "id=22710".
+      Only that way round: no scraper has been seen shortening its keys;
+    - `other_key` is gone from tonight's scrape (`tonight`, every vote it holds for the bill): two real roll
+      calls with identical substance are both in it (RI's votereport.asp?id=22710 and 22716);
+    - its newest logged version is identical to `vote` (vote_substance), and every line under it is of the
+      vote's day, so a key that named votes of two days is never taken for one;
+    - no vote of tonight under another key is identical to it, so two new votes never look like one old one
+      (a scrape that holds `key` twice is still one vote). twins=False leaves this one out.
+    """
+    if not key.startswith(other_key) or len(key) == len(other_key) or key[len(other_key)].isalnum():
+        return False
+    if any(_dedupe_key(v) == other_key for v in tonight):
+        return False
+    old = _under_key(existing, other_key)
+    if not old or any(_day(line.get("vote_event") or {}) != _day(vote) for line in old):
+        return False
+    substance = vote_substance(old[-1].get("vote_event") or {})
+    if _substance(vote, known) != substance:
+        return False
+    return not twins or not any(_dedupe_key(v) != key and _substance(v, known) == substance for v in tonight)
+
+
+def _rule(key: str, other_key: str, vote: dict[str, Any], existing: list[dict[str, Any]],
+          tonight: list[dict[str, Any]], twins: bool = True, known: Optional[dict[int, str]] = None) -> Optional[str]:
+    if _added_day(key, other_key, vote, existing, tonight, twins, known):
+        return "added_day"
+    if _added_part(key, other_key, vote, existing, tonight, twins, known):
+        return "added_part"
+    return None
+
+
+def _ambiguity_context(existing: list[dict[str, Any]], tonight: list[dict[str, Any]]) -> dict[str, Any]:
+    """What _ambiguous_rename needs, built once per vote (not once per logged key): tonight's votes by key, their
+    keys sorted (for a prefix search), and the keys logged before tonight. Lines select_new_votes added tonight
+    hold tonight's own vote objects: they aren't "logged before"."""
+    mine = {id(v) for v in tonight}
+    by_key: dict[str, list[dict[str, Any]]] = {}
+    for v in tonight:
+        by_key.setdefault(_dedupe_key(v), []).append(v)
+    return {"by_key": by_key, "keys": sorted(k for k in by_key if k),
+            "logged": {_dedupe_key(line.get("vote_event") or {}) for line in existing if id(line.get("vote_event")) not in mine}}
+
+
+def _ambiguous_rename(existing: list[dict[str, Any]], vote: dict[str, Any], other_key: str,
+                      tonight: list[dict[str, Any]], context: Optional[dict[str, Any]] = None,
+                      known: Optional[dict[int, str]] = None) -> Optional[list[str]]:
+    """Tonight's keys (sorted) that would each be `other_key` renamed but for the other: two or more of
+    tonight's votes, not logged before tonight, that a rule takes with its twin tests left out, `vote` one of
+    them (NJ's A4071 upper: "..._3RDG_FINAL_PASSAGE" and tonight both "..._2026-03-23" and "..._2026-03-23_2",
+    identical). None if `vote` isn't one of two or more. Which is the rename, and which a second roll call,
+    is for a person to decide (the relabel leaves these alone).
+    Both rules need `other_key` plus a separator, so only tonight's keys with that prefix are looked at (a
+    prefix search): a night that renames every key of a big bill stays as quick as main."""
+    ctx = context or _ambiguity_context(existing, tonight)
+    keys, at = ctx["keys"], bisect.bisect_left(ctx["keys"], other_key)
+    candidates = []
+    while at < len(keys) and keys[at].startswith(other_key):
+        k = keys[at]
+        if len(k) > len(other_key) and not k[len(other_key)].isalnum() and k not in ctx["logged"]:
+            candidates.append(k)
+        at += 1
+    if len(candidates) < 2 or _dedupe_key(vote) not in candidates:
+        return None
+    new = [v for k in candidates for v in ctx["by_key"][k]]
+    if any(_rule(_dedupe_key(v), other_key, v, existing, tonight, known=known) for v in new):
+        return None  # one of them is the rename by the rules themselves (A6319: the one identical to the old vote)
+    found = sorted({_dedupe_key(v) for v in new if _rule(_dedupe_key(v), other_key, v, existing, tonight, False, known)})
+    return found if len(found) > 1 and _dedupe_key(vote) in found else None
+
+
+def _likely_rename(existing: list[dict[str, Any]], vote: dict[str, Any],
+                   tonight: list[dict[str, Any]], known: Optional[dict[int, str]] = None) -> Optional[dict[str, Any]]:
+    """A "likely_rename" finding for a key that is, by _added_day or _added_part, a logged key the scraper
+    renamed, or None. It marks a likely rename for the one-time relabel: the log itself is written as before
+    (the new key is a new vote), so a reader reads the vote twice until the relabel. "new_keys" lists the new
+    key, or, when the vote is "ambiguous" (_ambiguous_rename), every key of tonight that could be the rename."""
+    key = _dedupe_key(vote)
+    seen: set = set()
+    context = None
+    for line in reversed(existing):
+        other_key = _dedupe_key(line.get("vote_event") or {})
+        if not other_key or other_key == key or other_key in seen:
+            continue
+        seen.add(other_key)
+        # Both rules, and so an ambiguity, need `key` to be `other_key` plus a separated part: a cheap test
+        # first, so a night that renames every key of a big bill stays as quick as main.
+        if len(key) <= len(other_key) or not key.startswith(other_key) or key[len(other_key)].isalnum():
+            continue
+        rule, keys = _rule(key, other_key, vote, existing, tonight, known=known), [key]
+        if rule is None:
+            context = context or _ambiguity_context(existing, tonight)
+            keys = _ambiguous_rename(existing, vote, other_key, tonight, context, known)
+            rule = _rule(key, other_key, vote, existing, tonight, False, known) if keys else None
+        if rule:
+            old = _under_key(existing, other_key)
+            same = vote_substance(old[-1].get("vote_event") or {}) == vote_substance(vote)
+            return {"kind": "likely_rename", "id": old[-1].get("id"),
+                    "old_ids": list(dict.fromkeys(line.get("id") for line in old)), "old_key": other_key,
+                    "new_key": key, "new_keys": keys, "rule": rule,
+                    "vote": "ambiguous" if len(keys) > 1 else "identical" if same else "differs"}
+    return None
+
+
 def vote_key_finding(
     existing: list[dict[str, Any]],
     vote: dict[str, Any],
     match: Optional[dict[str, Any]],
     tonight_keys: frozenset = frozenset(),
+    tonight: Optional[list[dict[str, Any]]] = None,
+    known: Optional[dict[int, str]] = None,
 ) -> Optional[dict[str, Any]]:
     """A sign that a state's dedupe_key stopped meaning one roll call, or None. `match` is
     what _find_vote found for `vote` in `existing`; `tonight_keys` are the keys in tonight's
-    scrape of the bill. Two signs, each seen once (the next night the key matches its own line):
+    scrape of the bill, and `tonight` its votes (the whole scrape; None where only some are
+    known). Two signs, each seen once (the next night the key matches its own line):
     - "renamed_key": a new key of the same form as a logged one, on an identical vote, and
       the old key is gone from tonight's scrape. The scraper renamed its keys on the same
       website (http to https, a path change), and readers would read the vote twice
       (different keys of one form are two votes). Two real votes with identical substance
       would both be in tonight's scrape, so they are not taken for a rename.
+    - "likely_rename": with the whole scrape (`tonight`), a key a logged one became by
+      _added_day or _added_part (NJ's dated keys, PR's "-000N"). The finding also has "rule"
+      ("added_day" or "added_part"), "vote" ("identical", "differs", or "ambiguous": two or
+      more of tonight's keys could be the rename, all in "new_keys", one finding each),
+      "old_ids" (every id under the old key) and, once select_new_votes has given the line
+      one, "new_id" (only a hint: main's ids leave the key out, so it can equal an old id; the
+      new line is the first under (new_key) of that night). A
+      one-time relabel of the log fixes it (BillGuards keeps every one in
+      .windycivi/vote_key_renames.jsonl). Either way the vote is logged as main logs it.
     - "key_names_another_vote": the key matched a logged vote of another day, motion and
       counts. The key is a place in a list that moved (CA's "#6"; NY's holds "Vote N", the
       vote's place among the day's), and the correction merges two votes. A move within
@@ -490,6 +714,10 @@ def vote_key_finding(
     if not key:
         return None
     if match is None:
+        # tonight is None where only part of the scrape is known (no caller passes findings then today).
+        likely = _likely_rename(existing, vote, tonight, known) if tonight is not None else None
+        if likely is not None:
+            return likely
         substance = vote_substance(vote)
         for line in existing:
             other = line.get("vote_event") or {}
@@ -524,11 +752,16 @@ def read_votes(path: Union[str, Path]) -> list[dict[str, Any]]:
     ids share a dedupe_key, or an identifier, day and motion (see _find_vote); two keys of
     one form under one id stay two. The same reading as the govbot CLI
     (actions/govbot/src/logs_jsonl.rs, read_jsonl): use it, not "distinct ids", to count votes."""
+    return read_votes_of(read_lines(path))
+
+
+def read_votes_of(lines: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """read_votes on lines already read (in file order)."""
     votes: list[dict[str, Any]] = []
     identities: list[Optional[tuple]] = []
     index_of: dict[str, int] = {}
     identity_of: dict[tuple, int] = {}
-    for line in read_lines(path):
+    for line in lines:
         vote = line.get("vote_event") or {}
         line_id = line.get("id")
         identity = _vote_identity(vote)
@@ -556,6 +789,7 @@ def append_votes(
     new_lines: Iterable[dict[str, Any]],
     state: Optional[str] = None,
     findings: Optional[list[dict[str, Any]]] = None,
+    relabelled: Optional[dict[str, dict[str, str]]] = None,
 ) -> int:
     """Append new votes and corrections to the bill's vote_event_logs.jsonl.
 
@@ -563,9 +797,40 @@ def append_votes(
     (see select_new_votes for why). A vote whose last line matches tonight's
     scrape is skipped; one that changed is appended again under the same id (a
     correction). Returns how many lines were added. Signs that a dedupe_key changed
-    meaning (vote_key_finding) go to `findings` when given.
+    meaning (vote_key_finding) go to `findings` when given. With `relabelled` ({bill path:
+    {old_key: new_key}}, BillGuards.relabelled), a line added under a relabelled old key is
+    also a "relabelled_key_returned" finding. Neither changes what is written.
     """
-    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state, findings=findings)
+    return _append_votes_at(Path(bill_dir) / VOTE_EVENT_LOG_FILE, new_lines, state=state, findings=findings,
+                            relabelled=relabelled)
+
+
+def _bill_path(path: Path) -> str:
+    """The bill folder of a log file, from the repo's root (country:us/state:nj/sessions/222/bills/S1379)."""
+    parts = Path(path).resolve().parent.parts
+    start = next((i for i, part in enumerate(parts) if part.startswith("country:")), len(parts) - 1)
+    return "/".join(parts[start:])
+
+
+def _returned(existing: list[dict[str, Any]], to_add: list[dict[str, Any]], olds: dict[str, str]) -> list[dict[str, Any]]:
+    """A "relabelled_key_returned" finding for each line of `to_add` under an old key the relabel renamed
+    (`olds`: old_key -> new_key): readers read it as a vote of its own again. "vote" compares it with the new key's
+    newest line, tonight's included: "identical", "differs", or "no_line" (the new key has none)."""
+    out = []
+    lines = existing + to_add
+    for line in to_add:
+        key = _dedupe_key(line.get("vote_event") or {})
+        new_key = olds.get(key) if key else None
+        if new_key is None:
+            continue
+        if line.get("id") in {l.get("id") for l in lines if _dedupe_key(l.get("vote_event") or {}) == new_key}:
+            continue  # under the new key's id: readers read it as a version of that vote, not a vote of its own
+        newest = next((l for l in reversed(lines) if _dedupe_key(l.get("vote_event") or {}) == new_key), None)
+        vote = "no_line" if newest is None else (
+            "identical" if vote_substance(newest["vote_event"]) == vote_substance(line["vote_event"]) else "differs")
+        out.append({"kind": "relabelled_key_returned", "old_key": key, "new_key": new_key, "id": line.get("id"),
+                    "bill": line.get("bill_id"), "first_seen": line.get("first_seen"), "vote": vote})
+    return out
 
 
 def _append_votes_at(
@@ -574,10 +839,27 @@ def _append_votes_at(
     keep_order: bool = False,
     state: Optional[str] = None,
     findings: Optional[list[dict[str, Any]]] = None,
+    relabelled: Optional[dict[str, dict[str, str]]] = None,
 ) -> int:
     existing = read_lines(path)
     taken = {line.get("id") for line in existing}
+    before = len(findings) if findings is not None else 0
     to_add = select_new_votes(existing, taken, new_lines, state, findings=findings)
+    if findings is not None and relabelled and to_add:
+        try:
+            olds = relabelled.get(_bill_path(path))
+            if olds:
+                back = _returned(existing, to_add, olds)
+                # Main's renamed_key for the same line names the same pair the other way round: the return says it.
+                reversed_pairs = {(f["new_key"], f["old_key"]) for f in back}
+                findings[before:] = [f for f in findings[before:] if not (
+                    f.get("kind") == "renamed_key" and (f.get("old_key"), f.get("new_key")) in reversed_pairs)] + back
+        except Exception as e:  # a flag only: never stops the night's writes
+            print(f"::warning::{path}: returned old keys couldn't be checked ({type(e).__name__})")
+    if findings:
+        bill = _bill_path(path)
+        for finding in findings[before:]:
+            finding.setdefault("path", bill)
     _append(path, to_add, "vote_event", keep_order)
     return len(to_add)
 
@@ -657,16 +939,23 @@ def select_new_votes(
     test = SCRAPER_FAILURES.get(state or "")
     # Which logged vote each of tonight's versions is, and tonight's substances.
     tonight = [(_find_vote(existing, l["vote_event"]), vote_substance(l["vote_event"])) for l in new_lines]
-    tonight_keys = frozenset(_dedupe_key(l["vote_event"]) for l in new_lines) - {""}
+    # For findings only: what tonight's scrape holds, less the versions SCRAPER_FAILURES flags (not scraped).
+    # Not built without findings, so the writer itself runs exactly as main's.
+    scraped: list[dict[str, Any]] = []
+    if findings is not None:
+        def logged_version(m: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
+            last = next((x for x in reversed(existing) if x.get("id") == m.get("id")), None) if m else None
+            return (last or {}).get("vote_event") if last else None
+        scraped = [l["vote_event"] for l, (m, _) in zip(new_lines, tonight)
+                   if test is None or not test(l["vote_event"], logged_version(m))]
+    tonight_keys = frozenset(_dedupe_key(v) for v in scraped) - {""}
+    # Tonight's substances, once: the rename rules compare each vote with the rest of tonight's.
+    known = {id(l["vote_event"]): sub for l, (_, sub) in zip(new_lines, tonight)} if findings is not None else None
     to_add: list[dict[str, Any]] = []
     for line in new_lines:
         vote = line["vote_event"]
         lines = existing + to_add
         match = _find_vote(lines, vote)
-        if findings is not None:
-            finding = vote_key_finding(lines, vote, match, tonight_keys)
-            if finding is not None:
-                findings.append({**finding, "bill": line.get("bill_id")})
         last = None
         if match is not None:
             last = next(l for l in reversed(lines) if l.get("id") == match["id"])
@@ -674,6 +963,12 @@ def select_new_votes(
             if skipped is not None:
                 skipped.append(line)
             continue
+        finding = None
+        if findings is not None:
+            finding = vote_key_finding(lines, vote, match, tonight_keys, scraped, known)
+            if finding is not None:
+                finding = {**finding, "bill": line.get("bill_id")}
+                findings.append(finding)
         if match is not None:
             if any(l is last for l in to_add):
                 continue  # already logged tonight (a second version, or a new vote's twin)
@@ -684,6 +979,8 @@ def select_new_votes(
         else:
             _unique_id(line, taken, vote_keys(vote))
         to_add.append(line)
+        if finding is not None and finding["kind"] == "likely_rename":
+            finding.update(new_id=line["id"], first_seen=line.get("first_seen"))
     return to_add
 
 

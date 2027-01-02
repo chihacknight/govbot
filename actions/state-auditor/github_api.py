@@ -32,7 +32,7 @@ class GitHub:
         self.timeout = timeout
         self.calls = 0
 
-    def _open(self, url, accept="application/vnd.github+json", method="GET", body=None, follow=True):
+    def _open(self, url, accept="application/vnd.github+json", method="GET", body=None, follow=True, max_bytes=None):
         headers = {"Accept": accept, "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "govbot-state-auditor"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
@@ -45,7 +45,16 @@ class GitHub:
         self.calls += 1
         try:
             with opener.open(req, timeout=self.timeout) as r:
-                return r.status, dict(r.headers), r.read()
+                if max_bytes is None:
+                    return r.status, dict(r.headers), r.read()
+                # A file over max_bytes is refused before it's read (Content-Length) or once the limit is passed
+                length = r.headers.get("Content-Length")
+                if length and length.isdigit() and int(length) > max_bytes:
+                    raise ValueError(f"{int(length):,} bytes (over {max_bytes:,}): not read")
+                data = r.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    raise ValueError(f"over {max_bytes:,} bytes: not read")
+                return r.status, dict(r.headers), data
         except urllib.error.HTTPError as e:
             if not follow and e.code in (301, 302, 303, 307, 308):
                 return e.code, dict(e.headers), b""
@@ -72,9 +81,12 @@ class GitHub:
                 break
         return out
 
-    def raw(self, repo, path, ref=None):
+    def raw(self, repo, path, ref=None, max_bytes=None):
+        """A file's bytes as text, through the contents API's raw media type (files up to 100 MB; the JSON form stops
+        at 1 MB). With max_bytes, a longer file is a ValueError, refused before or while it's read."""
         q = f"?ref={ref}" if ref else ""
-        return self._open(f"{API}/repos/{repo}/contents/{path}{q}", accept="application/vnd.github.raw")[2].decode()
+        return self._open(f"{API}/repos/{repo}/contents/{path}{q}", accept="application/vnd.github.raw",
+                          max_bytes=max_bytes)[2].decode()
 
     def artifact_file(self, repo, artifact_id, name):
         """One file out of an artifact's zip. The API answers with a redirect to blob storage, which

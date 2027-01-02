@@ -20,11 +20,12 @@ Tamara's notes; build plan decisions 5-8):
 import datetime as dt
 import hashlib
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 import cause as cause_mod
 import settings as settings_mod
-from fetch import patch_fetched
+from fetch import (RELABELS_DIR, RENAMES_FILE, RENAMES_READ, RETURNS_FILE, RETURNS_READ, _cap as _code,
+                   patch_fetched)
 
 LIMIT_LINE = ("Limit: these checks catch what *we* lose (runs, updates, bills), not what the OpenStates "
               "scraper never collects. A quiet line means \"no problem this auditor can detect\", never \"verified\".")
@@ -736,11 +737,14 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
                   what=f"Ida offline? {names} waiting for a self-hosted runner since {ida_waiting[0][0][:16].replace('T', ' ')} UTC",
                   evidence=ida_waiting[0][2], check="whether Ida is on and her runners (ida-1…ida-4) are online")
 
-    _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
+    _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
+    _vote_key_renames(repos, items, unreadable, candidate, report)
+    _vote_key_returns(repos, items, unreadable, candidate, report)
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
-        if items[k].get("repo") in unreadable:
+        # A patch's ready-for-upstream item is judged from its entry alone, even on such a day (_patched)
+        if items[k].get("repo") in unreadable and not (k.startswith("patch:") and k.endswith(":upstream")):
             candidates.setdefault(k, {kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
     for k, c in sorted(candidates.items()):
         if k in items:
@@ -946,25 +950,26 @@ PATCH_ITEM_FACTS = {"pr_closed": ("pr",), "back": ("pr", "latest"), "rebase": ("
                     "provenance": ("provenance",)}
 
 
-def _clean_days(seq, since):
-    """Scheduled runs on our fix after the day the stage began (a run earlier that day may predate the switch to our
-    image, or a rebuild), newest first: a run that updated (a fresh scrape with no failure
-    type, whether or not anything was new) counts; one that didn't (a fallback, any failure type such as the shrink
-    guard's P1_SHRINKING_OUTPUT, 0 bills) or failed ends the count; unknown and skipped neither count nor end it.
-    Returns the clean days (UTC dates, oldest first) and those runs."""
-    runs = []
-    for v in sorted((v for v in seq if v["scheduled"] and v["created_at"][:10] > since),
-                    key=lambda v: v["created_at"], reverse=True):
-        if v["result"] == "updated":
-            runs.append(v)
-        elif v["result"] in ("unknown", "skipped"):
-            continue
-        else:
-            break
-    return sorted({v["created_at"][:10] for v in runs}), runs
+def checked_state(p):
+    """Whether a patch entry records its fix as checked (actions/pipeline-manager/README.md, "Checked"; Tamara 2027-01-01, replacing 3 clean days): it ran in
+    the live pipeline (scheduled or started by hand) and the case it fixes occurred, the output matched a written
+    expectation, and a second run changed nothing new. The auditor can't judge that, so it's judged by hand and recorded in the entry (`checked`,
+    `checked_commit`, `checked_notes`). "yes" while checked_commit is the entry's fix_commit (either may be
+    abbreviated); "stale" once fix_commit moved on (the fix changed, or a re-pin or rebase whose record wasn't moved);
+    "no" with none recorded."""
+    if not p.get("checked"):
+        return "no"
+    a, b = p["checked_commit"], p["fix_commit"]
+    return "yes" if a.startswith(b) or b.startswith(a) else "stale"
 
 
-def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report):
+def checked_notes(p):
+    """checked_notes as shown: a URL as it is, a path with the repo it's in."""
+    n = p["checked_notes"]
+    return n if n.startswith("https://") else f"govbot-notes: {n}"
+
+
+def _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report):
     """The weekly "Patched scrapers" section, and Needs you only when a stage is ready to move or something needs a
     decision (briefs/patched-scrapers.md; Tamara 12-30: also a PR closed without merging, a missing PROVENANCE.md, and
     a session left at back). Checked daily, so an item opens on the day it's ready."""
@@ -978,18 +983,34 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
         cfg, src = cfgs[key], srcs[key]
         f = r.get("patch_facts")
         days = (dt.date.fromisoformat(audit_day) - dt.date.fromisoformat(p["since"])).days
+        # From the entry alone, so it's shown even when the run history wasn't read.
         row = {"name": name, "stage": p["stage"], "since": p["since"], "days": days, "patch": p, "facts": f,
-               "clean": None}
+               "checked": checked_state(p)}
         report["patched"].append(row)
-        if key in unreadable:  # its run history wasn't read: its items stay as they are (the general rule)
-            row["clean"] = "not checked"
-            continue
         base = f"patch:{key}"
 
         def item(kind, **kw):
             candidate(f"{base}:{kind}", repo=key, name=name, kind=f"patch_{kind}", count=1, **kw)
 
+        # From the entry alone, so judged even on a day the run history wasn't read (left out of the carry-over).
         stage = p["stage"]
+        if stage == "running-patched" and row["checked"] == "yes":
+            item("upstream", since=f"{p['checked']}T00:00:00Z",
+                 what=f"{name}: ready for upstream: checked {p['checked']} on our fix {p['fix_commit'][:9]} "
+                      f"(notes: {checked_notes(p)})",
+                 evidence=(p["checked_notes"] if p["checked_notes"].startswith("https://") else
+                           f"https://github.com/{p['fork_branch'].split(':')[0]}/commit/{p['fix_commit']}"),
+                 # Tamara, 01-01: nothing goes to OpenStates until the fix is checked
+                 # (actions/pipeline-manager/README.md, "Checked")
+                 check="open our own issue (tamara-builds) with the test and running-patched results from the notes, "
+                       "then the PR; then `stage: upstream` (and `since`) in jurisdictions.yml")
+        if stage == "running-patched" and row["checked"] == "stale":  # why ready for upstream cleared, or never opened
+            report["heads_up"].append(f"{name}: checked {p['checked']} on {p['checked_commit'][:9]}, but fix_commit is now "
+                                      f"{p['fix_commit'][:9]}: not ready for upstream until it's checked again (or "
+                                      "`checked_commit` moves, if the fix's code is the same)")
+        if key in unreadable:  # its run history wasn't read: its other items stay as they are (the general rule)
+            continue
+
         # A read that failed is named in the daily log too, not only in Sunday's section (review #629, 1).
         if f:
             report["unreadable"] += [f"{name}: patch {fact}: {e}" for fact, e in sorted((f.get("errors") or {}).items())]
@@ -1004,24 +1025,6 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
             if k in items and unread & set(needs):
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
 
-        if stage == "running-patched":
-            if r["schedule"] == "manual":
-                row["clean"] = "manual"  # no scheduled runs to count: never "ready for upstream"
-            else:
-                clean, runs = _clean_days(verdicts.get(key, {}).values(), p["since"])
-                row["clean"] = len(clean)
-                need = cfg["patch_clean_days"]
-                if len(clean) >= need:
-                    reached = min(v["created_at"] for v in runs if v["created_at"][:10] == clean[need - 1])
-                    item("upstream", since=reached,
-                         what=f"{name}: ready for upstream: {len(clean)} days with a clean scheduled run on our fix, "
-                              f"after {p['since']} (the day running-patched began)",
-                         evidence=runs[0].get("html_url"),
-                         # Tamara, 12-30: nothing goes to OpenStates until a fix has run 3 clean days and been checked
-                         check="those days' data in the data repo (the new data is there, nothing else changed); then "
-                               "open our own issue (tamara-builds) with the test and running-patched results, then the "
-                               "PR; then `stage: upstream` (and `since`) in jurisdictions.yml",
-                         setting=_note(src, "patch_clean_days", cfg))
         if stage == "back" and days > cfg["patch_back_days"]:
             item("back_stage", since=f"{p['since']}T00:00:00Z",
                  what=f"{name}: at stage back for {days} days (on OpenStates' image again since {p['since']})",
@@ -1054,12 +1057,174 @@ def _patched(repos, verdicts, items, cfgs, srcs, unreadable, audit_day, now_s, c
                       f"{p['base_upstream'][:9]} (newest {newest[1]['date'][:10]})",
                  evidence=newest[1].get("html_url"),
                  check="rebase `fork_branch` on upstream main, rebuild and pin the image, compare one run again, then "
-                       "update `fix_commit`, `base_upstream`, `docker_image` and `since` (the clean days start again)")
+                       "update `fix_commit`, `base_upstream`, `docker_image` and `since`; if the fix's code changed, check it "
+                       "again, otherwise move `checked_commit` to the new `fix_commit`")
         if f.get("provenance") is False:
             item("provenance", since=now_s,
                  what=f"{name}: {r['data']} has no PROVENANCE.md, which its README's notice links",
                  evidence=f"https://github.com/{r['data']}",
                  check="write it (sources, dates, known gaps), as govbot-data/ma-194th's")
+
+
+def _plural(n, word):
+    return f"{n:,} {word}" + ("" if n == 1 else "s")
+
+
+def _vote_key_renames(repos, items, unreadable, candidate, report):
+    """Needs you for a data repo with likely vote-key renames pending (format, #684): a pair in its RENAMES_FILE that
+    no manifest in RELABELS_DIR lists. The scraper renamed a roll call's key, so format logged the same vote again
+    under the new one and readers read it twice, until the one-time relabel of that repo, which runs on Tamara's OK.
+    Two items, one at a time: `vote_keys:` while plain pairs are pending (the pairs a person decides named in its line),
+    and `vote_keys_ambiguous:` while only pairs a person decides are left (ones a relabel declined, with their reasons,
+    and ambiguous groups with a candidate not relabelled or kept: never a relabel OK), so plain pairs coming back
+    after that post as new or Back. Open while any is left, so the same pairs the next night are the same item; it
+    clears only when none is, and one back within same_item_within_runs runs is "Back" (the general rule). A read
+    that failed, or the renames file gone while an item is open (it is never removed, so that isn't a relabel), keeps
+    the item as it was; no renames file and no item open is nothing."""
+    for r in repos:
+        key, name = r["scraper"], r["name"]
+        if key in unreadable:  # its run history wasn't read: its items are kept (the general rule)
+            continue
+        keys = (f"vote_keys:{key}", f"vote_keys_ambiguous:{key}")
+        vk = r.get("vote_key_renames")
+        failed = any(e.startswith(RENAMES_READ) for e in r.get("errors") or [])  # named in "Couldn't read"
+        if failed or vk is None:
+            kept = [k for k in keys if k in items]
+            if not failed and kept:
+                report["unreadable"].append(f"{name}: {RENAMES_READ}: {RENAMES_FILE} is gone from {r['data']}, though "
+                                            f"it's never removed and an item is open: kept as it was")
+            for k in kept:
+                candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
+            continue
+        pending, person = vk.get("pending") or {}, vk.get("person") or {}
+        if not pending and not person:
+            continue
+        n = sum(sum(by_rule.values()) for by_rule in pending.values())
+        reasons = Counter()
+        for by_reason in person.values():
+            reasons.update(by_reason)
+        p = sum(reasons.values())  # pairs, so pending + a person's + done add up to all pairs
+        why = _reasons_text(reasons, sum((vk.get("groups") or {}).values()), vk.get("largest_group") or 0)
+        rules = ", ".join(f"`{rule}`" for rule in sorted({rule for by_rule in pending.values() for rule in by_rule}))
+        done = (f"; {vk['done']:,} of {vk['pairs']:,} relabelled" + (" or kept" if vk.get("kept") else "")
+                if vk.get("done") else "")
+        sources = ([f"each declined line in {RELABELS_DIR}/ (with its `reason`)"] if set(reasons) - {"ambiguous"} else [])
+        sources += [f"each ambiguous group in {RENAMES_FILE} (its `new_keys` are the candidates)"] if "ambiguous" in reasons else []
+        decide = (f"{' and '.join(sources)}: decide whether old and new key are one roll call; a later manifest lists "
+                  f"each as relabelled or kept")
+        since = min(list(pending) + list(person))
+        if n:
+            candidate(keys[0], repo=key, name=name, kind="vote_key_renames", since=since, count=n + p,
+                      what=f"{name}: {_plural(n, 'likely vote-key rename')} (the same vote logged again under a new key, "
+                           f"so readers read it twice){done}; a relabel OK is waiting"
+                           + (f"; {p:,} more for a person to decide ({why})" if p else ""),
+                      evidence=f"https://github.com/{r['data']}/blob/HEAD/{RENAMES_FILE}",
+                      check=f"the pairs in that file ({rules}: old_key → new_key, one roll call) that no manifest in "
+                            f"{RELABELS_DIR}/ lists; the one-time relabel of {r['data']} fixes them, on Tamara's OK"
+                            + (f"; for the rest, {decide}" if p else ""))
+        else:
+            # Only pairs a person decides: never a relabel OK. The key is #687's vote_keys_ambiguous:, kept so an item
+            # open before declines existed isn't posted as new.
+            evidence = (f"https://github.com/{r['data']}/tree/HEAD/{RELABELS_DIR}" if vk.get("manifests") else
+                        f"https://github.com/{r['data']}/blob/HEAD/{RENAMES_FILE}")
+            candidate(keys[1], repo=key, name=name, kind="vote_key_person", since=since, count=p,
+                      what=f"{name}: {_plural(p, 'likely vote-key rename')} for a person to decide ({why}){done}",
+                      evidence=evidence, check=f"in {r['data']}, {decide}")
+
+
+# A return's vote (format: against the new key's newest line) in plain words, in this order
+RETURN_WORDS = {"identical": "the same vote", "differs": "different", "no_line": "nothing under the new key to compare"}
+
+
+def _vote_key_returns(repos, items, unreadable, candidate, report):
+    """Needs you for a data repo where an old vote key came back after the relabel (RETURNS_FILE) and no manifest line
+    settles it yet (fetch.open_returns): the scraper logged a roll call under its old key again, so a person decides
+    whether it's the relabelled vote again or a roll call of its own. One item per repo, `vote_key_returns:`, open
+    while any return is; it clears when every one is settled, and one back within same_item_within_runs runs is "Back"
+    (the general rule). It counts keys, not nights (fetch.open_returns), and, as every item, keeps its first start
+    while it's open. A read that failed, or the file gone while the item is open (it is never removed), keeps the item
+    as it was; no file and no item open is nothing."""
+    for r in repos:
+        key, name = r["scraper"], r["name"]
+        if key in unreadable:
+            continue
+        k = f"vote_key_returns:{key}"
+        vr = r.get("vote_key_returns")
+        failed = any(e.startswith(RETURNS_READ) for e in r.get("errors") or [])  # named in "Couldn't read"
+        if failed or vr is None:
+            if k in items:
+                if not failed:
+                    report["unreadable"].append(f"{name}: {RETURNS_READ}: {RETURNS_FILE} is gone from {r['data']}, "
+                                                f"though it's never removed and an item is open: kept as it was")
+                candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
+            continue
+        by_vote = vr.get("open") or {}
+        n = sum(by_vote.values())
+        if not n:
+            continue
+        kinds = [f"{by_vote[v]:,} {words}" for v, words in RETURN_WORDS.items() if by_vote.get(v)]  # fetch's votes only
+        shown = vr.get("examples") or []
+
+        def example(x):
+            when = x["night"] if x.get("nights", 1) == 1 else f"last {x['night']}, {x['nights']} nights"
+            if x.get("after_settle"):
+                when += f", again after the settle in {_code(x['after_settle'], 80)}"
+            return (f"{_code(x['bill'], 80)}: {_code(x['old_key'], 80)} → {_code(x['new_key'], 80)} "
+                    f"({RETURN_WORDS[x['vote']]}, {when})")
+        more = f" and {n - len(shown):,} more" if n > len(shown) else ""
+        candidate(k, repo=key, name=name, kind="vote_key_returns", since=vr.get("since"), count=n,
+                  what=f"{name}: {_plural(n, 'old vote key')} came back after the relabel, for a person to decide "
+                       f"({', '.join(kinds)})",
+                  evidence=f"https://github.com/{r['data']}/blob/HEAD/{RETURNS_FILE}",
+                  check=f"in {r['data']}, each key in {RETURNS_FILE} (old_key → new_key, the night it came back) "
+                        f"that no manifest in {RELABELS_DIR}/ settles, e.g. {'; '.join(map(example, shown))}{more}: "
+                        f"decide whether it's the relabelled roll call logged again or a roll call of its own; a "
+                        f"manifest line for the same keys with `settles_return`, relabelled or kept, and that night "
+                        f"or later settles it (one after a settle also needs `settles_after`: that manifest's name)"
+                        + (". A \"different\" can also be the same vote as an earlier version of the new key's roll "
+                           "call (it was corrected later): before keeping one, compare it with the new key's earlier "
+                           "lines in the bill's vote log, as keeping the same vote records it twice"
+                           if by_vote.get("differs") else ""))
+
+# #688's decline codes (its REASONS, at 70ab3d4) in plain words, each to follow "where". A code not here is shown as
+# written, in a code span.
+DECLINE_WORDS = {
+    "old_key_two_ids": "the old key named two roll calls",
+    "old_key_returned": "the old key came back after the rename",
+    "twins": "another pair has the same old or new key",
+    "chain": "the key was renamed again",
+    "key_missing": "a key is missing from the log",
+    "n_has_earlier_lines": "the new key has lines from before the night it was noted",
+    "new_key_night_differs": "the new key first shows up after the night it was noted",
+    "old_ids_differ": "the old key's id isn't the one noted",
+    "old_id_third_key": "the old id also holds a third key",
+    "old_key_still_scraped": "the old key is still in the current scrape",
+    "new_key_not_scraped": "the new key isn't in the current scrape",
+    "readers_count": "the bill's vote count wouldn't drop by exactly one per pair",
+    "no_such_bill": "the bill isn't in the repo",
+    "no_round_trip": "a line to change wouldn't be rewritten exactly as it reads",
+    "extra_rule": "the rule is listed but not applied yet",
+}
+MAX_REASONS = 5  # reasons shown in a line; the rest are counted
+
+
+def _reasons_text(reasons, groups, largest):
+    """"5 where the old key named two roll calls; 2 in 1 ambiguous group, where two new keys could be the one old
+    vote": the pairs for a person, by reason, the most first; after MAX_REASONS, "and N other reasons"."""
+    parts = []
+    ranked = sorted(reasons.items(), key=lambda wm: (-wm[1], wm[0]))
+    for code, m in ranked[:MAX_REASONS]:
+        if code == "ambiguous":
+            where = f"in {_plural(groups, 'ambiguous group')}, " if groups else ""
+            parts.append(f"{m:,} {where}where {'two' if groups and largest <= 2 else 'two or more'} new keys could be "
+                         f"the one old vote")
+        elif code in DECLINE_WORDS:
+            parts.append(f"{m:,} where {DECLINE_WORDS[code]}")
+        else:
+            parts.append(f"{m:,} with reason `{code}`")
+    if len(ranked) > MAX_REASONS:
+        parts.append(f"and {_plural(len(ranked) - MAX_REASONS, 'other reason')}")
+    return "; ".join(parts)
 
 
 def _note(sources, name, cfg):

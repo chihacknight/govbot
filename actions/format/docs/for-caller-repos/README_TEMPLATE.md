@@ -13,7 +13,7 @@ Each state pipeline provides a self-contained automation workflow to:
 3. 🧠 **Format** it into a blockchain-style, versioned structure with incremental processing
 4. 🔗 **Link** events to bills and sessions automatically
 5. 🩺 **Monitor** data quality by tracking orphaned bills
-6. 📄 **Extract** full text from bills, amendments, and supporting documents (PDFs, XMLs, HTMLs)
+6. 📄 **Extract** full text from each bill's versions (PDFs, XMLs, HTMLs)
 7. 📂 **Commit** the formatted output and extracted text nightly (or manually) with auto-save
 
 This approach keeps every state repository consistent, auditable, and easy to maintain.
@@ -160,10 +160,10 @@ Formatted metadata is saved to `country:us/state:xx/sessions/`, organized by ses
 Each bill directory contains:
 
 - `metadata.json` – structured information about the bill **with `_processing` timestamps**
-- `action_logs.jsonl` – every action on the bill, one JSON object per line, appended the night it was first seen (`first_seen`); the last lines are the newest
+- `action_logs.jsonl` – every action on the bill, one JSON object per line, appended the night it was first seen (`first_seen`); a rewording, or a wording the source went back to, repeats the action's `id` on a later line, dated the night it appeared. The last line per `id` is current; for what's new, read each `id`'s first `first_seen`
 - `vote_event_logs.jsonl` – every roll call, one per line; a correction repeats the vote's `id` on a later line
 - (a repo not yet converted to this layout has a `logs/` folder with one file per action or vote instead)
-- `files/` – original documents and extracted text
+- `files/` – the files listed as the bill's versions, as the jurisdiction sent them, and their extracted text
 
 **Example `metadata.json` structure:**
 
@@ -191,7 +191,7 @@ Each bill directory contains:
 
 When text extraction is enabled, each bill directory also includes:
 
-- `files/` – original documents and extracted text
+- `files/` – the files listed as the bill's versions, as the jurisdiction sent them, and their extracted text
   - `*.pdf` – Original PDF documents
   - `*.xml` – Original XML bill text
   - `*.html` – Original HTML documents
@@ -205,6 +205,7 @@ Failed items are logged separately:
 - `.windycivi/errors/text_extraction_errors/parsing_errors/` – Documents that couldn't be parsed
 - `.windycivi/errors/text_extraction_errors/missing_files/` – Bills missing source files
 - `.windycivi/errors/missing_session/` – Bills without session information
+- `.extraction_unavailable.json` – every bill still marked unavailable (no text to be had: a dead link, no text layer, a placeholder page), rebuilt at each save from the marks in metadata.json (`_processing.text_extraction_unavailable`), which are the source; a mark older than the bill's last good extraction (`_processing.text_extraction_latest_update`) isn't listed; removed when none is current
 
 ### Data Quality Monitoring (`orphaned_placeholders_tracking.json`)
 

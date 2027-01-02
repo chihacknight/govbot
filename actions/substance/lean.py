@@ -19,8 +19,8 @@ checks its own commits: main only deletes, exactly the moved files; the files co
 files, each the same object (mode and blob) as on HEAD. main, the working tree and the repo's index are
 never touched.
 
-With --readme-onto, it adds the originals' own README (client-compat section 4: "Originals only, bytes as
-received. For the data, use `main`.") as one add-only commit on the files side's tip, last, after
+With --readme-onto, it adds the originals' own README (its header: "Originals only. For the data, use
+`main`.") as one add-only commit on the files side's tip, last, after
 commit.py's documents: the title is main's README heading, the GitHub name comes from the `origin` remote
 (or --github), and the line on fetched documents is there only if the branch has files/documents/.
 """
@@ -47,19 +47,22 @@ def files_readme(title, github, rel_base, has_documents, moved_from_main=False):
     where = ("at the same paths they had on `main` before they moved here" if moved_from_main
              else "at the paths of their bills' folders on `main`")
     docs = ("- `files/documents/`: documents (analyses, fiscal notes, committee reports) Govbot fetched after the\n"
-            "  session from the links the state published; their lines in `substance.jsonl` say when.\n") if has_documents else ""
+            "  session from the links the jurisdiction published; their lines in `substance.jsonl` say when.\n") if has_documents else ""
+    linked = ", except the ones Govbot fetched later, under `files/documents/` (below)" if has_documents else ""
     return textwrap.dedent(f"""\
         # {title}: originals
 
-        **Originals only, bytes as received. For the data, use `main`.**
+        **Originals only. For the data, use `main`.**
 
-        This is `refs/govbot/files`: the documents behind this session's bills, exactly as the state's sites
-        sent them (PDFs and web pages), {where}:
+        This is `refs/govbot/files`: the files the jurisdiction's site lists as versions of this session's
+        bills (mostly bill texts; some lists also hold amendments, committee reports, vote records or letters),
+        as the jurisdiction sent them (PDFs, XML and web pages), {where}:
         `{folder}`.
+        Other documents a bill only links to aren't saved yet{linked}.
 
         - Each bill's `substance.jsonl` on `main` says, line by line, which file here its words were read from
           (`original.path`, with the file's `sha256` and size), so anyone can check a line against its source.
-        - `*_extracted.txt`: the text Govbot's extract step read from each document, kept beside it.
+        - `*_extracted.txt`: the text Govbot's extract step read from each original, kept beside it.
         """).encode() + docs.encode() + textwrap.dedent(f"""\
 
         It isn't a branch, so a clone of the repo doesn't download it; fetch it by name when you need it.
@@ -109,8 +112,9 @@ def readme(st, repo, git):
         git("read-tree", tip, env=env)
         git("update-index", "--add", "--cacheinfo", f"100644,{blob},README.md", env=env)
         tree = git("write-tree", env=env).strip()
-    msg = ("files: a README for this branch\n\nSays what the branch holds (the originals, bytes as received, at the paths main\n"
-           "had them), how substance.jsonl on main points to them, and how to get one\nfile or all of them. Nothing else changes.\n")
+    msg = ("files: a README for this branch\n\nSays what the branch holds (the originals, as the jurisdiction sent them,\n"
+           "at the paths main had them), how substance.jsonl on main points to them, and how\nto get one file or all "
+           "of them. Nothing else changes.\n")
     commit = git("commit-tree", tree, "-p", tip, input=msg).strip()
     diff = [x for x in git("diff-tree", "-r", "--no-renames", "-z", "--name-status", tip, commit).split("\0") if x]
     if diff != ["A", "README.md"]:
@@ -183,9 +187,11 @@ def main():
     sess = sorted({p.split("/")[3] for p in moved})
     n_bills = len({"/".join(p.split("/")[:6]) for p in moved})  # country:us/state:<st>/sessions/<s>/bills/<bill>
     whose = "this session's bills" if len(sess) == 1 else f"the bills of {len(sess)} sessions"
+    fetched = (", the documents Govbot fetched later under files/documents/" if any("/files/documents/" in p for p in moved)
+               else "")
     files_msg = (f"files: the originals of {whose}, moved off main\n\n"
-                 f"The {len(moved)} files under the {n_bills} bill folders' files/ (the documents as the state sent "
-                 f"them, and their *_extracted.txt), at the same paths, as they were on main at {head[:12]}. "
+                 f"The {len(moved)} files under the {n_bills} bill folders' files/ (the files listed as the bills' "
+                 f"versions, as the jurisdiction sent them{fetched}, and their *_extracted.txt), at the same paths, as they were on main at {head[:12]}. "
                  f"main no longer holds them; each bill's substance.jsonl says which file on this branch "
                  f"each line was read from.\n")
     main_msg = (f"Lean layout: the originals move to the files branch\n\n"

@@ -27,16 +27,20 @@ Complete specification of all data formats produced by the Windy Civi legislativ
 │           ├── bills/{bill_id}/
 │           │   ├── metadata.json            # Bill metadata
 │           │   ├── action_logs.jsonl        # Every action, one per line, append-only
-│           │   ├── vote_event_logs.jsonl    # Every roll call, one per line, append-only
+│           │   ├── vote_event_logs.jsonl    # Every roll call, one per line, append-only (one exception: relabels/)
 │           │   └── files/                   # Bill text
 │           └── events/                      # Committee hearings
-│               └── {timestamp}_{event}.json
+│               └── {timestamp}_{event}_{hash}.json
 ├── .windycivi/                              # Pipeline metadata (committed & reused)
 │   ├── errors/                              # Processing errors & quality monitoring
 │   │   ├── missing_session/                 # Bills without session info
 │   │   ├── text_extraction_errors/          # Text extraction failures
-│   │   ├── event_archive/                   # Events pending bill linkage
+│   │   ├── event_archive/                   # Events waiting for their bill, or naming none
+│   │   ├── event_failed/                    # Tonight's events that found their bill but weren't saved
 │   │   └── orphaned_placeholders_tracking.json
+│   ├── vote_key_renames.jsonl               # Likely vote-key renames, kept until relabelled (only if any)
+│   ├── relabels/                            # One manifest per one-time vote-key relabel (only if any)
+│   ├── vote_key_returns.jsonl               # Relabelled old keys that came back, kept until settled (only if any)
 │   ├── bill_session_mapping.json            # Bill-to-session mappings
 │   ├── sessions.json                        # Session metadata
 │   └── latest_timestamp_seen.txt            # Last processed timestamp
@@ -209,6 +213,12 @@ The primary data structure for all bills. Includes all bill information plus pro
 }
 ```
 
+**`other_titles` order:** for usa and ca the list is sorted by (title, note) before `metadata.json` is written,
+since their scrapers list the same titles in a new order every night (`SORTED_OTHER_TITLES` in
+`handlers/bill.py`); every other jurisdiction keeps the scraped order. The substance ids `other_titles:<i>` follow
+that order from the bill's next substance rebuild on: until then, `other_titles:0` in `substance.jsonl` can be a
+different title from the first one in `metadata.json`.
+
 ### Example
 
 ```json
@@ -283,14 +293,24 @@ The primary data structure for all bills. Includes all bill information plus pro
 ## 📝 Action and vote logs (`action_logs.jsonl`, `vote_event_logs.jsonl`)
 
 Every night's scrape is the whole dataset. These two files, one pair per bill, mark
-what is **new**: each action or roll call is appended once, the first night the
-pipeline sees it. They are **append-only**: lines are never edited, reordered or
-removed. So:
+what is **new**: each action or roll call is appended the first night the pipeline
+sees it, and again only as a correction (a reworded action, a wording the source went
+back to, a changed vote: below). They are **append-only**: lines are never edited, reordered or
+removed (one exception, below). So:
 
 - `git diff` of a night's commit lists exactly the bills with new activity, and the
   added lines are exactly the new entries.
-- The last lines of a file are the newest activity on that bill.
-- "What's new since yesterday" = lines whose `first_seen` is after yesterday.
+- The last line per `id` is its current wording; a later line of an action id is a
+  rewording or a wording the source went back to.
+- "What's new since yesterday" = ids whose first line's `first_seen` is after yesterday
+  (votes: any line's, since a correction is news). A later line of an action id is a
+  rewording or a wording the source went back to, not a new action.
+
+**The one exception: a vote-key relabel.** When a scraper renamed its vote keys, a one-time relabel
+(`actions/format/relabel_vote_keys.py`) edits vote logs only, in one commit per repo, listed in a manifest in
+`.windycivi/relabels/`. It changes `vote_event.dedupe_key` and `id` on the renamed votes' lines and nothing
+else: line order and `first_seen` are unchanged. A reader that diffs a commit for new lines should skip a
+relabel commit (its changed lines are not new activity). Details under the vote logs below.
 
 Written by `actions/format/utils/log_jsonl.py`; line schemas in
 `actions/format/schemas/action_log.schema.json` and `vote_event_log.schema.json`.
@@ -300,7 +320,7 @@ Written by `actions/format/utils/log_jsonl.py`; line schemas in
 | Field | Meaning |
 |---|---|
 | `id` | Stable id within the file. It is the old per-entry filename minus `.json` (e.g. `20250114T210515Z.classification.introduction.upper`), with a `~<hash>` suffix when two different entries would otherwise share it. |
-| `first_seen` | When the raw scrape that first contained the entry was committed to the scraper repo (ISO 8601). Not the formatter's run time, so a backfill from the raw history gets the right night. `null` for entries converted from the old layout with no record of when they were first seen. |
+| `first_seen` | When the raw scrape that first contained the entry was committed to the scraper repo (ISO 8601); on a line repeating a wording the source went back to, the night it came back. Not the formatter's run time, so a backfill from the raw history gets the right night. `null` for entries converted from the old layout with no record of when they were first seen. |
 | `chamber` | Plain chamber (`upper`, `lower`, `legislature`, `executive`, …) decoded from the `~{"classification": …}` string beside it. `null` when there is none. |
 | `bill_id` | The bill identifier. |
 
@@ -321,7 +341,8 @@ action on purpose so a log line passed around on its own always leads back to th
 
 **Same action:** same `occurred_at`, same description ignoring whitespace (some
 scrapers start emitting line breaks inside descriptions), same `jurisdiction_id`.
-An action already in the file is never written again.
+An action already in the file is written again only when the source goes back to
+its wording (below).
 
 **Reworded actions:** when a scraper rewords an action it already published (MT,
 2026-08-10: "(H) First Reading" → "(H) 1st Reading" on every past bill), the new
@@ -333,6 +354,20 @@ slot by slot. Otherwise the new wording is logged as a new action. No
 text-similarity matching. Readers show the last line per `id` (the current
 wording) with the **first** line's `first_seen`, since a rewording isn't news. An
 `id` repeats only within one date and chamber.
+
+**A wording the source goes back to** is appended again under the same `id`, so the
+last line is the current wording (usa-119 H.J.Res. 223: "… Unanimous Consent." on
+12-22, "… Unanimous Consent. (consideration: CR S6841)" on 12-29, the first wording
+again on 12-31; one Senate action in each of 33 bills). It is written when an action
+already in the file is in tonight's scrape and its `id`'s last line has another
+wording that no file of the bill in tonight's scrape has. The repeated line's
+`first_seen` is the night the wording came back. Both wordings in tonight's scrape
+(in one file, or in two copies of the bill left by a failed scrape) add nothing, so
+a night run twice adds nothing. Don't remove a repeated line as a duplicate: the
+line before it would become the current wording again. A source that switches
+back and forth (A, B, A, B) adds a line every night it switches,
+and the bill counts as changed each time; that's intended, as the log follows the
+source.
 
 **Every bill, every night.** Each bill in the scrape is processed every night, and
 every scraped action is checked against the bill's `action_logs.jsonl` (not against
@@ -387,7 +422,64 @@ place on the bill's page (`#0`, `#1`...), which moves, so it is not used. NY's h
 "Vote N", the vote's place among the day's votes, and could move the same way (not seen
 yet). The writer notes both risks, a key renamed on the same website (which the rule would
 split) and a key that now names another vote, in `.windycivi/errors/vote_key_changes.json`
-for the daily digest. Otherwise the same
+for the daily digest. A key renamed within its form by adding to it is a **likely rename**: a logged key
+plus the vote's own day (`added_day`, NJ 2026-12: `…_SLA` became `…_SLA_2026-02-05`, the vote identical
+or corrected in the same motion and chamber) or plus a separated part (`added_part`, PR 2026-12-29:
+`…#29083` became `…#29083-0003`, the vote identical), when the old key is gone from that night's whole
+scrape. It is logged as a new vote like any other key (readers read it twice), noted as `likely_rename`
+there (with one summary entry per night: `more` beyond the 50 listed, and `by_rule`), and kept in `.windycivi/vote_key_renames.jsonl`: one line per pair
+(`path`, `bill`, `session`, `old_key`, `new_key`, `new_keys`, `rule`, `vote`, `night` = the scrape's commit
+time as `YYYY-MM-DDTHH:MM:SSZ`, `old_ids` = every id under the old key, `new_id`, `state`), never capped, expired
+or removed, for a one-time relabel of the log; a pair is pending until the relabel lists its (`path`, `old_key`,
+`new_key`) in `.windycivi/relabels/`. `vote` is `identical`, `differs`, or `ambiguous`: two or more of that
+night's new keys could each be the old vote renamed but for the other (NJ's A4071 upper: `…_3RDG_FINAL_PASSAGE`
+became both `…_2026-03-23` and `…_2026-03-23_2`, identical). An ambiguous pair has one line per candidate, each
+listing every candidate in `new_keys` (otherwise `new_keys` is `[new_key]`); the relabel leaves them alone, and a
+person decides which is the old vote and which a second roll call. The new line is the first line under
+`new_key` whose `first_seen` is that `night`, compared as times (one file can hold both `+00:00` and `Z`
+stamps); `new_id` is only a hint, since main's ids leave the key out and
+a new line's id can equal an old one's (38 of NJ 222's 1,813). The one-time relabel
+(`relabel_vote_keys.py`) fixes a repo's pending pairs in one commit: the old key's lines get the new key, the
+new key's lines the old id (so a consumer keyed on the new id sees it change once), nothing else changes, and
+`.windycivi/relabels/<UTC date>-vote-keys-<first 7 of the commit before>.jsonl` has one line per pair: `path`,
+`old_key`, `new_key`, `action`, with `reason` (a code, `[a-z_]{1,40}`) and `note` (words) where they apply,
+`rule`, `vote`, `night`, `commit_before`, and the scrape it was checked against (`scrape_head`,
+`last_processed_sha`). `action` is `relabelled` (with `id`, `relabelled_lines`, `reided_lines`), `kept` (a
+person said it is not a rename, so the new key stays its own roll call; reason `person_separate` by default)
+or `declined` (the tool couldn't decide, so a person does: `ambiguous`, `old_key_two_ids`, `old_key_returned`,
+`n_has_earlier_lines`, `old_id_third_key`, `chain`, `twins`, and the others in the tool's `REASONS`). A
+person's `--decide` adds `decided_by: "person"` to its `relabelled` and `kept` lines, and `superseded_lines`
+(the glued lines, now earlier versions of the chosen key), `superseded_reason` and `checked` to its `relabelled`
+line; its `kept` lines can name a pair the renames file never noted, and a pair kept earlier with `--keep` gets no second `kept` line unless the decision gives its key a new id. Every `--apply` (a decision's too) waits while the log alone finds a likely rename the renames file never noted, on a night that neither this run's seed nor a relabel commit has replayed: seed that night first (`--seed-from`, with `--night`). A decision's `relabelled` line marks its night relabelled, so such a night is never seeded again. `relabelled` and `kept` settle a pair; a declined pair stays pending until a later manifest settles it, and a
+pair's latest decline is the one in the last manifest by name. A repo gets at most one manifest per UTC day, so
+names sort by time. When a person decides an ambiguous group, the chosen candidate is relabelled and each other
+one kept. For a rename from before the nightly kept the renames file
+(nj-222, PR), its seed replays the rename night from that night's own scrape commit through the nightly's
+writer, checks it reproduces the logged lines byte for byte, and appends the pairs to the renames file in the
+same commit, each line also marked `"source": "seed"` and `"scrape_commit"` (the scraper commit's sha). The seed
+also writes the pairs of two opt-in rules the nightly doesn't apply (`nc_roll_call_number`,
+`motion_classification_only`); they are relabelled only when the tool's `--rules` names the rule.
+After the relabel, an old key the scraper sends again would be read as a vote of its own again. So once per run
+the writer reads the manifests in `.windycivi/relabels/` (files named as the tool names them, in name order, so by
+date): a `relabelled` line (K → N) maps K to N, every key that mapped to K then maps to N, and N is live again (a
+chain K → N, then N → M gives K and N the final key M; K → N, then N → K leaves N → K); a later `kept` line (K, X)
+drops K while K maps to X (a person kept it as a roll call of its own), and a `kept` line with `"settles_return": true` drops K whatever it maps to by then; a `relabelled` line with `"settles_return": true` (a returned K relabelled again) maps K to its new key's key now, so a stale return's line (K → N after N → M) doesn't make N live again. A line it logs tonight under a mapped old
+key (a new vote or a correction), unless its id is one of the new key's lines' (readers read those as one vote),
+is a `relabelled_key_returned` finding in `vote_key_changes.json` and one line in
+`.windycivi/vote_key_returns.jsonl` (`path`, `bill`, `session`, `state`, `old_key`, `new_key`, `night` = the
+line's `first_seen` as `YYYY-MM-DDTHH:MM:SSZ`, `id` = the new line's, `vote` = `identical`, `differs` or
+`no_line` against the new key's newest line), one per (`path`, `old_key`, `new_key`, `night`), append-only, never
+removed. The log is written as before. A return is settled only by a manifest line for the same (`path`,
+`old_key`, `new_key`) with `"settles_return": true` whose `night` is at or after the return's: `relabelled` (the
+old key relabelled into the new key again) or `kept` (a person kept it). A return logged again after it was
+settled (a rebuild re-formats an older scrape, and the old key's lines come back) gets `after_settle`: the file
+name of the latest manifest that settled it. It is open again until a settling line with `"settles_after"` equal
+to that name (exact, no name ordering); a return without `after_settle` is settled only by a line without
+`settles_after`. The returns file's lines are unique by (`path`, `old_key`, `new_key`, `night`, `after_settle`). The relabel tool writes those lines (relabelling a returned old key again needs `--relabel-again`, a second relabel commit on the repo, and only when every return of the key since its last settle was `identical`, every line under it is a version of the new key's vote, and its latest line still is its newest; keeping needs no flag. A `differs` or `no_line` return can only be kept or left open: naming it as the same vote, or relabelling the old key into another key whose vote it holds, is a follow-up), one per open return of the old key. The relabel's own lines never settle a
+return: a return's night is a scrape's commit time, which needn't come after the rename night (a re-format of
+an older scrape, or commit times out of order). A manifest, a manifest line, or a returns-file line that doesn't
+read is skipped with a `::warning::`, never fatal: the night's data still gets committed.
+Otherwise the same
 roll-call `identifier`, day and motion when both have an identifier (the identifier alone
 isn't enough: VA puts the bill's document number on every procedural entry, MT gives a
 committee vote and the floor vote one id; the day, not the time, since Congress corrected a
@@ -455,8 +547,10 @@ so a bill is never split across layouts.
 
 ### Where the originals are: one branch or two
 
-Separate from the logs layout above. Each bill's `files/` folder holds the documents as the states sent them
-and the text extracted from them. In an older repo it is on `main`, under the bill. A fresh repo has
+Separate from the logs layout above. Each bill's `files/` folder holds the files the jurisdiction's site lists
+as versions of this session's bills (mostly bill texts; some lists also hold amendments, committee reports, vote
+records or letters), as the jurisdiction sent them (PDFs, XML and web pages), and the text extracted from them.
+Other documents a bill only links to aren't saved yet. In an older repo it is on `main`, under the bill. A fresh repo has
 `.windycivi/layout` containing `two_branch`: `main` holds the data and each bill's `substance.jsonl` and no
 original, and the `files/` folders are in `refs/govbot/files` at the same paths: a ref that isn't a branch, so a
 clone doesn't download it. It is only added to, never merged into `main`, and pushed before `main`. A repo has
@@ -473,93 +567,113 @@ publishes about who voted how is substance, and readers take the last line per `
 
 ## 📅 Event (`events/*.json`)
 
-Legislative events (committee hearings, etc.) are saved in the session's `events/` directory.
+Legislative events (committee hearings, etc.) are saved in the session's `events/` directory: OpenStates'
+scraped event as the scraper wrote it, without `_id` and `scraped_at` (main.sh strips both, so a file only
+changes when the event does). The schema is [`schemas/event.schema.json`](../schemas/event.schema.json),
+written from usa-119's 766 events (2027-01-01). Today usa is the only jurisdiction whose scrape has events
+(committee hearings, from each bill's BILLSTATUS page).
 
 ### Filename Format
 
 ```
-{ISO8601_timestamp}_{slugified_name}.json
+{ISO8601_timestamp}_{slugified_name}_{name_hash}.json
 ```
 
-Example: `20250420T100000Z_committee_hearing.json`
+Example: `20250611T040000Z_subcommittee_hearings_held_hr_3619_econo_d2f1ce7d.json`
 
-### Schema
+The slugified name is cut at 40 characters, so it isn't unique on its own (on usa, every hearing of one
+committee on one day shares it). `name_hash` is the first 8 hex characters of the SHA-1 of the event's full
+`name`. So each event has its own file, under the same name every night, as long as no two events share both
+date and name (none of usa-119's 766 do; two that did would share one file).
 
-```json
-{
-  "name": "string (required)",
-  "description": "string",
-  "start_date": "ISO 8601 datetime (required)",
-  "end_date": "ISO 8601 datetime (optional)",
-  "location": {
-    "name": "string",
-    "note": "string"
-  },
-  "status": "string (confirmed/tentative/cancelled)",
-  "classification": "string",
-  "media": [
-    {
-      "name": "string",
-      "type": "string",
-      "links": [
-        {
-          "url": "string (required)",
-          "media_type": "string"
-        }
-      ]
-    }
-  ],
-  "agenda": [
-    {
-      "description": "string",
-      "order": "integer",
-      "subjects": ["array of strings"],
-      "related_entities": [
-        {
-          "entity_type": "bill",
-          "entity_id": "string",
-          "note": "string"
-        }
-      ]
-    }
-  ],
-  "participants": [
-    {
-      "name": "string",
-      "entity_type": "person",
-      "note": "string"
-    }
-  ]
-}
-```
+### Which session, and which bill
+
+An event is linked through `agenda[].related_entities[]` entries with `entity_type: "bill"`: their `name`
+("HR 3619"), with the spaces removed, is the bill's folder name (`bills/HR3619`). (`bill_id` is OpenStates'
+pseudo id, `~{"identifier": "HR 3619"}`, not a folder name.) The event is saved under the session of the first
+such bill this repo holds. An event naming several bills is saved once, under that first bill's session only
+(the other bills' sessions don't get a copy).
+
+- An event whose bill isn't here yet waits in `.windycivi/errors/event_archive/`, named like its saved file
+  (date, name, hash), so the same event is one copy however many nights it waits. It is saved on the night
+  its bill arrives. The run's summary counts these as "waiting for their bill".
+- An event that names no bill stays in `event_archive/` too, and is counted as "naming no bill".
+- An event that found its bill but couldn't be saved is listed in `.windycivi/errors/event_failed/` (tonight's
+  failures only), with its error. It's counted in the run's summary and flagged with an error annotation. It
+  doesn't fail the run.
+- Events without a `legislative_session` (usa's have none) aren't filed in `errors/missing_session/`: the
+  archive holds them until they're linked.
+
+### Known gap: a corrected date or name leaves the old file
+
+The file name comes from the event's date and name. If the source corrects either, tonight's event is saved
+under a new name, and the old file stays, with the old date or name. Format doesn't remove it. A bill
+scraped tonight doesn't mean all its events were: a jurisdiction can scrape events separately from bills, so
+removing files on that guess could lose real events. Read each file's own `start_date` and `name`. Where two
+files name the same bill and committee on nearby dates, the newer one may be a correction of the older.
 
 ### Example
 
+`20250611T040000Z_subcommittee_hearings_held_hr_3619_econo_d2f1ce7d.json` (usa-119):
+
 ```json
 {
-  "name": "Committee Hearing on Healthcare Reform",
-  "description": "Discussion of proposed amendments to the Affordable Care Act",
-  "start_date": "2025-04-20T10:00:00+00:00",
-  "end_date": "2025-04-20T14:00:00+00:00",
-  "location": {
-    "name": "Room 216, Hart Senate Office Building"
-  },
+  "name": "Subcommittee Hearings Held - HR 3619 - Economic Opportunity Subcommittee",
+  "all_day": false,
+  "start_date": "2025-06-11T04:00:00+00:00",
+  "end_date": "",
   "status": "confirmed",
-  "classification": "committee-meeting",
+  "classification": "event",
+  "description": "",
+  "upstream_id": "",
+  "location": {
+    "name": "Washington, DC 20004",
+    "note": "",
+    "coordinates": null
+  },
+  "media": [],
+  "documents": [],
+  "links": [],
+  "participants": [
+    {
+      "name": "Economic Opportunity Subcommittee",
+      "entity_type": "organization",
+      "note": "participant",
+      "organization_id": "~{\"name\": \"Economic Opportunity Subcommittee\"}"
+    }
+  ],
   "agenda": [
     {
-      "description": "Opening statements",
-      "order": 1,
-      "subjects": ["Healthcare"],
+      "description": "Associated Bills",
+      "classification": [],
       "related_entities": [
         {
+          "name": "HR 3619",
           "entity_type": "bill",
-          "entity_id": "S 567",
-          "note": "Primary bill under discussion"
+          "note": "consideration",
+          "bill_id": "~{\"identifier\": \"HR 3619\"}"
         }
-      ]
+      ],
+      "subjects": [],
+      "media": [],
+      "notes": [],
+      "order": 0,
+      "extras": {}
     }
-  ]
+  ],
+  "sources": [
+    {
+      "url": "https://www.govinfo.gov/bulkdata/BILLSTATUS/119/hr/BILLSTATUS-119hr3619.xml",
+      "note": ""
+    }
+  ],
+  "extras": {},
+  "jurisdiction": {
+    "id": "ocd-jurisdiction/country:us/government",
+    "name": "United States",
+    "classification": "country",
+    "division_id": "ocd-division/country:us"
+  }
 }
 ```
 
@@ -691,6 +805,31 @@ All processed data includes `_processing` fields to track when updates occurred.
   rebuilds the bill's `substance.jsonl` when it differs from `text_extraction_from_content_update`, the one it
   recorded at the bill's last extraction
 - **text_extraction_latest_update**: When bill text was last extracted
+- **substance_rebuild** (two-branch repos, written by extract): the rebuild token(s) the bill's `substance.jsonl`
+  was last built under (`all:<token> <state>:<token>`, from states.json's `_rebuild` and the state's `rebuild`). When
+  a PR changes a token, extract rebuilds every bill of that state (or every state) once, from its originals on
+  `files`, downloading nothing. A token for some sessions only (`{"*": <as before>, "222": <new>}`) is recorded with
+  the session (`nj/222:<token>`) and rebuilds those sessions only; a map without `"*"` is refused. Rebuilds run
+  after the run's new and changed bills. Absent while no token is set
+- **substance_rebuild_failed** (two-branch repos, written by extract): the token a rebuild of this bill failed
+  under (the builder failed on the bill alone, and built another bill of its session). Its `substance.jsonl`
+  stays the one from before; it's an error the night it fails and isn't rebuilt again for that token. Removed when
+  the bill is next built. At most 10 bills of a repo are marked under one token, over all its runs
+  (`EXTRACT_MAX_MARKS`, default 10): once 10 are marked, the next bill that fails on its own stops extract, and
+  the rest wait until the settings are fixed and the token changed
+- **text_extraction_from_content_update** (two-branch repos, written by extract): the `content_latest_update` of
+  the version last extracted (`""` if it had none). `versions-not-held` instead means a rebuild found versions in
+  the bill's metadata that `files` holds no copy of: the next normal extract takes the bill down the full path
+  once, tries to download them and writes the real value back. If a download fails but the bill holds another
+  version, the bill counts as extracted: the missing version waits for the bill to change or the next token
+- **text_extraction_unavailable** (written by extract): `{reason, checked_at, …}` when the bill's text can't be
+  had (a dead link, no text layer, a placeholder page). Extract stops retrying it every run, re-checks it when the
+  bill changes or the mark is 15 days old. A mark is current until a later run gets text for the bill: that run
+  stamps `text_extraction_latest_update`, and a mark whose `checked_at` is earlier is out of date (in a fresh repo
+  extract also removes it; in the old layout it stays). The current marks are the source: the repo's
+  `.extraction_unavailable.json` lists every bill with one (`bill_id`, `reason`, `checked_at`, and
+  `metadata_file` relative to the repo, sorted by path), rebuilt from all of them at each save, whichever run set
+  them. With none, the file is removed
 
 ### Action-Level Processing
 
@@ -933,7 +1072,7 @@ path = ... / f"state:{state_abbr}" / ...
 │   ├── bills/{bill_id}/
 │   │   ├── metadata.json           ← Main bill data
 │   │   ├── action_logs.jsonl       ← Actions (append-only, one per line)
-│   │   ├── vote_event_logs.jsonl   ← Roll calls (append-only, one per line)
+│   │   ├── vote_event_logs.jsonl   ← Roll calls (append-only, one per line; one exception: relabels/)
 │   │   └── files/*                 ← Bill text (PDF, XML, extracted)
 │   └── events/*.json               ← Committee hearings
 │

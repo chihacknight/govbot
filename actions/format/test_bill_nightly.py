@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -22,6 +23,7 @@ from pathlib import Path
 from handlers import bill as H
 from postprocessors.cleanup_placeholders import cleanup_placeholders
 from utils import bill_guards as G
+from utils import log_jsonl as L
 from utils.io_utils import load_json_files
 from utils.process_utils import process_and_save
 from utils.timestamp_tracker import read_latest_timestamps
@@ -164,6 +166,80 @@ class EveryBillEveryNight(Nights):
         self.assertEqual(log[1]["action"]["description"], "(H) 1st Reading")
         self.assertEqual(log[1]["first_seen"], NIGHTS[1])
         self.assertEqual(self.meta()["actions"][0]["description"], "(H) 1st Reading")
+
+    def test_a_wording_the_source_goes_back_to_is_logged_once_as_current(self):
+        # usa-119 H.J.Res. 223: "Passed Senate ... Consent." (12-22) -> "... Consent. (consideration: CR S6841)"
+        # (12-29) -> the first wording again (12-31). Readers take the last line per id, which stayed on the
+        # middle wording: the flip back was never logged, since its wording was already in the file.
+        a, b = "Passed Senate without amendment by Unanimous Consent.", \
+            "Passed Senate without amendment by Unanimous Consent. (consideration: CR S6841)"
+        self.night(bill(actions=[action(a)]))
+        self.night(bill(actions=[action(b)]))
+        self.night(bill(actions=[action(a)]))
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], [a, b, a])
+        self.assertEqual(len({l["id"] for l in log}), 1)  # one action, corrected twice
+        self.assertEqual(log[2]["first_seen"], NIGHTS[2])
+        before = self.snapshot()
+        self.night(bill(actions=[action(a)]))  # and then nothing more
+        self.assertEqual([l["action"]["description"] for l in self.log()], [a, b, a])
+        self.assertEqual(
+            {k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")},
+            {k: v for k, v in before.items() if k.endswith(".jsonl")})
+
+    def test_both_wordings_in_tonights_scrape_add_nothing(self):
+        # The last line's wording is still in the scrape, so it stays current: nothing to correct.
+        self.night(bill(actions=[action("(H) First Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        self.night(bill(actions=[action("(H) First Reading"), action("(H) 1st Reading")]))
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["(H) First Reading", "(H) 1st Reading"])
+
+    def two_copies(self, new_first):
+        # Sartaj's review of #662, 1: two copies of one bill in each scrape (leftovers of a failed scrape) that word
+        # an action differently. Each copy saw the other's wording as gone from the scrape, so every night added a
+        # line for both, and the log could end on the old wording. Tonight's scrape is every file of the bill.
+        old, new = "(H) First Reading", "(H) 1st Reading"
+        self.night(bill(actions=[action(old)]))
+        copies = [bill(actions=[action(new)]), bill(actions=[action(old)])]
+        copies = copies if new_first else copies[::-1]
+        self.night(*copies)  # the new wording: one correction
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], [old, new])
+        self.assertEqual(log[0]["id"], log[1]["id"])
+        before = {k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")}
+        self.night(*copies)
+        self.night(*copies)
+        self.assertEqual({k: v for k, v in self.snapshot().items() if k.endswith(".jsonl")}, before)  # nothing more
+
+    def test_two_copies_that_word_an_action_differently_add_nothing_after_the_first_night(self):
+        self.two_copies(new_first=True)
+
+    def test_two_copies_in_the_other_order_too(self):
+        self.two_copies(new_first=False)
+
+    def test_a_bill_with_a_null_session_is_filed_and_the_others_are_written(self):
+        # Sartaj's review of e1d1e7b9f: scrape_action_keys read every file before the session check, so one bill
+        # with "legislative_session": null raised TypeError before any bill was written
+        self.night(bill("HB70", legislative_session=None), bill())
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["Introduced"])
+        self.assertFalse(self.bill_dir("HB70").exists())
+        self.assertTrue(any((self.errors / "missing_session").iterdir()))
+
+    def test_a_file_the_loop_sets_aside_isnt_read_before_it(self):
+        # review of ff1841ecf, 3: the pre-pass read files the loop files away (a session not in the mapping, or not
+        # the expected one), so a malformed one (actions that aren't objects) stopped the night before any bill
+        self.night(bill("HB70", legislative_session="1999", actions=["not an action"]), bill())
+        self.assertEqual([l["action"]["description"] for l in self.log()], ["Introduced"])
+        self.assertTrue(any((self.errors / "unknown_session").iterdir()))
+
+    def test_a_plain_rewording_is_logged_as_before(self):
+        # A -> B (no flip back): one correction, as before this change, and nothing more on the next night.
+        self.night(bill(actions=[action("(H) First Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        self.night(bill(actions=[action("(H) 1st Reading")]))
+        log = self.log()
+        self.assertEqual([l["action"]["description"] for l in log], ["(H) First Reading", "(H) 1st Reading"])
+        self.assertEqual(log[0]["id"], log[1]["id"])
 
     def test_rewording_already_in_the_log_keeps_its_stamp(self):
         # WY HB0144: the backfill logged the rewording; metadata.json still had the
@@ -418,6 +494,115 @@ class VoteKeys(Nights):
         self.assertNotIn("::warning::", out)
         self.assertEqual(len(report), 2)
 
+    def likely(self, bill, rule="added_day"):
+        return {"kind": "likely_rename", "bill": bill, "path": f"country:us/state:il/sessions/104th/bills/{bill}",
+                "id": "x", "old_ids": ["x"], "new_id": "x~1", "old_key": "K", "new_key": "K_2026-02-05",
+                "rule": rule, "vote": "identical", "first_seen": "2026-12-16T00:43:28+00:00"}
+
+    def renames(self):
+        path = self.errors.parent / G.RENAMES_FILE
+        return [json.loads(l) for l in path.read_text().splitlines()] if path.exists() else []
+
+    def test_likely_renames_get_one_line_per_night_and_a_count_per_rule(self):
+        night = self.days_ago(0)
+        found = [self.likely(f"HB{n}") for n in range(1, 61)] + [self.likely("SB1", "added_part"), self.renamed("HB9999")]
+        out, report = self.finish(night, found)
+        self.assertEqual(out.count("likely renamed vote(s)"), 1)
+        self.assertIn("::warning::At least 61 likely renamed vote(s) in IL tonight (61 new line(s) in .windycivi/vote_key_renames.jsonl); "
+                      "the one-time relabel (actions/format/relabel_vote_keys.py, one commit per repo on an OK) fixes them", out)
+        # Their own kind: main's renamed_key findings keep their own 50.
+        self.assertIn({**self.renamed("HB9999"), "state": "il", "night": night}, report)
+        # One summary entry: "more" beyond the 50 listed (the digest counts it) and the night's count per rule.
+        self.assertIn({"kind": "likely_rename", "more": 11, "by_rule": {"added_day": 60, "added_part": 1}, "state": "il", "night": night}, report)
+        self.assertEqual(len([e for e in report if e["kind"] == "likely_rename"]), 51)
+        out, report = self.finish(self.days_ago(0, hour=18), [self.likely("SB2")])
+        self.assertIn({"kind": "likely_rename", "more": 0, "by_rule": {"added_day": 1}, "state": "il", "night": self.days_ago(0, hour=18)}, report)
+
+    def test_the_renames_file_keeps_every_pair_once_and_forever(self):
+        self.finish(self.days_ago(30), [self.likely(f"HB{n}") for n in range(1, 61)])  # no cap
+        entries = self.renames()
+        self.assertEqual(len(entries), 60)
+        self.assertEqual({k: entries[0][k] for k in ("path", "bill", "session", "old_key", "new_key", "rule", "vote", "night", "old_ids", "new_id", "state")},
+                         {"path": "country:us/state:il/sessions/104th/bills/HB1", "bill": "HB1", "session": "104th", "old_key": "K",
+                          "new_key": "K_2026-02-05", "rule": "added_day", "vote": "identical", "night": "2026-12-16T00:43:28Z",
+                          "old_ids": ["x"], "new_id": "x~1", "state": "il"})
+        raw = (self.errors.parent / G.RENAMES_FILE).read_bytes()
+        # A re-run of that scrape, a re-format of it later, and quiet nights add nothing and remove nothing (no
+        # expiry: the pair is pending until the relabel lists it).
+        out, _ = self.finish(self.days_ago(30), [self.likely(f"HB{n}") for n in range(1, 61)])
+        self.assertIn("(0 new line(s) in", out)
+        self.finish(self.days_ago(1), [self.likely("HB1")])
+        self.finish(self.days_ago(0), [])
+        self.assertEqual((self.errors.parent / G.RENAMES_FILE).read_bytes(), raw)
+        # A new pair is appended after the others.
+        self.finish(self.days_ago(0, hour=18), [self.likely("HB61")])
+        self.assertEqual([e["bill"] for e in self.renames()][-2:], ["HB60", "HB61"])
+
+    def test_the_renames_file_night_is_always_a_utc_stamp(self):
+        stamp = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+        cases = [("2026-12-16T00:43:28-05:00", None, "2026-12-16T05:43:28Z"),  # offsets become UTC
+                 ("2026-12-16T00:43:28Z", None, "2026-12-16T00:43:28Z"),
+                 ("2026-12-16T00:43:28", None, "2026-12-16T00:43:28Z"),  # no offset: taken as UTC
+                 ("not a time", "2026-12-17T01:02:03+00:00", "2026-12-17T01:02:03Z"),  # unreadable: the run's night
+                 (None, None, None)]  # neither: the run's own time
+        for n, (first_seen, night, want) in enumerate(cases):
+            guards = G.BillGuards(self.errors, "il", night)
+            guards.vote_keys.append({**self.likely(f"HB{n}"), "first_seen": first_seen})
+            with contextlib.redirect_stdout(io.StringIO()):
+                guards.finish()
+            got = self.renames()[-1]["night"]
+            self.assertRegex(got, stamp)
+            if want:
+                self.assertEqual(got, want)
+            else:
+                self.assertEqual(got, G._utc(guards.started))
+                self.assertLess(abs(datetime.now(timezone.utc) - datetime.fromisoformat(got.replace("Z", "+00:00"))), timedelta(minutes=5))
+
+    def test_a_line_that_doesnt_read_is_skipped_with_a_warning_never_fatal(self):
+        good = json.dumps({"path": "country:us/state:il/sessions/104th/bills/HB1", "old_key": "K", "new_key": "K_2026-02-05"})
+        path = self.errors.parent / G.RENAMES_FILE
+        for label, content in (("blank", good + "\n\n"), ("torn", good + "\n" + good[:20]), ("not an object", "[1]\n" + good + "\n"),
+                               ("no final newline", good)):
+            with self.subTest(label):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+                out, _ = self.finish(self.days_ago(0), [])  # a quiet night
+                self.assertEqual(path.read_text(), content)  # left as it was, for a person to fix
+                self.assertEqual("::warning::vote_key_renames.jsonl line" in out, label != "no final newline")
+                out, _ = self.finish(self.days_ago(0, hour=18), [self.likely("HB1"), self.likely("HB2")])
+                after = path.read_text()
+                self.assertTrue(after.startswith(content) and after.endswith("\n"))
+                # HB1 is known (from the good line), HB2 is appended on a line of its own.
+                self.assertIn("(1 new line(s) in", out)
+                self.assertEqual(json.loads(after.splitlines()[-1])["bill"], "HB2")
+
+    def test_a_key_with_a_unicode_line_separator_stays_one_line(self):
+        # json.dumps(ensure_ascii=False) writes U+2028 and U+0085 raw; str.splitlines() would split the line there,
+        # skip both halves and append the pair again every night.
+        odd = {**self.likely("HB1"), "new_key": "K_2026-02-05\u2028\u0085x"}
+        self.finish(self.days_ago(1), [odd])
+        raw = (self.errors.parent / G.RENAMES_FILE).read_bytes()
+        out, _ = self.finish(self.days_ago(0), [odd])
+        self.assertIn("(0 new line(s) in", out)
+        self.assertNotIn("doesn't read as a pair", out)
+        self.assertEqual((self.errors.parent / G.RENAMES_FILE).read_bytes(), raw)
+
+    def test_a_pair_with_ambiguous_keys_is_one_line_per_candidate(self):
+        both = ["K_2026-02-05", "K_2026-02-05_2"]
+        found = [{**self.likely("HB1"), "new_key": k, "new_keys": both, "vote": "ambiguous"} for k in both]
+        out, _ = self.finish(self.days_ago(0), found)
+        # One vote, two candidate keys: the warning counts votes.
+        self.assertIn("At least 1 likely renamed vote(s)", out)
+        self.assertIn("1 of them are ambiguous (2 candidate keys", out)
+        self.assertEqual([(e["new_key"], e["new_keys"], e["vote"]) for e in self.renames()], [(k, both, "ambiguous") for k in both])
+        # Main's per-kind line leaves likely_rename to its own line.
+        self.assertNotIn("show likely_rename", out)
+
+    def test_no_likely_rename_no_file(self):
+        out, _ = self.finish(self.days_ago(0), [self.renamed("HB1")])
+        self.assertNotIn("likely renamed vote", out)
+        self.assertFalse((self.errors.parent / G.RENAMES_FILE).exists())
+
     def test_old_findings_age_out(self):
         self.finish(self.days_ago(8), [self.renamed("HB1")])
         self.assertIsNone(self.finish(self.days_ago(0), [])[1])
@@ -439,6 +624,314 @@ class VoteKeys(Nights):
         self.night(bill(), votes=[vote("https://ga.gov/v/1")])
         [found] = json.loads((self.errors / G.VOTE_KEY_FILE).read_text())
         self.assertEqual((found["kind"], found["bill"], found["old_key"]), ("renamed_key", "HB69", "http://ga.gov/v/1"))
+
+
+
+class RelabelledKeyReturns(Nights):
+    """After the one-time relabel, an old key that comes back is flagged: a finding and a line in
+    .windycivi/vote_key_returns.jsonl. The log is written as main writes it."""
+
+    K, N = "S1270_upper_SBA", "S1270_upper_SBA_2026-01-14"
+    PATH = "country:us/state:ga/sessions/2026/bills/HB69"
+
+    def vote(self, key, yes=3):
+        return {"identifier": "", "motion_text": "Do Pass", "start_date": "2026-01-14", "result": "pass",
+                "organization": UPPER, "legislative_session": "2026", "bill_identifier": "HB69",
+                "dedupe_key": key, "counts": [{"option": "yes", "value": yes}], "votes": []}
+
+    def manifest(self, *lines, name="2026-12-02-vote-keys-abc1234.jsonl", raw=""):
+        folder = self.repo / ".windycivi" / G.RELABELS_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("".join(json.dumps(l) + "\n" for l in lines) + raw, encoding="utf-8")
+
+    def relabelled(self, old=None, new=None, path=None, action="relabelled"):
+        return {"path": path or self.PATH, "old_key": old or self.K, "new_key": new or self.N, "action": action,
+                "night": "2026-12-01T10:00:00Z"}
+
+    def returns(self):
+        path = self.repo / ".windycivi" / G.RETURNS_FILE
+        return [json.loads(l) for l in path.read_text(encoding="utf-8").split("\n") if l] if path.exists() else []
+
+    def findings(self):
+        path = self.errors / G.VOTE_KEY_FILE
+        return [f for f in json.loads(path.read_text()) if f.get("kind") == G.RETURNED] if path.exists() else []
+
+    def vote_log(self):
+        return (self.bill_dir() / "vote_event_logs.jsonl").read_bytes()
+
+    def test_a_relabelled_old_key_that_comes_back_is_flagged_and_logged_as_main_logs_it(self):
+        self.night(bill(), votes=[self.vote(self.N)])  # after the relabel: the vote reads under N
+        self.manifest(self.relabelled())
+        out = self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])  # the scraper sends K again
+        self.assertIn("::warning::1 relabelled old vote key(s) came back in GA tonight (1 new line(s) in "
+                      ".windycivi/vote_key_returns.jsonl)", out)
+        self.assertNotIn("show relabelled_key_returned", out)  # not on main's per-kind line too
+        [line] = self.returns()
+        logged = [json.loads(l) for l in self.vote_log().decode().split("\n") if l]
+        self.assertEqual(line, {"bill": "HB69", "id": logged[-1]["id"], "new_key": self.N, "night": "2026-12-02T10:00:00Z",
+                                "old_key": self.K, "path": self.PATH, "session": "2026", "state": "ga", "vote": "identical"})
+        self.assertEqual(list(line), sorted(line))
+        [found] = self.findings()
+        self.assertEqual({k: found[k] for k in ("kind", "path", "bill", "old_key", "new_key", "id", "vote", "state")},
+                         {"kind": G.RETURNED, "path": self.PATH, "bill": "HB69", "old_key": self.K, "new_key": self.N,
+                          "id": logged[-1]["id"], "vote": "identical", "state": "ga"})
+        # The same scrape again: K matches its own line, nothing is logged, nothing new is flagged.
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])
+        self.assertEqual(len(self.returns()), 1)
+        # A correction under K is logged under K's id and flagged again, on its own night, as "differs".
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K, yes=4)])
+        self.assertEqual([(r["night"], r["vote"]) for r in self.returns()],
+                         [("2026-12-02T10:00:00Z", "identical"), ("2026-12-04T10:00:00Z", "differs")])
+        # Main's writer, no manifest: the same nights give the same log bytes.
+        mine = self.vote_log()
+        other = Nights("setUp"); other.setUp()
+        try:
+            for votes in ([self.vote(self.N)], [self.vote(self.N), self.vote(self.K)], [self.vote(self.N), self.vote(self.K)],
+                          [self.vote(self.N), self.vote(self.K, yes=4)]):
+                other.night(bill(), votes=votes)
+            self.assertEqual((other.bill_dir() / "vote_event_logs.jsonl").read_bytes(), mine)
+            self.assertFalse((other.repo / ".windycivi" / G.RETURNS_FILE).exists())
+        finally:
+            other.tearDown()
+
+    def test_no_manifest_no_return_and_only_relabelled_lines_of_this_bill_count(self):
+        self.night(bill(), votes=[self.vote(self.N)])
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])
+        self.assertEqual((self.returns(), self.findings()), ([], []))  # no manifest: nothing
+        self.manifest(self.relabelled(action="kept"), self.relabelled(action="declined"),
+                      self.relabelled(path="country:us/state:ga/sessions/2026/bills/HB70"),
+                      self.relabelled(old="Other_key"))
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K, yes=5)])
+        self.assertEqual(self.returns(), [])
+
+    def test_a_return_with_no_line_under_the_new_key(self):
+        self.manifest(self.relabelled())
+        self.night(bill(), votes=[self.vote(self.K)])
+        self.assertEqual([r["vote"] for r in self.returns()], ["no_line"])
+
+    def test_manifests_read_by_name_a_later_line_wins_and_bad_ones_never_stop_the_night(self):
+        folder = self.repo / ".windycivi" / G.RELABELS_DIR
+        self.manifest(self.relabelled(new="first"), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(), name="2026-12-02-vote-keys-bbbbbbb.jsonl", raw="not json\n[1]\n")
+        (folder / "2026-12-03-vote-keys-ccccccc.jsonl").write_bytes(b"\xff\xfe not utf-8")
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            got = G.read_relabelled(folder)
+        self.assertEqual(got, {self.PATH: {self.K: self.N}})
+        self.assertIn("2026-12-02-vote-keys-bbbbbbb.jsonl line 2 doesn't read", out.getvalue())
+        self.assertIn("2026-12-03-vote-keys-ccccccc.jsonl doesn't read", out.getvalue())
+        self.assertEqual(G.read_relabelled(self.repo / "nowhere"), {})
+        self.night(bill(), votes=[self.vote(self.K)])  # the night still runs and flags it
+        self.assertEqual(len(self.returns()), 1)
+
+    def test_a_chain_reports_the_final_key_and_a_loop_ends(self):
+        M = self.N + "_2"
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(old=self.N, new=M), name="2026-12-02-vote-keys-bbbbbbb.jsonl")
+        folder = self.repo / ".windycivi" / G.RELABELS_DIR
+        self.assertEqual(G.read_relabelled(folder), {self.PATH: {self.K: M, self.N: M}})
+        self.night(bill(), votes=[self.vote(M), self.vote(self.K)])
+        self.assertEqual([(r["old_key"], r["new_key"], r["vote"]) for r in self.returns()], [(self.K, M, "identical")])
+        # A loop: M -> K makes K live again, and N and M old keys of K.
+        self.manifest(self.relabelled(old=M, new=self.K), name="2026-12-03-vote-keys-ccccccc.jsonl")
+        self.assertEqual(G.read_relabelled(folder), {self.PATH: {self.N: self.K, M: self.K}})
+
+    def folder(self):
+        return self.repo / ".windycivi" / G.RELABELS_DIR
+
+    def test_a_relabel_undone_leaves_the_live_key_unflagged(self):
+        # K -> N, later N -> K: K is live, N the old key. A correction of K is no return.
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(old=self.N, new=self.K), name="2026-12-02-vote-keys-bbbbbbb.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.N: self.K}})
+        self.night(bill(), votes=[self.vote(self.K)])
+        self.night(bill(), votes=[self.vote(self.K, yes=9)])
+        self.assertEqual(self.returns(), [])
+
+    def test_a_chain_out_of_order_leaves_the_middle_key_live(self):
+        # N -> M first, then K -> N: K's lines are under N, and N is live again.
+        M = self.N + "_2"
+        self.manifest(self.relabelled(old=self.N, new=M), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(), name="2026-12-02-vote-keys-bbbbbbb.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: self.N}})
+
+    def test_a_later_kept_line_drops_the_old_key(self):
+        # K -> N relabelled; K came back; a person kept K (a later kept line): its later corrections aren't flagged.
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])
+        self.manifest(dict(self.relabelled(action="kept"), night="2026-12-03T10:00:00Z", settles_return=True),
+                      name="2026-12-03-vote-keys-ccccccc.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {})
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K, yes=7)])
+        self.assertEqual(len(self.returns()), 1)
+        # A kept line for another pair of K's (a decision's D2) leaves K -> N alone.
+        self.manifest(self.relabelled(new=self.N + "_2", action="kept"), self.relabelled(),
+                      name="2026-12-03-vote-keys-ccccccc.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: self.N}})
+
+    def rebuilt(self, votes, night=1):
+        """NIGHTS[night]'s scrape formatted again, as a rebuild does."""
+        module = sys.modules[type(self).__module__]
+        with mock.patch.object(module, "NIGHTS", [NIGHTS[night]] * len(NIGHTS)):
+            return self.night(bill(), votes=votes)
+
+    def test_a_return_logged_again_after_its_settle_names_the_settling_manifest(self):
+        self.night(bill(), votes=[self.vote(self.N)])
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        old_scrape = [self.vote(self.N), self.vote(self.K, yes=5)]
+        self.night(bill(), votes=old_scrape)
+        [r] = self.returns()
+        self.assertNotIn("after_settle", r)
+
+        def settle(name):  # as the relabel tool does: K's lines go to N under N's id, and a settles_return line
+            path = self.bill_dir() / "vote_event_logs.jsonl"
+            lines = [json.loads(l) for l in path.read_text().split("\n") if l]
+            n_id = next(l["id"] for l in lines if l["vote_event"]["dedupe_key"] == self.N)
+            for l in lines:
+                if l["vote_event"]["dedupe_key"] == self.K:
+                    l["vote_event"]["dedupe_key"], l["id"] = self.N, n_id
+            path.write_text("".join(L.dumps(l) + "\n" for l in lines))
+            self.manifest(dict(self.relabelled(), settles_return=True, night=r["night"]), name=name)
+
+        settle("2026-12-05-vote-keys-bbbbbbb.jsonl")
+        self.assertEqual(len(L.read_votes(self.bill_dir() / "vote_event_logs.jsonl")), 1)
+        self.rebuilt(old_scrape)  # a rebuild re-formats the same old scrape: the same night
+        self.assertEqual(len(L.read_votes(self.bill_dir() / "vote_event_logs.jsonl")), 2)  # read twice again
+        again = self.returns()
+        self.assertEqual([x.get("after_settle") for x in again], [None, "2026-12-05-vote-keys-bbbbbbb.jsonl"])
+        self.assertEqual({k: v for k, v in again[1].items() if k != "after_settle"}, {**r, "id": again[1]["id"]})
+        self.rebuilt(old_scrape)  # once more, before another settle: nothing new
+        self.assertEqual(len(self.returns()), 2)
+        settle("2026-12-07-vote-keys-ccccccc.jsonl")  # a second settle, then the same re-format
+        self.rebuilt(old_scrape)
+        self.assertEqual([x.get("after_settle") for x in self.returns()],
+                         [None, "2026-12-05-vote-keys-bbbbbbb.jsonl", "2026-12-07-vote-keys-ccccccc.jsonl"])
+
+    def test_a_later_night_after_a_settle_is_a_plain_return(self):
+        self.night(bill(), votes=[self.vote(self.N)])
+        self.manifest(self.relabelled(), dict(self.relabelled(), settles_return=True, night="2026-12-01T10:00:00Z"))
+        self.night(bill(), votes=[self.vote(self.N), self.vote(self.K)])  # 12-02: after the settle's night
+        [r] = self.returns()
+        self.assertNotIn("after_settle", r)
+
+    def test_a_return_isnt_also_reported_as_a_renamed_key(self):
+        # Keys of one form (NJ's dated ones): main's writer reports the returned line as renamed_key N -> K too.
+        K, N = "S1270_upper_SBA_2026-01-13", "S1270_upper_SBA_2026-01-14"
+        self.night(bill(), votes=[self.vote(N)])
+        self.manifest(self.relabelled(old=K, new=N))
+        out = self.night(bill(), votes=[self.vote(K)])
+        kinds = [f["kind"] for f in json.loads((self.errors / G.VOTE_KEY_FILE).read_text())]
+        self.assertEqual(kinds, [G.RETURNED])
+        self.assertNotIn("renamed_key", out)
+        other = Nights("setUp"); other.setUp()  # main's writer does report it
+        try:
+            other.night(bill(), votes=[self.vote(N)])
+            other.night(bill(), votes=[self.vote(K)])
+            self.assertIn("renamed_key", [f["kind"] for f in json.loads((other.errors / G.VOTE_KEY_FILE).read_text())])
+        finally:
+            other.tearDown()
+
+    def test_a_settle_line_maps_the_old_key_to_its_key_now_and_keeps_the_chain(self):
+        # K -> N, then N -> M; a settle line for the stale return (K, N) mustn't make N live again.
+        M = self.N + "_2"
+        self.manifest(self.relabelled(), name="2026-12-01-vote-keys-aaaaaaa.jsonl")
+        self.manifest(self.relabelled(old=self.N, new=M), name="2026-12-02-vote-keys-bbbbbbb.jsonl")
+        self.manifest(dict(self.relabelled(), settles_return=True), dict(self.relabelled(new=M), settles_return=True),
+                      name="2026-12-03-vote-keys-ccccccc.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: M, self.N: M}})
+
+    def test_only_manifest_named_files_are_read(self):
+        self.manifest(self.relabelled(), name="hand-fix.jsonl")
+        self.assertEqual(G.read_relabelled(self.folder()), {})
+
+    def test_a_relabelled_line_without_its_path_or_keys_warns(self):
+        self.manifest({"action": "relabelled", "old_key": self.K}, self.relabelled())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            got = G.read_relabelled(self.folder())
+        self.assertEqual(got, {self.PATH: {self.K: self.N}})
+        self.assertIn("line 1 doesn't read", out.getvalue())
+
+    def test_a_deeply_nested_manifest_line_is_skipped_not_fatal(self):
+        self.manifest(self.relabelled(), raw="[" * 200000 + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(G.read_relabelled(self.folder()), {self.PATH: {self.K: self.N}})
+        self.assertIn("line 2 doesn't read", out.getvalue())
+
+    def test_a_reader_that_raises_is_a_warning_and_the_night_goes_on(self):
+        self.manifest(self.relabelled())
+        with mock.patch.object(G, "read_relabelled", side_effect=MemoryError):
+            out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("couldn't be read (MemoryError)", out)
+        self.assertTrue((self.bill_dir() / "vote_event_logs.jsonl").exists())
+
+    def test_a_returns_file_with_a_torn_utf8_byte_is_not_fatal(self):
+        self.manifest(self.relabelled())
+        path = self.repo / ".windycivi" / G.RETURNS_FILE
+        path.write_bytes(b'{"old_key": "caf\xc3')
+        out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("vote_key_returns.jsonl line 1 doesn't read as a return", out)
+        raw = path.read_bytes().split(b"\n")
+        self.assertEqual((raw[0], json.loads(raw[1])["old_key"]), (b'{"old_key": "caf\xc3', self.K))
+
+    def test_a_torn_byte_inside_a_string_is_an_unreadable_line_in_both_files(self):
+        # "é" cut to \xc3 inside a key: the line must not read as a pair (a replaced character would make it a
+        # second, different pair, and the relabel tool's strict read would then fail on the file).
+        good = {"path": "country:us/state:nj/sessions/222/bills/S1", "old_key": "Café", "new_key": "Café_2026",
+                "night": "2026-12-01T00:00:00Z"}
+        for name in (G.RENAMES_FILE, G.RETURNS_FILE):
+            with self.subTest(name=name):
+                path = self.repo / ".windycivi" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                torn = (json.dumps(good, ensure_ascii=False, sort_keys=True) + "\n").encode().replace("é".encode(), b"\xc3", 1)
+                path.write_bytes(torn)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    n = G.BillGuards._append_new(path, name, [good], lambda e: (e.get("path"), e.get("old_key"), e.get("new_key")))
+                self.assertIn(f"{name} line 1 doesn't read", out.getvalue())
+                self.assertEqual(n, 1)  # the good pair is appended once, the torn line kept for a person
+                self.assertTrue(path.read_bytes().startswith(torn))
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(G.BillGuards._append_new(path, name, [good], lambda e: (e.get("path"), e.get("old_key"), e.get("new_key"))), 0)
+
+    def test_a_returns_file_that_cant_be_appended_to_is_a_warning(self):
+        self.manifest(self.relabelled())
+        real = open
+        def refuse(file, mode="r", *a, **k):
+            if str(file).endswith(G.RETURNS_FILE) and "a" in mode:
+                raise PermissionError("read-only")
+            return real(file, mode, *a, **k)
+        with mock.patch("builtins.open", refuse):
+            out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("vote_key_returns.jsonl couldn't be appended to (PermissionError)", out)
+        self.assertTrue((self.bill_dir() / "vote_event_logs.jsonl").exists())
+
+    def test_a_returned_check_that_raises_is_a_warning_and_the_log_is_written(self):
+        self.manifest(self.relabelled())
+        with mock.patch.object(L, "_returned", side_effect=KeyError("x")):
+            out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("returned old keys couldn't be checked (KeyError)", out)
+        self.assertEqual(self.returns(), [])
+        self.assertTrue((self.bill_dir() / "vote_event_logs.jsonl").exists())
+
+    def test_an_old_key_line_under_the_new_keys_id_is_no_return(self):
+        # NC's old form with changed counts lands under N's id: readers read it as a version of N.
+        K, N = "[H]-285", "https://www.ncleg.gov/Legislation/Votes/RollCallVoteTranscript/2025/H/285"
+        vote = lambda key, yes: {**self.vote(key, yes), "identifier": "RC 285"}
+        self.night(bill(), votes=[vote(N, 3)])
+        self.manifest(self.relabelled(old=K, new=N))
+        self.night(bill(), votes=[vote(K, 4)])
+        self.assertEqual(len(L.read_votes(self.bill_dir() / "vote_event_logs.jsonl")), 1)
+        self.assertEqual(self.returns(), [])
+
+    def test_the_returns_file_keeps_a_bad_line_and_starts_a_fresh_one_after_a_missing_newline(self):
+        self.manifest(self.relabelled())
+        path = self.repo / ".windycivi" / G.RETURNS_FILE
+        path.write_text('{"torn', encoding="utf-8")
+        out = self.night(bill(), votes=[self.vote(self.K)])
+        self.assertIn("vote_key_returns.jsonl line 1 doesn't read", out)
+        raw = path.read_text(encoding="utf-8").split("\n")
+        self.assertEqual((raw[0], json.loads(raw[1])["old_key"], raw[2]), ('{"torn', self.K, ""))
 
 
 def _case_sensitive_disk() -> bool:

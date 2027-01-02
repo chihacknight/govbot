@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://github.com/chihacknight/govbot/actions/format/schemas/vote_event_log.schema.json",
   "title": "Vote event log line",
-  "description": "One line of a bill's vote_event_logs.jsonl (bills/{bill_id}/vote_event_logs.jsonl): one roll call, appended the first time the pipeline saw it, or again (same id) when a later scrape corrects its result, counts or member votes. Append-only.",
+  "description": "One line of a bill's vote_event_logs.jsonl (bills/{bill_id}/vote_event_logs.jsonl): one roll call, appended the first time the pipeline saw it, or again (same id) when a later scrape corrects its result, counts or member votes. Append-only, with one exception: a one-time relabel of renamed vote keys (actions/format/relabel_vote_keys.py), in vote logs only, one commit per repo, listed in .windycivi/relabels/, changes dedupe_key and id on the renamed votes' lines; line order and first_seen are unchanged. A reader diffing for new lines should skip a relabel commit.",
   "type": "object",
   "required": [
     "id",

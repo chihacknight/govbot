@@ -26,6 +26,17 @@ The documents as the states sent them (PDFs and web pages), and the text read fr
   - All of them: `git fetch --depth 1 origin refs/govbot/files:refs/govbot/files`, then `git show refs/govbot/files:<path>`.
 - **An older repo** (no `.windycivi/layout`) keeps them on `main`, so the clone above already has them.
 
+## Where this data comes from
+
+**This session runs govbot's fix of the OpenStates scraper**, not OpenStates' own image, until OpenStates releases the fix.
+
+- **The fix:** Adds the 2027-2028 Session to the session list, so the scrape passes OpenStates' session check now that ncleg.gov lists it; reads the members listed as Unaffiliated on each roll-call vote page, who were left out of the voter list.
+- **Its code:** [`tamara-builds/openstates-scrapers` commit `ced407336`](https://github.com/tamara-builds/openstates-scrapers/commit/ced4073369c5a64061de0c44e5f7dfda7318c90e) on branch [`nc-2027-build`](https://github.com/tamara-builds/openstates-scrapers/tree/nc-2027-build), built on OpenStates' [`372608d7b`](https://github.com/openstates/openstates-scrapers/commit/372608d7b02bdf13cf650fd69353f4773ae62afd).
+- **The image:** `ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:3f3b376c0c647e1938a20a7b26a43be600ba38817796c55dea881300c6eda756`
+- **At OpenStates:** not sent yet. This session goes back to OpenStates' own image once the fix is merged and released.
+
+Sources, dates and known gaps: [PROVENANCE.md](PROVENANCE.md).
+
 ---
 
 ## ⚙️ Where This Repo Fits

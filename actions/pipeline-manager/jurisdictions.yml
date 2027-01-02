@@ -192,26 +192,6 @@ states:
       # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Regular Session (2025-03-04 to
       # 05-02), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
       # true`: no old data repo holds it.
-    - id: 2025A
-      schedule: manual
-      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session A (from
-      # 2025-01-27), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
-      # true`: no old data repo holds it.
-    - id: 2025B
-      schedule: manual
-      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session B (from
-      # 2025-01-27), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
-      # true`: no old data repo holds it.
-    - id: 2025C
-      schedule: manual
-      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2025 Special Session C (from
-      # 2025-02-11), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
-      # true`: no old data repo holds it.
-    - id: 2026E
-      schedule: manual
-      # Never held (2027-01-01, Tamara: "no reason to wait"): the 2026 Special Session E (2026-05-12
-      # to 05-29), over. One run on Ida (the state's runner), then archived the usual way. No `seed:
-      # true`: no old data repo holds it.
     old_repos:
       status: history
       scraper: govbot-history/fl-legislation-scraper
@@ -238,9 +218,15 @@ states:
     - working
     sessions:
     - id: 38th
+      schedule: manual
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/gu-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
+      # Manual from 2027-01-01, was daily: OpenStates' GU bills scraper always reads
+      # guamlegislature.gov/bills/ (the site's current term) and stamps every bill with the session
+      # it's given. Once the site moves to the 39th Guam Legislature (early January 2027), a 38th
+      # scrape would save 39th bills as 38th. The last 38th scrape runs by hand, while the site
+      # still shows the 38th, before the session is archived.
     old_repos:
       status: history
       data: govbot-history/gu-legislation-pre-fresh-2026-12-12
@@ -473,14 +459,6 @@ states:
     scraper_labels:
     - working
     sessions:
-    - id: '2025'
-      schedule: manual
-      runner: github
-      # Catch-up (2026-12-06): archived (govbot-archive/mo-2025) from the July 2025 snapshot; 7 bills
-      # behind (the September 2025 veto session). One last scrape for a correction commit to the
-      # archive repo. No seed: mo-legislation-data doesn't hold 2025.
-      # runner: github is a test: no address block is recorded for MO's proxy. It goes back to
-      # the proxy only if a GitHub run with a cold cache proves one.
     - id: '2027'
       # New session (2026-12-30): the 2027 Regular Session begins 2027-01-06; OpenStates has 1,447
       # bills (12-30). No `seed: true`: no old data repo holds it. Daily until the session is
@@ -501,6 +479,38 @@ states:
       # Until the fresh-repo move (2026-12) this session was scraped into the state's one repo,
       # govbot-data/mp-legislation, now old_repos.data in govbot-history. Its scraper was renamed
       # to this pair's, so old_repos has no scraper.
+      # Our image: an overlay on OpenStates' published image (Docker Hub, built 2026-12-31 from
+      # upstream 372608d7b), with two files from the patch entry's fix_commit copied over it:
+      #   FROM openstates/scrapers@sha256:af966b4fc09667fc80a9d884a11a052e40a4e85faea0d306861017635fd439d0
+      #   COPY scrapers/mp/__init__.py scrapers/mp/bills.py /opt/openstates/openstates/scrapers/mp/
+      # That's our committee-reports fix (bills.py byte for byte as on the old image) plus the 25th
+      # in the session list: without it, OpenStates' session check stops every MP scrape once
+      # cnmileg.net lists 25. Stays on GitHub's runner.
+      # Stage 1 of the fix on Ida 2026-12-31 (on the old image): the same 368 bills; only
+      # `documents` differ (106 committee reports on 85 bills). The committee-reports part then ran
+      # clean on the old image from 2027-01-01 (run 53085018538).
+      # Moved to this image on the apply date below, from sha256:d7cdc79b… (eb7fcdccb + the fix).
+      # Tested on Ida 01-01: a full session 24 scrape
+      # matched live field by field (368 bills; only _id and scraped_at differ).
+      # Rollback: restore the whole old `patch:` block (fork_branch fix/mp-committee-reports,
+      # fix_commit b05f6e178…, base_upstream 1945e4427…) along with the old digest
+      # sha256:d7cdc79b…, which still resolves, and set `since` to the rollback day. It works only
+      # while cnmileg.net doesn't list 25.
+      # Two fixes in one fix_commit (pipeline-manager/README.md, "Checked"). The committee-reports part
+      # goes upstream on its own, as its own issue and PR from fix/mp-committee-reports b05f6e178 (one
+      # fix per PR); its check follows the fix's code, so the 01-01 run on the old image counts, and
+      # it's tracked by hand in its notes. This entry's `checked` waits for the session-list part,
+      # which can be checked only once cnmileg.net lists 25.
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:223146210f46915c1c8c2bb2a295c08d05719a139488fee645aa402269f53381
+      patch:
+        stage: running-patched
+        fixes: adds each bill's House and Senate committee reports, with links to their PDFs, to
+          the bill's documents; adds the 25th Commonwealth Legislature to the session list, so the
+          scrape still passes OpenStates' session check once the site lists it
+        fork_branch: tamara-builds/openstates-scrapers:mp-25-session
+        fix_commit: '8e21442ff6d421791840289c115a6b47f23f5662'
+        base_upstream: '372608d7b02bdf13cf650fd69353f4773ae62afd'
+        since: '2027-01-01'
     old_repos:
       status: history
       data: govbot-history/mp-legislation-pre-fresh-2026-12-12
@@ -547,9 +557,45 @@ states:
     - working
     scraper_labels:
     - working
+    # Upstream listed the 2027-2028 Session in 1cc2bc828 (2027-01-01), and openstates/scrapers:latest
+    # (built 2027-01-01 15:52Z) passes the session check again. 2025's image is now kept only for the
+    # Unaffiliated voters fix; a 2027 pair should use the same image so its votes get that fix too.
     sessions:
     - id: '2025'
       seed: true
+      # Our image: an overlay on OpenStates' published image (Docker Hub, built 2026-12-31 from
+      # upstream 372608d7b), with scrapers/nc from the patch entry's fix_commit copied over it:
+      #   FROM openstates/scrapers@sha256:af966b4fc09667fc80a9d884a11a052e40a4e85faea0d306861017635fd439d0
+      #   COPY scrapers/nc/ /opt/openstates/openstates/scrapers/nc/
+      # ncleg.gov lists the "2027-2028 Session" since ~2027-01-01, and without it in the session list
+      # OpenStates' session check stops every NC scrape (run 53142273486 on 2027-01-01 fell back to
+      # the nightly data). Its start, 2027-01-13, is ncleg.gov's convening date; the end, 2028-07-01,
+      # is a placeholder following 2025's. Stays on the proxy runner, as before.
+      # Two fixes in one fix_commit (pipeline-manager/README.md, "Checked"). Each goes upstream on its
+      # own, as its own issue and PR: the session entry from nc-2027-session 43fefbb13, the
+      # Unaffiliated voters from fix/nc-unaffiliated-voters e80424d96 (one fix per PR). This entry's
+      # `checked` waits for both parts.
+      # Stage 1 on Ida 2027-01-01: the session check passes (upstream's image fails it); a full 2025
+      # scrape with the session part matched 12-31's field by field (2,343 bills and 783 votes, only
+      # _id and scraped_at differ). The voters part: the same 2,343 bills and 783 votes; only `votes`
+      # differs, on 124 House roll calls that gain the two members listed as Unaffiliated (govbot-notes
+      # claude-chats/patched-scrapers/nc-unaffiliated-stage1-2027-01-01.md).
+      # The session half is upstream: 1cc2bc828 adds "2027-2028 Session" (start 2027-01-13, end
+      # 2027-07-30, active False), released in openstates/scrapers:latest on 2027-01-01. Our image
+      # still carries our own entry (end 2028-07-01) until it is rebuilt with the voters fix alone.
+      # Rollback: back to openstates/scrapers:latest (remove docker_image and patch:) only once the
+      # voters fix is merged and released upstream; going back early drops the Unaffiliated members
+      # again.
+      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:3f3b376c0c647e1938a20a7b26a43be600ba38817796c55dea881300c6eda756
+      patch:
+        stage: running-patched
+        fixes: adds the 2027-2028 Session to the session list, so the scrape passes OpenStates'
+          session check now that ncleg.gov lists it; reads the members listed as Unaffiliated on
+          each roll-call vote page, who were left out of the voter list
+        fork_branch: tamara-builds/openstates-scrapers:nc-2027-build
+        fix_commit: 'ced4073369c5a64061de0c44e5f7dfda7318c90e'
+        base_upstream: '372608d7b02bdf13cf650fd69353f4773ae62afd'
+        since: '2027-01-01'
     old_repos:
       status: history
       scraper: govbot-history/nc-legislation-scraper
@@ -620,10 +666,10 @@ states:
     - working
     scraper_labels:
     - working
-    # Every nj session needs 222's docker_image and patch: until our NJ fix is in
-    # openstates/scrapers:latest. On OpenStates' own image a session has no codification cites,
-    # while actions/substance (states.json, source_map.csv) says nj collects them. Don't rebuild
-    # 221 until it runs the fix.
+    # Our NJ citations fix is in OpenStates' own image since 2027-01-01 (openstates-scrapers#6226,
+    # merged as 2d424d154; openstates/scrapers:latest built 15:52Z), so every nj session gets the
+    # codification cites on the default image. Before that it had none, while actions/substance
+    # (states.json, source_map.csv) says nj collects them.
     sessions:
     - id: '221'
       schedule: manual
@@ -639,15 +685,25 @@ states:
       # Our NJ citations fix: upstream openstates/scrapers eb7fcdccb (pinned by digest) + scrapers/nj/bills.py
       # from the patch entry's fix_commit. Stage 1 on Ida 2026-12-31: the same 11,872 bills; only
       # `citations` (174 in 98 bills) and `extras` (116) differ. Stays on GitHub's runner.
-      docker_image: ghcr.io/govbot-openstates-scrapers/openstates-scrapers@sha256:5539e4ab4e79fd75de54847c4b37debc226738f39ddfda9b451dfc890eb1ca1e
+      # At OpenStates since 2027-01-01: our issue openstates/issues#1477 and PR
+      # openstates/openstates-scrapers#6226 (branch pr/nj-codification-citations: this fix_commit's
+      # bills.py on upstream main 372608d7b, plus a test commit). Merged 2027-01-01 15:49Z as
+      # 2d424d154 and in openstates/scrapers:latest (sha256:79a42f72…, built 15:52Z): its
+      # nj/bills.py is byte for byte this fix_commit's. So back on the default image: one run
+      # compared with the current data, then the patch entry is deleted.
       patch:
-        stage: running-patched
+        stage: back
         fixes: adds the New Jersey Statutes an enacted law is codified at (the Legislature's
           Codification column) as the bill's citations
         fork_branch: tamara-builds/openstates-scrapers:fix/nj-codification-citations
         fix_commit: '45ae27a505a64bd79915af5b95b06ee75fc5692e'
         base_upstream: '1945e4427f2e85d610bc7dc9e74adac886e61002'
-        since: '2026-12-31'
+        our_issue: openstates/issues#1477
+        our_pr: openstates/openstates-scrapers#6226
+        since: '2027-01-01'
+        checked: '2027-01-01'
+        checked_commit: '45ae27a505a64bd79915af5b95b06ee75fc5692e'
+        checked_notes: claude-chats/patched-scrapers/nj-222-checked-2027-01-01.md
     old_repos:
       status: history
       data: govbot-history/nj-legislation-pre-fresh-2026-12-12
@@ -805,6 +861,19 @@ states:
       seed: true
       # Catch-up (2026-12-06): archived (govbot-archive/ri-2026), 7 bills behind. One last scrape for
       # a correction commit to the archive repo.
+      # Our RI vote-motion fix, stage test (nothing published; this session keeps OpenStates' image).
+      # The scraper kept a vote page's last header line as the motion, so Senate amendment votes read
+      # "Passage" (14 pairs checked at the source). Fork commit local until her OK to push; stage 1 on
+      # Ida waits for Pipeline's vote-key fix. The entry moves to RI's 2027 session once that pair is
+      # added (January sessions). Notes: govbot-notes claude-chats/patched-scrapers/ri-vote-motion-2027-01-01.md
+      patch:
+        stage: test
+        fixes: takes each vote's motion from the question lines on its vote page, not the page's
+          last header line (amendment votes no longer read "Passage")
+        fork_branch: tamara-builds/openstates-scrapers:fix/ri-vote-motion
+        fix_commit: 'be66d693fc4204311219127d2c93d248982e3333'
+        base_upstream: '372608d7b02bdf13cf650fd69353f4773ae62afd'
+        since: '2027-01-01'
     old_repos:
       status: history
       scraper: govbot-history/ri-legislation-scraper
@@ -910,6 +979,9 @@ states:
         fix_commit: '22318d82d8c22bfe48399b2337427024c103c3ff'
         base_upstream: 'eb7fcdccb5d2a5f5672d07b9e00fdb81f7c8c999'
         since: '2026-12-31'
+        checked: '2027-01-01'
+        checked_commit: '22318d82d8c22bfe48399b2337427024c103c3ff'
+        checked_notes: claude-chats/patched-scrapers/usa-119-checked-2027-01-01.md
     old_repos:
       status: history
       data: govbot-history/usa-legislation-pre-fresh-2026-12-12
@@ -939,13 +1011,6 @@ states:
     labels:
     - working
     sessions:
-    - id: '2026S1'
-      seed: true
-      runner: github
-      # Catch-up (2026-12-06): paused since 09-29; 12 bills have newer actions.
-      # Daily until the session is archived (12-06 rule).
-      # runner: github is a test: no address block is recorded for VA's proxy. It goes back to
-      # the proxy only if a GitHub run with a cold cache proves one.
     - id: '2027'
     old_repos:
       status: history

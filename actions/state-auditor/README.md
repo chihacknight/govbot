@@ -25,6 +25,8 @@ this auditor can detect", never "verified".
 | Did it update the data | Each run's `audit-summary-…` artifact (kept 30 days) | See below |
 | Fallback | `.windycivi/warning_history.json` | Only without an artifact, and only when one run finished that UTC day (it keeps one entry per day) |
 | New bills | The data repo's `.windycivi/latest_timestamp_seen.txt` (`new_bills_seen`) and its `format.yml` runs | A day without an entry is "no new bills (format ran)" only if format ran |
+| Likely vote-key renames | The data repo's `.windycivi/vote_key_renames.jsonl` (format's, #684) and the relabel manifests in `.windycivi/relabels/` | See the rules below. 1 call for a repo without the file; with it, 1 more for the listing and 1 per manifest (at most 200; 20 MB a file, 50 MB a repo) |
+| Old vote keys back after the relabel | The data repo's `.windycivi/vote_key_returns.jsonl` (format's, #699) and the same relabel manifests | See the rules below. 1 call for a repo without the file; with it, the manifests the renames read already read, never read again (without a renames file, 1 for the listing and 1 per manifest). Same limits, the returns file counted in the repo's 50 MB |
 | Per-state settings | `audit-settings.yml` (this folder has the starting copy) | See `settings.py`: `KNOWN_SETTINGS` lists every setting |
 | What it knew yesterday | `state.json`, committed by the calling workflow | Each run judged once; open items and when they started |
 | Patched and local scrapers | `jurisdictions.yml`'s `patch:` and `local_reason:` (through `load_pairs`) | The weekly "Patched scrapers" section and its items, below |
@@ -92,15 +94,86 @@ this auditor can detect", never "verified".
   start date; when it closes because the newer failures have their own causes, the daily log says so. Every repo missing the same day (within 24 h; GitHub dropping a day)
   is one daily-log line, never needs you.
 - **Heads-up** (daily log): the same bill skipped 3 scheduled runs in a row.
+- **Likely vote-key renames** (format, #684): the scraper renamed a roll call's key (NJ added the vote's day, PR a
+  `-000N`), so format logged the same vote again under the new key and readers read it twice, until a one-time
+  relabel of that repo (#688) on Tamara's OK. Each manifest line (`<YYYY-MM-DD>-vote-keys-<commit7>.jsonl`) has an
+  `action`: `relabelled`, `kept` (a person decided it's no rename: the new key stays a roll call of its own) or
+  `declined`. A kept or declined line has a `reason` code (kept's default is `person_separate`); a relabelled line's
+  isn't read, nor any other field (a note, ids, commits). Each pair (path, old_key, new_key) in the renames
+  file is one of:
+  - **done**: a `relabelled` or `kept` line lists it (either wins over a decline, in any manifest and any order);
+  - **pending**: no manifest line lists it and it isn't ambiguous: a relabel OK is waiting;
+  - **for a person to decide**: only declined lines list it (counted under the last reason in manifest order:
+    manifests by name, so by the date in it, two of one day by the commit part of the name; lines in file order),
+    or it's `ambiguous` (two or more new keys could be the one old vote; one line per candidate). An ambiguous group
+    (path, old_key, night) is done only when every candidate is relabelled or kept; until then its open candidates
+    count as pairs, so pending, done and a person's add up to the pairs in the file.
+
+  Each reason is posted in plain words: "where the old key named two roll calls", "in 1 ambiguous group, where two
+  new keys could be the one old vote", and words for each of #688's other codes; a code without words shows as
+  written in backticks. At most 5 reasons are named (the most pairs first), then "and N other reasons".
+  One item per repo: while any pair is pending, "NJ 222: 12 likely vote-key renames … a relabel OK is waiting", with
+  the pairs for a person named apart ("; 7 more for a person to decide (5 where the old key named two roll calls;
+  2 in 1 ambiguous group, where two new keys could be the one old vote)"); with only those left, its own item that
+  never asks for a relabel OK ("NJ 222: 7 likely vote-key renames for a person to decide (…); 1,806 of 1,813
+  relabelled", "relabelled or kept" once any are kept), so plain pairs coming back after that post as new or "Back".
+  Its link goes to `relabels/` once any manifest exists, else to the renames file; its check names only the sources
+  that apply (the declined lines, the ambiguous groups). Rules are posted as code (`` `added_day` ``). It's posted
+  with the oldest night as its start and, as every item, keeps its first start while it's open; the same pairs the
+  next night are the same item, and a manifest covering some lowers the count. It clears only when none is left;
+  back within 2 runs is "Back". No renames file and no item open is nothing; no `relabels/` folder is no manifests.
+  A line that isn't what format or the relabel writes (a `rule` or `reason` outside `[a-z_]{1,40}`, a `vote` outside
+  identical/differs/ambiguous, an `action` missing or other than relabelled/kept/declined, a kept or declined line
+  without a reason code, a night that doesn't read), a
+  failed read, over 200 manifests, a file over 20 MB or the renames file and manifests together over 50 MB (checked
+  from the listing's sizes before any manifest is downloaded, and again on each read, which stops past the limit),
+  or the renames file gone while an item is open (it's never removed, so that's no
+  relabel) is named in "Couldn't read" and keeps the item as it was. Errors give line numbers and values cut to 40
+  characters inside backticks. A `.jsonl` in `relabels/` named otherwise is named there too (the first 5, then "and
+  N more") and isn't read, so it can never clear pairs.
+- **Old vote keys back after the relabel** (format, #699): after a relabel, the scraper logged a roll call under its
+  old key again. Each line of `.windycivi/vote_key_returns.jsonl` is one return (path, old_key, new_key, night),
+  with `vote` `identical` or `differs` (against the new key's newest line) or `no_line` (the new key has none). For
+  a key relabelled twice (K→N→M) the return names the last key, M. A return is **settled** only by a manifest line
+  in `relabels/` for the same (path, old_key, new_key) as written, marked `"settles_return": true` (JSON true; a
+  string or 1 isn't), `relabelled` or `kept`, whose `night` is the return's or later (agreed with format fixes on
+  2027-01-01; #699's DATA_STRUCTURES.md says the same). The relabel's own lines carry no `settles_return` and never
+  settle a return: a return's night is a scrape's commit time, which needn't come after the relabel's. A manifest
+  line without a night that reads settles nothing. A return the writer noted after it was already settled (an old
+  scrape formatted again) carries `"after_settle"`: the settling manifest's name (named like a manifest, or it's
+  refused). It's settled only by such a line that also carries `"settles_after"` equal to it, an exact match, with
+  no ordering of names; a return without `after_settle` only by a line without `settles_after`, and a
+  `settles_after` that isn't a string settles nothing (agreed with format fixes on 2027-01-01, "settles_after: exact
+  match"). A return is (path, old_key, new_key, night, after_settle), a missing one a value of its own; its example
+  adds "again after the settle in `<manifest>`". Open returns count per key (path, old_key, new_key), however
+  many nights it came back on. It's "the same vote" only when every open return of it (every one since its last
+  settle) was `identical`, as #702 relabels a key again only then; otherwise "different" when any was `differs`,
+  else "nothing under the new key to compare" (`no_line`). While any key is "different", the check adds that a
+  "different" can also be the same vote as an earlier version of the new key's roll call (corrected later), so
+  before keeping one a person compares it with the new key's earlier lines in the bill's vote log (keeping the same
+  vote records it twice; #702's report names such a key `new_key_changed_since`). One item per repo,
+  `vote_key_returns:`, while any key is open: "NJ 222: 3 old vote keys came back after the relabel, for a person to
+  decide (2 the same vote, 1 different)" (`no_line` reads "nothing under the new key to compare"), with
+  up to 5 keys in code spans in its check, each with its full night stamp. It never asks for a relabel OK. It's
+  posted with the oldest open night as its start and, as every item, keeps its first start while it's open; it
+  clears when every return is settled.
+  No file is nothing; a line without path, old_key, new_key, night or vote, a vote outside those three, or a night
+  not in `YYYY-MM-DDTHH:MM:SSZ` is named in "Couldn't read" and keeps the item as it was, as a failed read or the
+  file gone while the item is open does (it's never removed). The manifests are read once per repo: the renames
+  read's are used as they are (one that failed there fails here, never read again); a repo without a renames file
+  lists and reads them here, and names misnamed ones the same way. Lines end at "\n" only, and a missing last
+  newline reads the same. Only this file is read: the errors file's `relabelled_key_returned` findings are the same
+  returns, kept 7 nights, and the jsonl holds every one, settled or not.
 - **Patched scrapers** (`jurisdictions.yml`'s `patch:`: our fix of an OpenStates scraper runs until upstream
   releases it; each stage move is Tamara's edit to that file). Checked daily; the section is in the Sunday summary only, with each session's
-  stage, days in it, clean days, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from
+  stage, days in it, whether it's checked, the PR, the patched files and PROVENANCE.md, and a "Staying local" line from
   `local_reason`. Needs you only when there's something to do (Tamara, 12-30):
-  - **ready for upstream**: stage running-patched with `patch_clean_days` (3) days that had a clean scheduled run
-    after the `since` day (a run earlier that day may predate the switch). A clean run is `updated`: a fresh scrape with failure type `NONE`, whether or not anything was
-    new, so a quiet session still gets there. A fallback, any failure type (the shrink guard's
-    `P1_SHRINKING_OUTPUT` included) or a scrape of 0 bills ends the count; `unknown` neither counts nor ends it;
-    manual runs don't count, and a session on `schedule: manual` is never ready;
+  - **ready for upstream**: stage running-patched whose entry records it as **checked** (Tamara, 2027-01-01; it
+    replaced 3 clean days): `checked` (the date), `checked_commit` and `checked_notes` (the written expectation and
+    the runs). That's judged by hand: it ran in the live pipeline and the case it fixes occurred, the output matched
+    the expectation, and a second run changed nothing new (a live run, scheduled or started by hand). The auditor can't tell, so it only reads the
+    record: ready while `checked_commit` is `fix_commit` (either abbreviated); once `fix_commit` moves on, the section
+    says ⚠️ check it again (or move `checked_commit` if the fix's code is the same), and it isn't ready;
   - **ready to go back**: our PR merged and in `openstates/scrapers:latest`;
   - **rebase**: upstream changed a file under our fix since `base_upstream` (until our PR is merged);
   - **a PR closed without merging** (rework it, or stay on our image without a PR: `stage: upstream`), and **no `PROVENANCE.md`** (the README's

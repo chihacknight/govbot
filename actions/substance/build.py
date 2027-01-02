@@ -528,10 +528,19 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
                 if sp.get("skip_if_same_as") and a.get("abstract", "").strip() in seen_titles:
                     continue
                 cav = ["state_mislabels"] if s != "state_summary" else []
-                label = (a.get("note") or sp["label"]) if sp.get("label_from_note") else sp["label"]
+                # label_from_note: the note is the label ("summary"). label_with_note: the label, then the note in
+                # parentheses, for a note that alone would read as something else (usa's is the version's stage,
+                # "Introduced in Senate": "CRS summary (Introduced in Senate)").
+                note = a.get("note") or ""
+                if sp.get("label_with_note"):
+                    label = f"{sp['label']} ({note})" if note else sp["label"]
+                elif sp.get("label_from_note"):
+                    label = note or sp["label"]
+                else:
+                    label = sp["label"]
                 add(line(bill_key, s, rows[s], id=f"{s}:abstracts:{i}", status="have", label=label,
                          by_settings=True, read_from="data", how="copied", text=a.get("abstract"), caveats=cav, not_checked=["not_compared_with_state"],
-                         state_note=("OpenStates field 'abstracts' (note '%s')" % a.get("note", "")) if cav else None))
+                         state_note=("OpenStates field 'abstracts' (note '%s')" % a.get("note", "")) if cav else sp.get("note")))
 
     # 2. Versions: the text we extracted, pointing at the original.
     texts_for_cut = []

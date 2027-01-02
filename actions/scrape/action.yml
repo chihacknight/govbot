@@ -69,15 +69,45 @@ runs:
         echo "Working root: ${RUNNER_TEMP}"
 
     # A UTC day stamp so the scrape cache below can only be reused within the
-    # same calendar day (see the "Cache scrapes" step for the full rationale).
+    # same calendar day (see the "Cache scrapes" step for the full rationale),
+    # and whether this scrape may use that cache at all.
     - name: Compute cache day stamp
       id: cache-stamp
       if: inputs.use-scrape-cache != 'true'
       shell: bash
-      run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      env:
+        STATE: ${{ inputs.state }}
+        SCRAPE_SCRAPERS: ${{ inputs.scrapers }}
+        # Scrapers that put an API key in their URLs. scrapelib's cache names its files by
+        # URL, query string included, so the key would be stored in this repo's Actions
+        # cache, which a pull request's workflow from a fork can restore. These run with no
+        # Actions cache. One entry per line: <state> (all its scrapers) or <state>:<scraper>.
+        # Checked 2027-01-01 against OpenStates 372608d7b:
+        #   ny          apiclient.py and events.py send NEW_YORK_API_KEY as ?key=
+        #   usa:events  events.py sends CONGRESS_GOV_API_KEY as ?api_key=
+        # DC and IN send their keys as headers, which aren't in the cache's file names.
+        KEY_IN_URL: |
+          ny
+          usa:events
+      run: |
+        set -euo pipefail
+        echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+        scrapers=" ${SCRAPE_SCRAPERS:-bills} "
+        use=true
+        while read -r entry; do
+          [ -n "$entry" ] || continue
+          st="${entry%%:*}"; sc=""
+          [ "$st" = "$entry" ] || sc="${entry#*:}"
+          [ "$st" = "$STATE" ] || continue
+          if [ -z "$sc" ] || [[ "$scrapers" == *" $sc "* ]]; then
+            use=false
+            echo "No Actions cache for this scrape: ${entry} puts an API key in its URLs."
+          fi
+        done <<< "$KEY_IN_URL"
+        echo "use=${use}" >> "$GITHUB_OUTPUT"
 
     - name: Cache scrapes (best-effort)
-      if: inputs.use-scrape-cache != 'true'
+      if: inputs.use-scrape-cache != 'true' && steps.cache-stamp.outputs.use == 'true'
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/_working/_cache
@@ -182,12 +212,95 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
+        TGZ: ${{ github.workspace }}/scrape-snapshot-nightly.tgz
+      # Updates the one `nightly` release in place. It used to delete the release and create it
+      # again, with the delete's error hidden (`2>/dev/null || true`): when a delete failed
+      # (wy-2027, 2026-12-31), the create stopped on "a release with the same tag name already
+      # exists", and the run committed nothing. Now every error shows, each GitHub call is tried
+      # up to 3 times, and the old asset keeps serving until the new one is there: the new file
+      # goes up as `incoming-<name>`, then the old asset is deleted and the new one renamed. The
+      # tag isn't moved; readers find the asset by the tag's name.
+      # If it fails, the run goes on and its last step fails the job. Tested offline by
+      # test_nightly_release.sh.
       run: |
-        gh release delete nightly --yes --repo "${{ github.repository }}" 2>/dev/null || true
-        gh release create nightly \
-          --repo "${{ github.repository }}" \
-          --title "Nightly OpenStates scrape" \
-          "${{ github.workspace }}/scrape-snapshot-nightly.tgz"
+        # A failure here doesn't stop the run: the data is still committed, and the last step
+        # ("Fail the job if the nightly release wasn't updated") marks the run red (Tamara, 01-01).
+        set +e
+        (
+          set -euo pipefail
+          name="$(basename "$TGZ")"
+          retry() {  # <command...>: up to 3 tries; each failure's message stays in the log
+            local i
+            for i in 1 2 3; do
+              if "$@"; then return 0; fi
+              if [ "$i" -lt 3 ]; then echo "  (try $i of 3 failed: $1 $2; retrying)" >&2; sleep "${RETRY_WAIT:-5}"; fi
+            done
+            return 1
+          }
+          release_json() {  # -> the release's JSON; returns 4 when there is no release (404)
+            local i out
+            for i in 1 2 3; do
+              if out="$(gh api "repos/$GH_REPO/releases/tags/nightly" 2>&1)"; then printf '%s' "$out"; return 0; fi
+              case "$out" in *"HTTP 404"*) return 4 ;; esac
+              out="${out//$'\n'/ }"  # one line, so ::error:: shows gh's status too
+              echo "  (try $i of 3: couldn't read the nightly release: $out)" >&2
+              if [ "$i" -lt 3 ]; then sleep "${RETRY_WAIT:-5}"; fi
+            done
+            echo "::error::Couldn't read the nightly release: $out" >&2
+            return 1
+          }
+          asset_id() {  # <asset name> [state] -> its id, or nothing; fails on a bad read
+            local json id
+            json="$(release_json)" || return 1
+            id="$(printf '%s' "$json" | jq -r --arg n "$1" --arg s "${2:-}" \
+              '.assets[] | select(.name == $n and ($s == "" or .state == $s)) | .id')" || {
+              echo "::error::The nightly release's answer isn't a list of assets: ${json:0:300}" >&2; return 1; }
+            case "$id" in
+              '') ;;
+              *[!0-9]*) echo "::error::Unexpected asset id for $1: ${id:0:100}" >&2; return 1 ;;
+            esac
+            printf '%s' "$id"
+          }
+          rc=0; release_json >/dev/null || rc=$?
+          if [ "$rc" -eq 4 ]; then
+            retry gh release create nightly --repo "$GH_REPO" --title "Nightly OpenStates scrape" "$TGZ"
+            exit 0
+          fi
+          [ "$rc" -eq 0 ] || exit 1
+          # A leftover from a run that stopped mid-swap. If the old asset was already deleted and
+          # the leftover finished uploading, it's the only copy: rename it into place. Otherwise
+          # (the old asset is there, or the leftover's upload never finished) delete it.
+          left="$(asset_id "incoming-$name")"
+          if [ -n "$left" ]; then
+            left_done="$(asset_id "incoming-$name" uploaded)"
+            have="$(asset_id "$name")"
+            if [ -z "$have" ] && [ -n "$left_done" ]; then
+              retry gh api -X PATCH "repos/$GH_REPO/releases/assets/$left_done" -f name="$name" >/dev/null
+            else
+              retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$left"
+            fi
+          fi
+          # --clobber: a try that failed partway may leave its own half-uploaded incoming- behind;
+          # without it, the next try would stop on "already exists".
+          mkdir -p "$RUNNER_TEMP/nightly-incoming"
+          cp "$TGZ" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
+          retry gh release upload nightly --clobber --repo "$GH_REPO" "$RUNNER_TEMP/nightly-incoming/incoming-$name"
+          new="$(asset_id "incoming-$name" uploaded)"
+          if [ -z "$new" ]; then
+            echo "::error::incoming-$name isn't on the nightly release after its upload; the old $name stays"; exit 1
+          fi
+          old="$(asset_id "$name")"
+          if [ -n "$old" ]; then retry gh api -X DELETE "repos/$GH_REPO/releases/assets/$old"; fi
+          retry gh api -X PATCH "repos/$GH_REPO/releases/assets/$new" -f name="$name" >/dev/null
+          echo "nightly release updated: $name (asset $new)"
+        )
+        rc=$?
+        if [ "$rc" -ne 0 ]; then
+          echo "NIGHTLY_RELEASE_FAILED=1" >> "$GITHUB_ENV"
+          echo "::error::The nightly release wasn't updated (exit $rc; the error is above). The scraped data is still committed, and the run ends red."
+        fi
+        exit 0
 
     - name: Build archive manifest (immutable)
       if: env.SCRAPE_TARBALL == 'present'
@@ -718,6 +831,20 @@ runs:
             exit 1
           fi
         fi
+
+    # The nightly release couldn't be updated ("Update nightly release (rolling)" set the mark):
+    # the data went on to be committed, so the run is marked red only here, at the end. Runs
+    # only when every step before it passed, so the data really was committed.
+    - name: Fail the job if the nightly release wasn't updated
+      if: env.NIGHTLY_RELEASE_FAILED == '1'
+      shell: bash
+      run: |
+        if [ "${{ inputs.commit-and-push }}" = "true" ]; then
+          echo "::error::The scraped data was committed, but the nightly release (the fallback copy) wasn't updated: see \"Update nightly release (rolling)\" above."
+        else
+          echo "::error::The nightly release (the fallback copy) wasn't updated: see \"Update nightly release (rolling)\" above."
+        fi
+        exit 1
 
     # The scraper's Docker image couldn't be pulled and wasn't on the runner: no scrape ran,
     # and none will until that is fixed, so older data must not hide it. After the commit, so
