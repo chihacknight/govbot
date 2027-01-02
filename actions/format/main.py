@@ -13,6 +13,7 @@ from utils.file_utils import ensure_session_mapping
 from utils.process_utils import process_and_save
 from postprocessors.event_bill_linker import link_events_to_bills_pipeline
 from postprocessors.cleanup_placeholders import cleanup_placeholders
+from utils.set_aside import session_starts
 from utils.file_utils import verify_folder_exists
 from utils.log_jsonl import has_legacy_logs
 
@@ -148,12 +149,18 @@ def main(
         )
 
     # 6. Cleanup placeholder files (post-processing)
-    cleanup_stats = cleanup_placeholders(repo_root, first_seen=first_seen)
+    cleanup_stats = cleanup_placeholders(
+        repo_root, first_seen=first_seen, starts=session_starts(openstates_data_folder)
+    )
 
     print("\n📊 Processing summary:")
     print(f"Bills saved: {counts.get('bills', 0)}")
     print(f"Vote events saved: {counts.get('votes', 0)}")
     print(f"Placeholders cleaned: {cleanup_stats['placeholders_deleted']}")
+    set_aside = counts.get("votes_set_aside", 0) + cleanup_stats.get("votes_set_aside", 0)
+    if set_aside:
+        # Tonight's votes not logged as their bill's, and lines taken out of placeholder logs.
+        print(f"Votes set aside: {set_aside} (not their bill's; .windycivi/errors/placeholder_votes_set_aside.jsonl)")
     if cleanup_stats["orphans_found"] > 0:
         print(f"⚠️  Orphaned bills found: {cleanup_stats['orphans_found']} (see report)")
     if event_stats:

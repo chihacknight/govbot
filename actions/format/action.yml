@@ -204,6 +204,7 @@ runs:
         BILLS_SAVED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Bills saved: \K\d+' || echo "0")
         VOTES_SAVED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Vote events saved: \K\d+' || echo "0")
         PLACEHOLDERS_CLEANED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Placeholders cleaned: \K\d+' || echo "0")
+        VOTES_SET_ASIDE=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Votes set aside: \K\d+' || echo "0")
         ORPHANS_FOUND=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Orphaned bills found: \K\d+' || echo "0")
         EVENTS_LINKED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events linked to bills: \K\d+' || echo "0")
         EVENTS_FAILED=$(echo "$FORMATTER_OUTPUT" | grep -oP 'Events failed: \K\d+' || echo "0")
@@ -217,6 +218,7 @@ runs:
         echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
         echo "| Bills Saved | $BILLS_SAVED |" >> $GITHUB_STEP_SUMMARY
         echo "| Vote Events Saved | $VOTES_SAVED |" >> $GITHUB_STEP_SUMMARY
+        echo "| Votes Set Aside (not their bill's) | $VOTES_SET_ASIDE |" >> $GITHUB_STEP_SUMMARY
         echo "| Placeholders Cleaned | $PLACEHOLDERS_CLEANED |" >> $GITHUB_STEP_SUMMARY
         echo "| Orphaned Bills Found | $ORPHANS_FOUND |" >> $GITHUB_STEP_SUMMARY
         echo "| Events Linked to Bills | $EVENTS_LINKED |" >> $GITHUB_STEP_SUMMARY

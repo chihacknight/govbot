@@ -12,8 +12,10 @@ After all bills, votes, and events are processed, the cleanup runs automatically
 
 1. **Scan** for all `placeholder.json` files
 2. **Check** if the bill now has `metadata.json` (real bill data)
-3. **Delete** the placeholder if the bill exists
-4. **Fold** the folder into the bill when exactly one real bill matches its name ignoring case and spaces (U.S. Senate roll calls say "SJRes 204", the bill is "SJRES 204"). Votes the bill lacks are moved with their own `first_seen`; a vote filed tonight under the bill keeps the earlier `first_seen` the folder had. Votes are filed by the same rule, so a vote whose bill already exists never gets a placeholder.
+3. **Delete** the placeholder if the bill exists, after setting aside the folder's votes from earlier nights that
+   aren't the bill's (dated before the session's start and before the bill's first action, or the bill has none;
+   see DATA_STRUCTURES.md, "Votes set aside")
+4. **Fold** the folder into the bill when exactly one real bill matches its name ignoring case and spaces (U.S. Senate roll calls say "SJRes 204", the bill is "SJRES 204"). Votes the bill lacks are moved with their own `first_seen`; a vote filed tonight under the bill keeps the earlier `first_seen` the folder had. Votes are filed by the same rule, so a vote whose bill already exists never gets a placeholder. The folder's votes that aren't the bill's are set aside first, by the same rule as in step 3.
 5. **Track** orphans that remain (bills that never arrived, or two real bills that differ only in case)
 
 ### Persistent Tracking
