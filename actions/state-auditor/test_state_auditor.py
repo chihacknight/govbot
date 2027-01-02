@@ -83,13 +83,14 @@ class RealDays(unittest.TestCase):
         streak, so each state that reaches 3 bad runs needs you too, on the day it does."""
         days = [d for d in october_to_december() if D("2026-10-30") <= d[0].date() <= D("2026-11-26")]
         items = opened(days)
-        self.assertEqual([w for _, w in items if w.startswith("Fleet")],
+        self.assertEqual([w for _, w in items if w.startswith("Fleet") and "format failed" not in w],
                          ["Fleet: 9 states failing on the same days, 3 days in a row (9 repos on 2026-11-01); "
                           "their logs weren't read, so a shared cause isn't confirmed"])
-        self.assertEqual([(d, w.split(":")[0]) for d, w in items if not w.startswith("Fleet")],
+        self.assertEqual([(d, w.split(":")[0]) for d, w in items if not w.startswith("Fleet") and " format of " not in w],
                          [("2026-10-30", "MI"), ("2026-10-31", "DC"), ("2026-10-31", "NJ"),
                           ("2026-11-01", "MP"), ("2026-11-01", "OH"), ("2026-11-01", "USA")])
-        self.assertTrue(all("its log wasn't read" in w for _, w in items if not w.startswith("Fleet")))
+        self.assertTrue(all("its log wasn't read" in w for _, w in items if not w.startswith("Fleet")
+                            and " format of " not in w))
         lines = [line for _, _, rep in days[:2] for line in rep["fleet"]]
         self.assertEqual(len(lines), 2)  # day 1 and 2: a fleet line in the daily log, not a fleet item yet
 
@@ -3288,6 +3289,336 @@ def approx_equal(value, tol):
         def __repr__(self):
             return f"≈{value}"
     return Approx()
+
+
+def frun(i, created, conclusion="failure", status="completed"):
+    return {"created_at": created, "status": status, "conclusion": conclusion if status == "completed" else None,
+            "id": i, "html_url": f"https://example/format/{i}"}
+
+
+def judge_mod_code(value, n):
+    from fetch import _cap
+    return _cap(value, n)
+
+
+# #722's extract red, as actions/extract/scripts/no_bills.sh writes it
+NO_BILLS_ERR = {"title": "No bills", "message": "Format has run (0123456) but this repo has no bills: check "
+                ".windycivi/errors/ (a wrong session id files every bill under wrong_session/)."}
+# #722's red, as check_new_data.sh writes it (its ::error title and message)
+WAITING = {"title": "First load waiting", "message": "First load waiting more than 48 h for a complete scrape; the last "
+           "complete-scrape marker is missing. Start a scrape by hand. (auto-save abc1234, waiting 49 h)"}
+
+
+class FormatRed(unittest.TestCase):
+    """Format red reaches Needs you (#722's review, S2): a never-formatted repo's red first format at once (#722's
+    first load held over 48 h), a formatted repo's on the second red night in a row, on-demand pairs too."""
+
+    def healthy(self, n, end="2026-12-10T05:00:00"):
+        return [repo(f"H{k}", daily(1000 * (k + 1), 4, lambda _: fresh(), end=end),
+                     format_runs=[frun(9000 + k, end[:10] + "T06:00:00Z", "success")]) for k in range(n)]
+
+    def night(self, r, day, state=None):
+        end = f"2026-12-{day:02d}T05:00:00"
+        return audit([r] + self.healthy(3, end=end), now=at(f"2026-12-{day:02d}T20:00:00"), state=state)
+
+    def test_a_new_repos_red_first_format_needs_you_at_once(self):
+        nd = repo("ND 70", daily(1, 4, lambda _: fresh()), session="70", state="nd", new_bills_seen=None,
+                  format_runs=[frun(7, "2026-12-10T06:00:00Z")], format_error={"run": 7, **WAITING})
+        _, rep = self.night(nd, 10)
+        self.assertEqual([(it["kind"], it["what"], it["evidence"]) for it in rep["new_items"]],
+                         [("first_format_failed", "ND 70: the first format of data/nd-70 failed: its first load waited "
+                           "more than 48 h for a complete scrape, so nothing is loaded", "https://example/format/7")])
+        self.assertIn("start a scrape by hand", rep["new_items"][0]["check"])
+        log = render.daily_log(rep)
+        self.assertIn("format failed: ND 70", log)  # not "no new-bill record yet", as on a normal first night
+        self.assertNotIn("no new-bill record yet", log)
+        # Another red first format: its annotation, inert, in the item
+        other = dict(nd, format_error={"run": 7, "title": "", "message": "Process completed with exit code 1."})
+        _, rep = self.night(other, 10)
+        self.assertEqual(rep["new_items"][0]["what"],
+                         "ND 70: the first format of data/nd-70 failed (`'Process completed with exit code 1.'`)")
+        # Held (green, #722's notice), or no format run yet: the first night's line, nothing for Needs you
+        for fr in ([frun(7, "2026-12-10T06:00:00Z", "success")], []):
+            _, rep = self.night(dict(nd, format_runs=fr, format_error=None), 10)
+            self.assertEqual(rep["new_items"], [])
+            self.assertIn("no new-bill record yet (format hasn't written one): ND 70", render.daily_log(rep))
+
+    def test_an_on_demand_pair_with_a_red_format_run(self):
+        # FL's manual pair, no scraper run since the last audit (idle): still judged when a format run exists
+        fl = repo("FL 2025", [], schedule="manual", session="2025", state="fl", new_bills_seen=None, cron_live=[],
+                  format_runs=[frun(8, "2026-12-10T06:00:00Z")], format_error={"run": 8, **WAITING})
+        _, rep = self.night(fl, 10)
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["first_format_failed"])
+        self.assertIn("format failed: FL 2025", render.daily_log(rep))
+        # Idle with no format run: skipped, as before
+        _, rep = self.night(dict(fl, format_runs=[], format_error=None), 10)
+        self.assertEqual(rep["new_items"], [])
+        self.assertNotIn("FL 2025", render.daily_log(rep).split("**New bills")[1].split("\n")[0])
+
+    def test_a_formatted_repo_red_two_nights_needs_you_and_green_clears(self):
+        runs = [frun(1, "2026-12-09T06:00:00Z", "success")]
+        oh = lambda fr, day: repo("OH", daily(1, 4, lambda _: fresh(), end=f"2026-12-{day:02d}T05:00:00"),  # noqa: E731
+                                  format_runs=fr)
+        # Night 1 red: the daily log's line only
+        s1, rep = self.night(oh(runs + [frun(2, "2026-12-10T06:00:00Z")], 10), 10)
+        self.assertEqual(rep["new_items"], [])
+        self.assertIn("format failed: OH", render.daily_log(rep))
+        # Night 2 red: Needs you, with the newest red run, since the first
+        fr2 = runs + [frun(2, "2026-12-10T06:00:00Z"), frun(3, "2026-12-11T06:00:00Z")]
+        s2, rep = self.night(oh(fr2, 11), 11, s1)
+        self.assertEqual([(it["kind"], it["what"], it["evidence"], it["since"]) for it in rep["new_items"]],
+                         [("format_failed", "OH: format of data/oh failed 2 nights in a row", "https://example/format/3",
+                           "2026-12-10T06:00:00Z")])
+        # Night 3 still red: the same item, 3 nights
+        fr3 = fr2 + [frun(4, "2026-12-12T06:00:00Z")]
+        s3, rep = self.night(oh(fr3, 12), 12, s2)
+        self.assertEqual((rep["new_items"], s3["items"]["format:org/oh-scraper"]["what"]),
+                         ([], "OH: format of data/oh failed 3 nights in a row"))
+        # A night without a format run keeps it; the next green clears it
+        s4, rep = self.night(oh(fr3, 14), 14, s3)
+        self.assertIn("format:org/oh-scraper", s4["items"])
+        s5, rep = self.night(oh(fr3 + [frun(5, "2026-12-15T06:00:00Z", "success")], 15), 15, s4)
+        self.assertEqual((s5["items"], [c["what"] for c in rep["cleared_today"]]),
+                         ({}, ["OH: format of data/oh failed 3 nights in a row"]))
+
+    # ------------------------------------------------------------------ one fleet item for a red night
+
+    def fleet_night(self, day, red, state=None, green=0, fr_extra=None):
+        """`red` formatted repos whose format failed on `day` (and the day before), `green` healthy ones."""
+        end = f"2026-12-{day:02d}T05:00:00"
+        reds = [repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end=end),
+                     format_runs=[frun(10 * k + 1, f"2026-12-{day - 1:02d}T06:00:00Z"),
+                                  frun(10 * k + 2, f"2026-12-{day:02d}T06:{k:02d}:00Z")] + (fr_extra or []))
+                for k in range(red)]
+        greens = [repo(f"G{k}", daily(1000 * (k + 1), 4, lambda _: fresh(), end=end),
+                       format_runs=[frun(500 + k, f"2026-12-{day:02d}T06:00:00Z", "success")]) for k in range(green)]
+        return audit(reds + greens, now=at(f"2026-12-{day:02d}T20:00:00"), state=state)
+
+    def test_red_on_many_repos_is_one_fleet_item(self):
+        s1, rep = self.fleet_night(10, 4, green=1)
+        self.assertEqual([(it["kind"], it["what"], it["evidence"], it["since"], it["count"]) for it in rep["new_items"]],
+                         [("fleet_format", "Fleet: format failed on 4 repos on the same night (GitHub or format itself, "
+                           "not the scrapers): R0, R1, R2 and 1 more", "https://example/format/32",
+                           "2026-12-09T00:00:00Z", 4)])  # no R0…R3 items, though each is red 2 nights in a row
+        self.assertEqual(list(s1["items"]), ["fleet:format:2026-12-09"])
+        # Exactly 3 (fleet_min_states): named without "more"
+        _, rep = self.fleet_night(10, 3)
+        self.assertTrue(rep["new_items"][0]["what"].endswith("not the scrapers): R0, R1, R2"))
+        # 2: each its own item, as before
+        _, rep = self.fleet_night(10, 2, green=1)
+        self.assertEqual(sorted(it["kind"] for it in rep["new_items"]), ["format_failed", "format_failed"])
+
+    def test_an_item_open_before_the_fleet_night_stays_and_the_fleet_clears(self):
+        s1, rep = self.fleet_night(10, 2, green=1)  # R0, R1: their own items
+        self.assertEqual(sorted(s1["items"]), ["format:org/r0-scraper", "format:org/r1-scraper"])
+        before = dict(s1["items"]["format:org/r0-scraper"])
+        s2, rep = self.fleet_night(11, 4, state=s1, green=1)  # now 4 red: one fleet item; R0's and R1's stay as they were
+        self.assertEqual(sorted(s2["items"]), ["fleet:format:2026-12-10", "format:org/r0-scraper", "format:org/r1-scraper"])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["fleet_format"])
+        self.assertEqual({k: before[k] for k in ("what", "since", "count")},
+                         {k: s2["items"]["format:org/r0-scraper"][k] for k in ("what", "since", "count")})
+        # Nothing formatted anywhere the next night (no run at all): the fleet item is kept
+        s3, _ = audit([repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end="2026-12-12T05:00:00"),
+                            format_runs=[]) for k in range(4)], now=at("2026-12-12T20:00:00"), state=s2)
+        self.assertIn("fleet:format:2026-12-10", s3["items"])
+        # Every repo green again: all clear
+        s4, rep = audit([repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end="2026-12-13T05:00:00"),
+                              format_runs=[frun(700 + k, "2026-12-13T06:00:00Z", "success")]) for k in range(4)],
+                        now=at("2026-12-13T20:00:00"), state=s3)
+        self.assertEqual(s4["items"], {})
+
+    def test_first_load_waiting_is_never_in_the_fleet(self):
+        def new(k, day=10):
+            return repo(f"N{k} 2027", daily(300 * (k + 1), 4, lambda _: fresh()), session="2027", state=f"n{k}",
+                        new_bills_seen=None, format_runs=[frun(60 + k, f"2026-12-{day:02d}T06:00:00Z")],
+                        format_error={"run": 60 + k, **WAITING})
+        # 3 new repos, each red with #722's "First load waiting": 3 own items with the hand-start advice, no fleet
+        _, rep = audit([new(k) for k in range(3)] + self.healthy(1), now=at("2026-12-10T20:00:00"))
+        self.assertEqual(sorted(it["kind"] for it in rep["new_items"]), ["first_format_failed"] * 3)
+        self.assertTrue(all("start a scrape by hand" in it["check"] for it in rep["new_items"]))
+        # 3 ordinary reds plus 2 first-load reds: one fleet item for the 3, and the 2 on their own
+        end = "2026-12-10T05:00:00"
+        reds = [repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end=end),
+                     format_runs=[frun(10 * k + 1, "2026-12-09T06:00:00Z"), frun(10 * k + 2, f"2026-12-10T06:0{k}:00Z")])
+                for k in range(3)]
+        _, rep = audit(reds + [new(k) for k in range(2)], now=at("2026-12-10T20:00:00"))
+        got = sorted((it["kind"], it["what"].split(":")[0] if it["kind"] != "fleet_format" else it["what"])
+                     for it in rep["new_items"])
+        self.assertEqual(got, [("first_format_failed", "N0 2027"), ("first_format_failed", "N1 2027"),
+                               ("fleet_format", "Fleet: format failed on 3 repos on the same night (GitHub or format "
+                                                "itself, not the scrapers): R0, R1, R2")])
+
+    def test_a_long_outage_is_one_item_with_one_key_and_start(self):
+        # 4 repos red every night for 7 nights; as fetch, each audit reads the last 3 days of runs
+        state, keys = None, []
+        for day in range(8, 15):
+            end = f"2026-12-{day:02d}T05:00:00"
+            reds = [repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end=end),
+                         format_runs=[frun(1000 * d + k, f"2026-12-{d:02d}T06:0{k}:00Z") for d in range(day - 2, day + 1)
+                                      if d >= 8])
+                    for k in range(4)]
+            state, rep = audit(reds, now=at(f"2026-12-{day:02d}T20:00:00"), state=state)
+            keys.append([(k, it["since"]) for k, it in state["items"].items()])
+            self.assertEqual(rep["cleared_today"], [], day)
+            self.assertEqual(len(rep["new_items"]), 1 if day == 8 else 0, day)
+        self.assertEqual(keys, [[("fleet:format:2026-12-08", "2026-12-08T00:00:00Z")]] * 7)
+
+    # ------------------------------------------------------------------ #722's "No bills", from extract
+
+    def extract(self, conclusion="failure", err=None, i=77):
+        return {"extract_run": {"id": i, "created_at": "2026-12-10T07:00:00Z", "conclusion": conclusion,
+                                "html_url": f"https://example/extract/{i}"},
+                "extract_error": {"run": i, **err} if err else None}
+
+    def test_no_bills_from_extract_needs_you_had_bills_or_never(self):
+        runs = [frun(1, "2026-12-10T06:00:00Z", "success")]
+        never = repo("NY 2027-2028", daily(1, 4, lambda _: fresh()), session="2027-2028", state="ny",
+                     new_bills_seen=None, format_runs=runs, **self.extract(err=NO_BILLS_ERR))
+        had = repo("OH", daily(1, 4, lambda _: fresh()), format_runs=runs, **self.extract(err=NO_BILLS_ERR))
+        for r in (never, had):
+            s, rep = self.night(r, 10)
+            self.assertEqual([(it["kind"], it["what"], it["evidence"], it["since"]) for it in rep["new_items"]],
+                             [("no_bills", f"{r['name']}: format has run but {r['data']} has no bills",
+                               "https://example/extract/77", "2026-12-10T07:00:00Z")])
+            self.assertIn("wrong_session/ means a wrong session id", rep["new_items"][0]["check"])
+            # The next green extract run clears it
+            s2, rep = self.night(dict(r, **self.extract("success", i=78)), 11, s)
+            self.assertEqual([c["kind"] for c in rep["cleared_today"]], ["no_bills"])
+
+    def test_no_bills_only_by_its_exact_title_on_a_red_extract_run(self):
+        runs = [frun(1, "2026-12-10T06:00:00Z", "success")]
+        base = repo("OH", daily(1, 4, lambda _: fresh()), format_runs=runs)
+        for ex in (self.extract(err={"title": "No bills!", "message": "x"}),  # another title
+                   self.extract(err={"title": "", "message": "Process completed with exit code 1."}),
+                   self.extract("success"),  # green
+                   dict(self.extract("success"), extract_error={"run": 77, **NO_BILLS_ERR}),  # green, a stray why
+                   dict(self.extract(err=NO_BILLS_ERR), extract_error={"run": 76, **NO_BILLS_ERR}),  # another run's
+                   {"extract_run": None, "extract_error": None}):  # no extract run
+            _, rep = self.night(dict(base, **ex), 10)
+            self.assertEqual(rep["new_items"], [], ex)
+        # A read that failed keeps an open item as it was
+        s, _ = self.night(dict(base, **self.extract(err=NO_BILLS_ERR)), 10)
+        s2, rep = self.night(dict(base, errors=["extract runs: HTTP 502: Bad Gateway"]), 11, s)
+        self.assertEqual((list(s2["items"]), rep["cleared_today"]), (["no_bills:org/oh-scraper"], []))
+
+    def test_fetch_reads_the_newest_extract_run_and_why_only_when_red(self):
+        import fetch
+        calls = []
+
+        def api(conclusion):
+            class Api:
+                def get(self, path):
+                    calls.append(path)
+                    if "extract-text.yml/runs" in path:
+                        return {"workflow_runs": [{"id": 90, "created_at": "2026-12-10T07:00:00Z", "event": "push",
+                                                   "conclusion": conclusion, "html_url": "https://example/extract/90"}]}
+                    if path.endswith("/runs/90/jobs"):
+                        return {"jobs": [{"id": 91, "conclusion": "failure"}]}
+                    if path.endswith("/check-runs/91/annotations"):
+                        return [{"annotation_level": "failure", "title": "", "message": "Process completed with exit code 1."},
+                                {"annotation_level": "failure", **NO_BILLS_ERR}]
+                    raise fetch.ApiError(404, "Not Found")
+
+                def get_pages(self, path, key, max_pages=5):
+                    return []
+
+                def raw(self, repo, path, ref=None, max_bytes=None):
+                    raise fetch.ApiError(404, "Not Found")
+            return Api()
+        r = fetch.fetch_repo(api("failure"), repo("OH", []), NOW, "2026-12-09T00:00:00Z", {1})
+        self.assertEqual((r["extract_run"]["id"], r["extract_error"]), (90, {"run": 90, **NO_BILLS_ERR}))
+        self.assertEqual([c for c in calls if "extract" in c or "/runs/90/" in c or "check-runs" in c],
+                         ["repos/data/oh/actions/workflows/extract-text.yml/runs?status=completed&per_page=10",
+                          "repos/data/oh/actions/runs/90/jobs", "repos/data/oh/check-runs/91/annotations"])
+        calls.clear()
+        r = fetch.fetch_repo(api("success"), repo("OH", []), NOW, "2026-12-09T00:00:00Z", {1})
+        self.assertEqual((r["extract_run"]["conclusion"], r["extract_error"]), ("success", None))
+        self.assertEqual(len([c for c in calls if "extract" in c or "jobs" in c or "check-runs" in c]), 1)
+
+    def test_no_bills_kept_past_a_newer_skipped_or_cancelled_extract_run(self):
+        import fetch
+
+        def api(newer):
+            class Api:
+                def get(self, path):
+                    if "extract-text.yml/runs" in path:
+                        return {"workflow_runs": [
+                            {"id": 92, "created_at": "2026-12-11T07:00:00Z", "conclusion": newer,
+                             "html_url": "https://example/extract/92"},
+                            {"id": 90, "created_at": "2026-12-10T07:00:00Z", "conclusion": "failure",
+                             "html_url": "https://example/extract/90"}]}
+                    if path.endswith("/runs/90/jobs"):
+                        return {"jobs": [{"id": 91, "conclusion": "failure"}]}
+                    if path.endswith("/check-runs/91/annotations"):
+                        return [{"annotation_level": "failure", **NO_BILLS_ERR}]
+                    raise fetch.ApiError(404, "Not Found")
+
+                def get_pages(self, path, key, max_pages=5):
+                    return []
+
+                def raw(self, repo, path, ref=None, max_bytes=None):
+                    raise fetch.ApiError(404, "Not Found")
+            return Api()
+        runs = [frun(1, "2026-12-10T06:00:00Z", "success")]
+        base = repo("OH", daily(1, 4, lambda _: fresh()), format_runs=runs)
+        s, rep = self.night(dict(base, **self.extract(err=NO_BILLS_ERR, i=90)), 10)
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["no_bills"])
+        for newer in ("skipped", "cancelled"):
+            r = fetch.fetch_repo(api(newer), repo("OH", []), NOW, "2026-12-09T00:00:00Z", {1})
+            self.assertEqual((r["extract_run"]["id"], r["extract_error"]), (90, {"run": 90, **NO_BILLS_ERR}), newer)
+            ex = {k: r[k] for k in ("extract_run", "extract_error")}
+            s2, rep2 = self.night(dict(base, **ex), 11, s)
+            self.assertEqual((list(s2["items"]), rep2["cleared_today"], rep2["new_items"]),
+                             (["no_bills:org/oh-scraper"], [], []), newer)
+            self.assertEqual(s2["items"]["no_bills:org/oh-scraper"]["evidence"], "https://example/extract/90")
+
+    def test_an_annotation_is_capped_and_inert(self):
+        long = "`@someone` [x](https://example) " + "y" * 200
+        nd = repo("ND 70", daily(1, 4, lambda _: fresh()), session="70", state="nd", new_bills_seen=None,
+                  format_runs=[frun(7, "2026-12-10T06:00:00Z")], format_error={"run": 7, "title": "", "message": long})
+        _, rep = self.night(nd, 10)
+        shown = rep["new_items"][0]["what"].split("failed (", 1)[1][:-1]
+        self.assertEqual(shown, judge_mod_code(long, 80))
+        self.assertTrue(shown.startswith("`") and shown.endswith("…`") and shown.count("`") == 2)
+        self.assertLessEqual(len(shown), 84)
+
+    def test_fetch_reads_why_only_for_a_newest_run_that_failed(self):
+        import fetch
+        calls = []
+
+        class Api:
+            def __init__(self, runs):
+                self.runs = runs
+
+            def get(self, path):
+                calls.append(path)
+                if path.endswith("/jobs"):
+                    return {"jobs": [{"id": 11, "conclusion": "success"}, {"id": 12, "conclusion": "failure"}]}
+                if path.endswith("/annotations"):
+                    return [{"annotation_level": "failure", "title": "", "message": "Process completed with exit code 1."},
+                            {"annotation_level": "warning", "title": "x", "message": "a warning"},
+                            {"annotation_level": "failure", **WAITING}]
+                raise fetch.ApiError(404, "Not Found")
+
+            def get_pages(self, path, key, max_pages=5):
+                calls.append(path)
+                if "format.yml" in path:
+                    return self.runs
+                raise fetch.ApiError(404, "Not Found")
+
+            def raw(self, repo, path, ref=None, max_bytes=None):
+                raise fetch.ApiError(404, "Not Found")
+        red = [frun(5, "2026-12-09T06:00:00Z", "success"), frun(6, "2026-12-10T06:00:00Z")]
+        r = fetch.fetch_repo(Api(red), repo("ND 70", [], session="70", state="nd"), NOW, "2026-12-09T00:00:00Z", {1})
+        self.assertEqual(r["format_error"], {"run": 6, **WAITING})  # ours before GitHub's exit-code line
+        self.assertEqual([c for c in calls if "/runs/6/" in c or "check-runs" in c],
+                         ["repos/data/nd-70/actions/runs/6/jobs", "repos/data/nd-70/check-runs/12/annotations"])
+        self.assertEqual(r["format_runs"][-1]["html_url"], "https://example/format/6")
+        calls.clear()
+        r = fetch.fetch_repo(Api(red[:1]), repo("ND 70", [], session="70", state="nd"), NOW,
+                             "2026-12-09T00:00:00Z", {1})  # the newest run green: nothing more read
+        self.assertIsNone(r["format_error"])
+        self.assertEqual([c for c in calls if "jobs" in c or "check-runs" in c], [])
 
 
 if __name__ == "__main__":
