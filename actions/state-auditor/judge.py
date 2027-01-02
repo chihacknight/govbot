@@ -828,7 +828,7 @@ def judge(facts, settings_doc, state, now, day=None, started_by=None, audit_repo
     _patched(repos, items, cfgs, srcs, unreadable, audit_day, now_s, candidate, report)
     _vote_key_renames(repos, items, unreadable, candidate, report)
     _vote_key_returns(repos, items, unreadable, candidate, report)
-    _format_failures(repos, items, unreadable, candidate, window_start, now)
+    _format_failures(repos, items, unreadable, candidate, window_start, now, glob["fleet_min_states"])
 
     # Items: open, keep, clear, reopen as the same item.
     for k in list(items):
@@ -1260,20 +1260,59 @@ def format_night(fr, window_start, now):
     return tonight, streak, open_ended, first, newest
 
 
-def _format_failures(repos, items, unreadable, candidate, window_start, now):
+FORMAT_FLEET = "fleet:format:"  # + the first night of the run: one item while format is red on fleet_min repos
+
+
+def _format_failures(repos, items, unreadable, candidate, window_start, now, fleet_min):
     """Needs you when format is red (#722's review, S2): a data repo never formatted (no latest_timestamp_seen.txt)
     whose format run failed, at once, #722's first load held over 48 h included; a formatted one red on its second
     night in a row. Also for an on-demand pair, when a format run exists. One item per repo, `format:`, with the
     newest red run; it clears with the next green night. A night without a format run, one still running, or runs
-    that couldn't be read keep it as it was."""
+    that couldn't be read keep it as it was.
+    A night format is red on fleet_min repos or more at once is ONE fleet item (as the scrapers' fleet rule): the
+    cause is GitHub or format itself, not the scrapers. Its repos' own items aren't opened then (one already open
+    stays as it is). Its key and start are the first of the nights in a row with fleet_min red repos or more (UTC
+    days, from the runs read: 3 days back), so an audit days late finds the same item as daily audits. It clears on
+    a night under fleet_min with a green run somewhere; with none green (nothing formatted anywhere), it's kept."""
+    judged = []  # (repo, tonight, streak, open_ended, first, newest)
     for r in repos:
-        key, name, data = r["scraper"], r["name"], r["data"]
-        k = f"format:{key}"
+        key = r["scraper"]
         fr = r.get("format_runs")
         tonight, streak, open_ended, first, newest = format_night(fr, window_start, now)
         keep = key in unreadable or fr is None or tonight in (None, "running")
-        if keep or tonight == "green":
-            if keep and k in items:
+        judged.append((r, "keep" if keep else tonight, streak, open_ended, first, newest))
+    red = [j for j in judged if j[1] == "red"]
+    fleet = len(red) >= fleet_min
+    open_fleet = [k for k in items if k.startswith(FORMAT_FLEET)]
+    if fleet:
+        newest = max((j[5] for j in red), key=lambda f: f["created_at"])
+        names = sorted(j[0]["name"] for j in red)
+        shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        red_on = Counter()  # UTC day -> repos whose finished format runs that day all failed
+        for r in repos:
+            days = defaultdict(list)
+            for f in r.get("format_runs") or []:
+                if f["status"] == "completed":
+                    days[f["created_at"][:10]].append(f["conclusion"] == "success")
+            red_on.update(d for d, ok in days.items() if not any(ok))
+        start = dt.date.fromisoformat(newest["created_at"][:10])
+        while red_on[(start - dt.timedelta(days=1)).isoformat()] >= fleet_min:
+            start -= dt.timedelta(days=1)
+        candidate(FORMAT_FLEET + start.isoformat(), repo=None, name="Fleet", kind="fleet_format",
+                  since=f"{start.isoformat()}T00:00:00Z", count=len(red),
+                  what=f"Fleet: format failed on {len(red)} repos on the same night (GitHub or format itself, not the "
+                       f"scrapers): {shown}",
+                  evidence=newest.get("html_url"),
+                  check="the newest run's failed step: the same error in each repo points at the format action or "
+                        "GitHub; their own items aren't opened while it's one fleet night")
+    elif open_fleet and not any(j[1] == "green" for j in judged):
+        for k in open_fleet:
+            candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
+    for r, tonight, streak, open_ended, first, newest in judged:
+        key, name, data = r["scraper"], r["name"], r["data"]
+        k = f"format:{key}"
+        if tonight in ("keep", "green") or fleet:
+            if (tonight == "keep" or fleet and tonight == "red") and k in items:  # open before the fleet night: kept
                 candidate(k, **{kk: items[k][kk] for kk in ITEM_FIELDS if kk in items[k]})
             continue
         never = r.get("new_bills_seen") is None and not any(
@@ -1285,7 +1324,7 @@ def _format_failures(repos, items, unreadable, candidate, window_start, now):
         if waiting:
             why = ": its first load waited more than 48 h for a complete scrape, so nothing is loaded"
         elif err and err.get("message"):
-            why = f" ({_code(err['message'], 120)})"
+            why = f" ({_code(err['message'], 80)})"  # from a log: capped and inert, as the rename checks' values
         else:
             why = ""
         at_least = "at least " if open_ended and streak > 1 else ""

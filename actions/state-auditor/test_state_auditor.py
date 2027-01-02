@@ -83,7 +83,7 @@ class RealDays(unittest.TestCase):
         streak, so each state that reaches 3 bad runs needs you too, on the day it does."""
         days = [d for d in october_to_december() if D("2026-10-30") <= d[0].date() <= D("2026-11-26")]
         items = opened(days)
-        self.assertEqual([w for _, w in items if w.startswith("Fleet")],
+        self.assertEqual([w for _, w in items if w.startswith("Fleet") and "format failed" not in w],
                          ["Fleet: 9 states failing on the same days, 3 days in a row (9 repos on 2026-11-01); "
                           "their logs weren't read, so a shared cause isn't confirmed"])
         self.assertEqual([(d, w.split(":")[0]) for d, w in items if not w.startswith("Fleet") and " format of " not in w],
@@ -3296,6 +3296,11 @@ def frun(i, created, conclusion="failure", status="completed"):
             "id": i, "html_url": f"https://example/format/{i}"}
 
 
+def judge_mod_code(value, n):
+    from fetch import _cap
+    return _cap(value, n)
+
+
 # #722's red, as check_new_data.sh writes it (its ::error title and message)
 WAITING = {"title": "First load waiting", "message": "First load waiting more than 48 h for a complete scrape; the last "
            "complete-scrape marker is missing. Start a scrape by hand. (auto-save abc1234, waiting 49 h)"}
@@ -3372,6 +3377,62 @@ class FormatRed(unittest.TestCase):
         s5, rep = self.night(oh(fr3 + [frun(5, "2026-12-15T06:00:00Z", "success")], 15), 15, s4)
         self.assertEqual((s5["items"], [c["what"] for c in rep["cleared_today"]]),
                          ({}, ["OH: format of data/oh failed 3 nights in a row"]))
+
+    # ------------------------------------------------------------------ one fleet item for a red night
+
+    def fleet_night(self, day, red, state=None, green=0, fr_extra=None):
+        """`red` formatted repos whose format failed on `day` (and the day before), `green` healthy ones."""
+        end = f"2026-12-{day:02d}T05:00:00"
+        reds = [repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end=end),
+                     format_runs=[frun(10 * k + 1, f"2026-12-{day - 1:02d}T06:00:00Z"),
+                                  frun(10 * k + 2, f"2026-12-{day:02d}T06:{k:02d}:00Z")] + (fr_extra or []))
+                for k in range(red)]
+        greens = [repo(f"G{k}", daily(1000 * (k + 1), 4, lambda _: fresh(), end=end),
+                       format_runs=[frun(500 + k, f"2026-12-{day:02d}T06:00:00Z", "success")]) for k in range(green)]
+        return audit(reds + greens, now=at(f"2026-12-{day:02d}T20:00:00"), state=state)
+
+    def test_red_on_many_repos_is_one_fleet_item(self):
+        s1, rep = self.fleet_night(10, 4, green=1)
+        self.assertEqual([(it["kind"], it["what"], it["evidence"], it["since"], it["count"]) for it in rep["new_items"]],
+                         [("fleet_format", "Fleet: format failed on 4 repos on the same night (GitHub or format itself, "
+                           "not the scrapers): R0, R1, R2 and 1 more", "https://example/format/32",
+                           "2026-12-09T00:00:00Z", 4)])  # no R0…R3 items, though each is red 2 nights in a row
+        self.assertEqual(list(s1["items"]), ["fleet:format:2026-12-09"])
+        # Exactly 3 (fleet_min_states): named without "more"
+        _, rep = self.fleet_night(10, 3)
+        self.assertTrue(rep["new_items"][0]["what"].endswith("not the scrapers): R0, R1, R2"))
+        # 2: each its own item, as before
+        _, rep = self.fleet_night(10, 2, green=1)
+        self.assertEqual(sorted(it["kind"] for it in rep["new_items"]), ["format_failed", "format_failed"])
+
+    def test_an_item_open_before_the_fleet_night_stays_and_the_fleet_clears(self):
+        s1, rep = self.fleet_night(10, 2, green=1)  # R0, R1: their own items
+        self.assertEqual(sorted(s1["items"]), ["format:org/r0-scraper", "format:org/r1-scraper"])
+        before = dict(s1["items"]["format:org/r0-scraper"])
+        s2, rep = self.fleet_night(11, 4, state=s1, green=1)  # now 4 red: one fleet item; R0's and R1's stay as they were
+        self.assertEqual(sorted(s2["items"]), ["fleet:format:2026-12-10", "format:org/r0-scraper", "format:org/r1-scraper"])
+        self.assertEqual([it["kind"] for it in rep["new_items"]], ["fleet_format"])
+        self.assertEqual({k: before[k] for k in ("what", "since", "count")},
+                         {k: s2["items"]["format:org/r0-scraper"][k] for k in ("what", "since", "count")})
+        # Nothing formatted anywhere the next night (no run at all): the fleet item is kept
+        s3, _ = audit([repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end="2026-12-12T05:00:00"),
+                            format_runs=[]) for k in range(4)], now=at("2026-12-12T20:00:00"), state=s2)
+        self.assertIn("fleet:format:2026-12-10", s3["items"])
+        # Every repo green again: all clear
+        s4, rep = audit([repo(f"R{k}", daily(100 * (k + 1), 4, lambda _: fresh(), end="2026-12-13T05:00:00"),
+                              format_runs=[frun(700 + k, "2026-12-13T06:00:00Z", "success")]) for k in range(4)],
+                        now=at("2026-12-13T20:00:00"), state=s3)
+        self.assertEqual(s4["items"], {})
+
+    def test_an_annotation_is_capped_and_inert(self):
+        long = "`@someone` [x](https://example) " + "y" * 200
+        nd = repo("ND 70", daily(1, 4, lambda _: fresh()), session="70", state="nd", new_bills_seen=None,
+                  format_runs=[frun(7, "2026-12-10T06:00:00Z")], format_error={"run": 7, "title": "", "message": long})
+        _, rep = self.night(nd, 10)
+        shown = rep["new_items"][0]["what"].split("failed (", 1)[1][:-1]
+        self.assertEqual(shown, judge_mod_code(long, 80))
+        self.assertTrue(shown.startswith("`") and shown.endswith("…`") and shown.count("`") == 2)
+        self.assertLessEqual(len(shown), 84)
 
     def test_fetch_reads_why_only_for_a_newest_run_that_failed(self):
         import fetch
