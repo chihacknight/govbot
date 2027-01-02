@@ -1008,7 +1008,7 @@
   },
   "version_sources": [
    {
-    "match": "^Amendment CCR\\b|^\\S+ - (S adopted )?CCR\\b",
+    "match": "^Amendment CCR\\b|^\\S+ - (S (adopted|distributes) )?CCR\\b",
     "source": "committee_report",
     "skip": true,
     "label_note": "a conference committee report (the House lists it as 'Amendment CCR', the Senate as '... CCR ...'), not the bill's text; left out until it's decided which source it is"
@@ -1024,6 +1024,29 @@
   ],
   "document_sources": [
    {
+    "match": "^Amendment CCR\\b|^\\S+ - (S (adopted|distributes) )?CCR\\b",
+    "source": "committee_report",
+    "skip": true,
+    "label_note": "a conference committee report the Senate lists as a document ('S distributes CCR', 'CCR S offered & withdrawn'); left out until it's decided which source it is"
+   },
+   {
+    "match": "^\\S+ - (S distributes )?CCS\\b",
+    "source": "pdf_text",
+    "skip": true,
+    "label_note": "a conference committee substitute the Senate lists as a document (the whole bill as the conference would have it: 'S distributes CCS', 'CCS S Third Read and Passed'); left out until it's decided whether it counts as a version of the bill's text"
+   },
+   {
+    "match": "^\\S+ - SS(#\\d+)? ",
+    "source": "pdf_text",
+    "skip": true,
+    "label_note": "a Senate substitute offered on the floor and not adopted (the whole bill as the substitute would have it), which the Senate lists as a document; left out, as it is neither the bill's text nor an amendment"
+   },
+   {
+    "match": "^\\S+ - SA \\d",
+    "source": "amendment_text",
+    "label_note": "a Senate floor amendment that wasn't adopted when OpenStates last read the bill (offered, defeated, withdrawn, tabled or ruled out of order), as a PDF; adopted ones are among the bill's versions"
+   },
+   {
     "match": "^Bill Summary \\(Witnesses\\)$",
     "skip": true,
     "label_note": "a list of who testified on the bill (its link is in the House's witnesses/ folder, named '...Testimony...'), not a summary of it; left out, as none of govbot's sources fits it"
@@ -1031,7 +1054,7 @@
    {
     "match": "^Bill Summary \\(",
     "source": "state_summary",
-    "label_note": "the House's summary of the version named, as a PDF (House bills only; Senate bills' summaries are in abstracts)"
+    "label_note": "the House's summary of the version named, as a PDF (House bills only; Senate bills' summaries are on their 'summary' lines)"
    },
    {
     "match": "^Fiscal Note ",

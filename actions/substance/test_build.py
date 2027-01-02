@@ -1016,7 +1016,15 @@ class BuiltRepoSettings(RepoCase):
             (senate("5/11/2026 - S adopted CCR (4981S06.1SR)"), None)],
             documents=[("Bill Summary (Introduced)", "state_summary"), ("Bill Summary (House Committee Substitute)", "state_summary"),
                        ("Fiscal Note 0275H.01I.ORG", "fiscal_note"), ("Fiscal Note 4570H.03P.UPD", "fiscal_note"),
-                       ("Bill Summary (Witnesses)", None)],
+                       ("Bill Summary (Witnesses)", None),
+                       # the Senate's floor items that weren't adopted are documents: amendments, and the rest left out
+                       (senate("4/28/2026 - SA 5 to SS for SCS S offered & defeated (Nicola)--(5988S17.09S)"), "amendment_text"),
+                       (senate("5624S06.13S - SA 2 SS"), "amendment_text"),
+                       (senate("5/13/2026 - S distributes CCS (5535S.07S)"), None), (senate("4828S.05S - CCS HCS"), None),
+                       (senate("5/13/2026 - S distributes CCR (5535S07.1SR)"), None),
+                       (senate("5/15/2026 - CCR S offered & withdrawn (4828S05.1SR)"), None),
+                       (senate("2/2/2026 - SS S offered (Brattin)--(5621S.05F)"), None),
+                       (senate("3/4/2026 - SS#2 S offered (Schroer)--(5440S.12F)"), None)],
             abstracts=[{"note": "abstract", "abstract": "SB 589 - Current law authorizes public library districts ..."}])
         self.assertEqual({l["status"] for l in ls if l["source"] in ("state_summary", "fiscal_note") and l["label"].startswith(("Bill", "Fiscal"))},
                          {"link_only"})
