@@ -1137,6 +1137,41 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("HB2: Marked unavailable (dead link, checked 0d ago) - skipping", out)
         self.assertEqual(len(self.site.asked), asked)
 
+    def test_a_word_only_version_says_word_not_read_and_a_rebuild_says_it_on_the_line(self):
+        # PR posts most versions only as Word files, which extract doesn't read: the bill was marked
+        # "no_versions_found" and its lines read tried_failed. Now: nothing asked for, the reason is word_not_read,
+        # the line link_only with that caveat.
+        md = self.ws / BILLS / "HB2" / "metadata.json"
+        d = json.loads(md.read_text())
+        d["versions"] = [{"note": "Radicado", "date": "2027-01-10",
+                          "links": [{"url": f"{self.site.url}/HB2.docx", "media_type":
+                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}]}]
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB2 posted as Word only")
+        git(self.ws, "push", "-q", "origin", "main")
+        out = self.ok(self.extract(**self.tokens()))
+        self.assertIn("versions 'Radicado': word_not_read -- not downloaded", out)
+        self.assertNotIn("/HB2.docx", self.site.asked)
+        self.assertEqual(self.processing("HB2")["text_extraction_unavailable"]["reason"], "word_not_read")
+
+        def word_line():
+            lines = [json.loads(x) for x in self.repo.show("main", f"{BILLS}/HB2/substance.jsonl").splitlines()]
+            self.assertFalse([l for l in lines if l["status"] == "tried_failed"])
+            return [(l["source"], l["status"], [c["code"] for c in l["caveats"]]) for l in lines if l["label"] == "Radicado"]
+        self.assertEqual(word_line(), [("state_text", "link_only", ["word_not_read"])])
+        # A bill marked before this change (no_versions_found), rebuilt for a token: its line says word_not_read at
+        # once; its mark keeps the old reason until its own 15-day recheck (a rebuild never re-runs extract on it)
+        d = json.loads(md.read_text())  # the workspace is the run's: it holds what the run pushed
+        d["_processing"]["text_extraction_unavailable"]["reason"] = "no_versions_found"
+        write(md, json.dumps(d, indent=2) + "\n")
+        git(self.ws, "commit", "-qam", "HB2 marked the old way")
+        git(self.ws, "push", "-q", "origin", "main")
+        out = self.ok(self.extract(**self.tokens(fl="t1")))
+        self.assertIn("HB2: substance settings changed (fl:t1) - rebuilding its substance only", out)
+        self.assertEqual(word_line(), [("state_text", "link_only", ["word_not_read"])])
+        self.assertEqual(self.processing("HB2")["text_extraction_unavailable"]["reason"], "no_versions_found")
+        self.assertNotIn("/HB2.docx", self.site.asked)
+
 
 # MP SLB24-01's T.L.L. 24-03: the URL's last part alone is 265 bytes ([Errno 36] File name too long, 12-29/30).
 # The same name in actions/substance/test_build.py: the builder's copy of the rule must agree.

@@ -220,6 +220,24 @@ def version_candidates(links):
     return candidates
 
 
+def unread_format(links) -> Optional[str]:
+    """Why extract reads none of one versions[] entry's links, when it has links but none of a type extract
+    downloads (XML, HTML or PDF; text/plain is listed but never downloaded): 'word_not_read' when one is a Word
+    file (msword / wordprocessingml, or a link ending .doc/.docx), else 'format_not_read'. None when it has no
+    link, or one extract downloads. This is the bill's reason when nothing else was tried ("no_versions_found"
+    said no version existed: PR posts most versions only as Word). The substance builder has the same rule
+    (actions/substance/build.py unread_format) and says it on the version's own line."""
+    links = [link for link in links or [] if link.get("url")]
+    if not links or any("text/plain" not in m.lower() for _, m in version_candidates(links)):
+        return None
+    for link in links:
+        media_type = (link.get("media_type") or "").lower()
+        path = link["url"].lower().split("?")[0].split("#")[0]
+        if "msword" in media_type or "wordprocessingml" in media_type or path.endswith((".doc", ".docx")):
+            return "word_not_read"
+    return "format_not_read"
+
+
 def candidate_paths(url: str, media_type: str, item_note: str, files_dir: Path, array_name: str = "versions"):
     """(file_extension, filename, text_filename, target_dir) where a candidate is saved. Each versions[]/documents[]
     entry has its own URL, so an existing file here is a direct, correct signal that we already have this exact
@@ -277,7 +295,9 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
         (success, unavailable_reason) tuple.
         - success: True if any document was extracted.
         - unavailable_reason: when success is False, a short string
-          ("download_failed", "no_text_layer", "placeholder_only", or a
+          ("download_failed", "no_text_layer", "placeholder_only",
+          "word_not_read" / "format_not_read" for a version posted only
+          in a type extract doesn't read (unread_format), or a
           combination) if every failure was content-shaped (dead link,
           unparseable document, JS-only placeholder) -- i.e. the kind of
           failure that's about the source document, not our own system,
@@ -327,9 +347,16 @@ def extract_bill_text_from_metadata(metadata_file: Path, files_dir: Path):
                 if not links:
                     continue  # Skip items without links
 
+                unread = unread_format(links)
+                if unread:
+                    # Only a type extract doesn't read (Word, or none it knows): nothing to download, and the
+                    # bill's reason says so instead of "no_versions_found"
+                    print(f"   ⏭️  {array_name} '{item_note}': {unread} -- not downloaded")
+                    content_failure_reasons.add(unread)
+                    continue
                 candidates = version_candidates(links)
                 if not candidates:
-                    continue  # Skip if no suitable link found
+                    continue  # links with no url
 
                 extracted_successfully = False
                 saw_placeholder_html = False
