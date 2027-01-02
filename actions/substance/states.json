@@ -985,10 +985,45 @@
   }
  },
  "mo": {
+  "checked_on": "2027",
   "rebuild": {
    "*": "",
-   "2027": "2027-01-01-mo-map-text"
-  }
+   "2027": "2027-01-01-mo-settings"
+  },
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "description",
+    "note": "Missouri's one-line description ('Modifies provisions relating to ...'), not the official title ('To repeal section ..., RSMo, and to enact ...'), which is only in the bill's text."
+   },
+   "subject": {
+    "source": "state_tags",
+    "label": "subjects"
+   },
+   "abstracts": {
+    "source": "state_summary",
+    "label": "summary",
+    "note": "the Senate's summary of the bill's current version (Senate bills only; the Senate's page lists a summary per version, and only the current one is kept)"
+   }
+  },
+  "version_sources": [],
+  "document_sources": [
+   {
+    "match": "^Bill Summary \\(Witnesses\\)$",
+    "skip": true,
+    "label_note": "a list of who testified on the bill (its link is in the House's witnesses/ folder, named '...Testimony...'), not a summary of it; left out, as none of govbot's sources fits it"
+   },
+   {
+    "match": "^Bill Summary \\(",
+    "source": "state_summary",
+    "label_note": "the House's summary of the version named, as a PDF (House bills only; Senate bills' summaries are in abstracts)"
+   },
+   {
+    "match": "^Fiscal Note ",
+    "source": "fiscal_note",
+    "label_note": "the fiscal note on one version of the bill, named by that version's code (e.g. 0275H.01I), as a PDF; OpenStates lists fiscal notes on House bills only"
+   }
+  ]
  },
  "tn": {
   "rebuild": {
