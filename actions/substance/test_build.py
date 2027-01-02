@@ -990,8 +990,8 @@ class EachLink(RepoCase):
             self.assertEqual(f.read(), g.read())
 
     def test_labels_stay_with_their_files_and_a_link_listed_twice_is_one(self):
-        """Review of #726, nits 1 and 2: reversing the links moves no label; the same URL twice is one file, and the
-        other files keep their names."""
+        """Review of #726, nits 1 and 2: reversing the links moves no label; the same URL twice is one file, whose line
+        says it was listed again, and the other files keep their names."""
         a, b = (html_link(WA_REPORT + f) for f in ("5%20HBA%20HOUS%2025.htm", "5%20HBR%20APP%2025.htm"))
         de = [pdf(f"https://legis.delaware.gov/json/BillDetail/GetPdfDocument?fileAttachmentId={n}") for n in (1, 2)]
         self.bill("HB5", [{"note": "Report", "date": "", "links": [a, a, b]},
@@ -1003,7 +1003,7 @@ class EachLink(RepoCase):
         self.assertEqual([(l["link"], l["label"]) for l in new],
                          [(a["url"], "Report (5 HBA HOUS 25.htm)"), (b["url"], "Report (5 HBR APP 25.htm)"),
                           (de[1]["url"], "Fiscal Note (fileAttachmentId=2)"), (de[0]["url"], "Fiscal Note (fileAttachmentId=1)")])
-        self.assertFalse([l for l in new if "listed again" in (l["state_note"] or "")])
+        self.assertEqual([l["state_note"] for l in new[:2]], ["a bill report; listed again", "a bill report"])
 
     def test_a_carried_line_from_before_each_link_becomes_its_links_own(self):
         """Review of #726, should-fix 1: fetched lines made with each_link off, rebuilt with it on and --carry-over
@@ -1048,6 +1048,69 @@ class EachLink(RepoCase):
         r = self.build_with(self.states(True), "--carry-over", out=out3)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         with open(f"{out2}/wa/2025-2026/HB7/substance.jsonl", "rb") as f, open(f"{out3}/wa/2025-2026/HB7/substance.jsonl", "rb") as g:
+            self.assertEqual(f.read(), g.read())
+
+    def fetched(self, bill, bodies):
+        """The archive fetch's record: {url: body} fetched ok for the bill. Returns the record's path."""
+        fetch = f"{self.tmp.name}/fetched"
+        os.makedirs(f"{fetch}/blobs", exist_ok=True)
+        recs = []
+        for url, body in bodies.items():
+            sha = hashlib.sha256(body).hexdigest()
+            write(f"{fetch}/blobs/{sha}", body)
+            recs.append(json.dumps({"bill_dir": f"country:us/state:wa/sessions/2025-2026/bills/{bill}", "url": url,
+                                    "at": "2026-12-08T04:00:00Z", "http": None, "content_type": "text/html",
+                                    "outcome": "ok", "sha256": sha, "bytes": len(body)}))
+        write(f"{fetch}/wa.jsonl", "\n".join(recs) + "\n")
+        return f"{fetch}/wa.jsonl"
+
+    def keep(self, bill, out):
+        """As after the commit: the run's documents held in the repo, its lines the bill's current file."""
+        d = f"{self.repo}/country:us/state:wa/sessions/2025-2026/bills/{bill}"
+        with open(f"{out}/wa.documents.json") as f:
+            files = json.load(f)["files"]
+        for x in files:
+            os.makedirs(os.path.dirname(f"{self.repo}/{x['path']}"), exist_ok=True)
+            shutil.copy(f"{self.tmp.name}/fetched/blobs/{x['blob']}", f"{self.repo}/{x['path']}")
+        shutil.copy(f"{out}/wa/2025-2026/{bill}/substance.jsonl", f"{d}/substance.jsonl")
+        git(self.repo, "add", "-A")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-qm", "lines")
+
+    def test_a_carried_file_listed_under_another_note_keeps_its_label(self):
+        """Sartaj's review of #726, nit 1: one file listed under "Report" and "Fiscal Note". A --carry-over run with
+        each_link splits only the Report rule's line; the fiscal note's line keeps its own label."""
+        a, b = (html_link(WA_REPORT + f) for f in ("9%20HBA.htm", "9%20HBR.htm"))
+        self.bill("HB9", [{"note": "Report", "date": "", "links": [a, b]}, {"note": "Fiscal Note", "date": "", "links": [b]}])
+        commit_all(self.repo)
+        rec = self.fetched("HB9", {b["url"]: b"<html><body><p>The committee's report, with its fiscal note.</p></body></html>"})
+        out1, out2 = f"{self.tmp.name}/out1", f"{self.tmp.name}/out2"
+        r = self.build_with(self.states(False), "--documents", rec, out=out1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.keep("HB9", out1)
+        r = self.build_with(self.states(True), "--carry-over", out=out2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        got = {(l["source"], l["status"], l["label"]) for l in self.docs(self.lines("wa", "2025-2026", "HB9", out=out2))}
+        self.assertEqual(got, {("state_summary", "link_only", "Report (9 HBA.htm)"), ("state_summary", "have", "Report (9 HBR.htm)"),
+                               ("fiscal_note", "have", "Fiscal Note")})
+
+    def test_two_links_to_the_same_bytes_stay_one_line_on_carry_over(self):
+        """Sartaj's review of #726, nit 2: the fetch merged two links with the same bytes into one line ("listed
+        again ..., at <link>"); the next --carry-over run gives the second link no false link_only line."""
+        a, b = (html_link(WA_REPORT + f) for f in ("8%20HBA.htm", "8%20HBR.htm"))
+        self.bill("HB8", [{"note": "Report", "date": "", "links": [a, b]}])
+        commit_all(self.repo)
+        body = b"<html><body><p>One report, posted at two addresses.</p></body></html>"
+        rec = self.fetched("HB8", {a["url"]: body, b["url"]: body})
+        out1, out2 = f"{self.tmp.name}/out1", f"{self.tmp.name}/out2"
+        r = self.build_with(self.states(True), "--documents", rec, out=out1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        first = self.docs(self.lines("wa", "2025-2026", "HB8", out=out1))
+        self.assertEqual([(l["status"], l["state_note"]) for l in first],
+                         [("have", f"a bill report; listed again as 'Report (8 HBR.htm)', at {b['url']}")])
+        self.keep("HB8", out1)
+        r = self.build_with(self.states(True), "--carry-over", out=out2)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(f"{out1}/wa/2025-2026/HB8/substance.jsonl", "rb") as f, open(f"{out2}/wa/2025-2026/HB8/substance.jsonl", "rb") as g:
             self.assertEqual(f.read(), g.read())
 
     def test_a_held_link_points_at_its_own_original(self):
