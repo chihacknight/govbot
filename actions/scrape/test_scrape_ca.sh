@@ -89,6 +89,7 @@ run_case() {  # <name> <mode> <session> -> sets RC, ARGS, OUT
   DOWNLOAD="$(cat "$FAKE_DOCKER_LOG.download" 2>/dev/null)"
   ENV_TYPE="$(sed -n 's/^SCRAPE_FAILURE_TYPE=//p' "$d/github_env")"
   ENV_EXIT="$(sed -n 's/^SCRAPE_EXIT_CODE=//p' "$d/github_env")"
+  ENV_REPLACED="$(sed -n 's/^SCRAPE_REPLACED_DATA=//p' "$d/github_env")"
   JSON_TYPE="$(jq -r '.failure_type' "$OUT/scrape-summary.json" 2>/dev/null || echo "no summary")"
   HISTORY_TYPE="$(jq -r '.[].failure_type' "$OUT/.windycivi/warning_history.json" 2>/dev/null || echo "no history")"
 }
@@ -99,6 +100,27 @@ expect() {  # <description> <actual> <expected>
 tarball() { [ -f "$OUT/scrape-snapshot-nightly.tgz" ] && echo present || echo absent; }
 old_bill() { [ -f "$OUT/_data/ca/bill_old.json" ] && echo kept || echo removed; }
 bills_out() { find "$OUT/_data/ca" -name 'bill_*.json' | wc -l | tr -d ' '; }
+# action.yml's commit step on $OUT, as the job runs it: a checkout with an origin, the case's
+# GITHUB_ENV loaded. -> "<subject>|<Scrape-Complete trailer>" of origin's tip.
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+awk -v name="    - name: Commit and push scraped files" '
+  $0 == name { on = 1; next }
+  on && /^    - name:/ { exit }
+  on && body { sub(/^        /, ""); print }
+  on && /^      run: \|/ { body = 1 }' "$HERE/action.yml" |
+  sed -e 's/\${{ inputs.state }}/ca/g' -e 's/\${{ inputs.branch }}/main/g' \
+      -e 's/\${{ inputs.force-update }}/false/g' -e "s#\${{ github.action_path }}#$HERE#g" > "$TMP/commit.sh"
+commit_tip() {
+  local d; d="$(dirname "$OUT")"
+  git init -q --bare -b main "$d/origin.git"
+  git -C "$OUT" init -q -b main && git -C "$OUT" remote add origin "$d/origin.git"
+  git -C "$OUT" commit -q --allow-empty -m start && git -C "$OUT" push -q origin main 2>/dev/null
+  grep -E '^[A-Z_]+=' "$d/github_env" > "$d/env.sh"
+  ( cd "$OUT" && set -a && . "$d/env.sh"; set +a
+    GITHUB_WORKSPACE="$OUT" GITHUB_STEP_SUMMARY="$d/step_summary" bash "$TMP/commit.sh" ) > "$d/commit.log" 2>&1
+  git -C "$d/origin.git" log -1 --format='%s|%(trailers:key=Scrape-Complete,valueonly)' main | sed 's/ - 20[0-9-]* [0-9:]* UTC|/|/' | tr -d '\n'
+}
 
 echo "1. a good scrape of a named session (CA 20272028)"
 run_case ok ok 20272028
@@ -111,6 +133,8 @@ expect "SCRAPE_FAILURE_TYPE" "$ENV_TYPE" NONE
 expect "SCRAPE_EXIT_CODE" "$ENV_EXIT" 0
 expect "summary failure_type" "$JSON_TYPE" NONE
 expect "warning history (the daily digest reads it)" "$HISTORY_TYPE" NONE
+expect "SCRAPE_REPLACED_DATA (the folder is this scrape)" "$ENV_REPLACED" true
+expect "the commit: Scrape-Complete: yes" "$(commit_tip)" "🕷️ Scrape data for ca|yes"
 
 echo "2. no objects returned for a named session (CA 20252026 since 12-08)"
 run_case named noobjects 20252026
@@ -122,6 +146,8 @@ expect "SCRAPE_FAILURE_TYPE (warned, not benign)" "$ENV_TYPE" S3_SESSION_CONFIG
 expect "SCRAPE_EXIT_CODE" "$ENV_EXIT" 1
 expect "summary failure_type" "$JSON_TYPE" S3_SESSION_CONFIG
 expect "warning history" "$HISTORY_TYPE" S3_SESSION_CONFIG
+expect "no SCRAPE_REPLACED_DATA" "$ENV_REPLACED" ""
+expect "the commit: Scrape-Complete: no" "$(commit_tip)" "🕷️ Scrape data for ca|no"
 
 echo "3. no objects returned with no session named (OpenStates' active sessions)"
 run_case unnamed noobjects ""

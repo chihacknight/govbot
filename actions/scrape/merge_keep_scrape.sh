@@ -17,6 +17,7 @@
 # - A conflict inside _data/<state> resolves to this run's files, exactly (its whole tree).
 # - exact (a final commit whose _data is the complete scrape): _data/<state> is this run's
 #   tree after any merge, clean or not, so no other copy of a bill comes along.
+# - A conflict in .windycivi/shrink_guard.json takes origin's side (see below).
 # - A conflict anywhere else aborts the merge and fails: nothing says which side is right.
 # - Nothing this merge produced holds a conflict marker. (Only the files that differ from
 #   both sides are checked: a marker file already on either side isn't this merge's doing,
@@ -38,6 +39,15 @@ if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
   [ "$pulled" -eq 0 ] && exit 0  # already up to date
   echo "❌ git pull failed without a merge to resolve" >&2
   exit 1
+fi
+
+# The shrink guard's state (scrape.sh): a re-run or a queued run started before another run's push,
+# so both changed it. Origin's side: the other run's base and missing counts stand, and this run's
+# are dropped, which at worst counts a missing bill once less (a removal comes a night later).
+GUARD=".windycivi/shrink_guard.json"
+if unmerged | grep -qxF "$GUARD"; then
+  git checkout --theirs -- "$GUARD" && git add -- "$GUARD" || abort "couldn't take origin's ${GUARD}"
+  echo "ℹ️ ${GUARD} changed on both sides: keeping origin's"
 fi
 
 OTHER="$(unmerged | grep -v "^${DATA}/" || true)"

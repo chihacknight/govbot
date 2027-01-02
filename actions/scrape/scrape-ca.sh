@@ -150,6 +150,11 @@ if [ "$exit_code" -eq 0 ] && [ "$BILL_JSON" -gt 0 ]; then
 
   COPIED_COUNT=$(find "${OUTPUT_DIR}/_data/${STATE}" -type f -name '*.json' 2>/dev/null | wc -l | tr -d ' ')
   echo "✅ ${COPIED_COUNT} scraped files in ${OUTPUT_DIR}/_data/${STATE}/"
+  # _data/ca is now this whole scrape, as after an accepted scrape.sh night: the commit says
+  # Scrape-Complete: yes and merges with merge_keep_scrape.sh's exact mode. (CA has no shrink guard.)
+  if [ -n "${GITHUB_ENV:-}" ]; then
+    echo "SCRAPE_REPLACED_DATA=true" >> "$GITHUB_ENV"
+  fi
 
   # Create tarball
   tar zcf scrape-snapshot-nightly.tgz --mode=755 -C "$JSON_DIR" .

@@ -144,6 +144,9 @@ runs:
         SCRAPE_SCRAPERS: ${{ inputs.scrapers }}
         GH_TOKEN: ${{ inputs.github-token }}
         GH_REPO: ${{ github.repository }}
+        # Non-empty when a person typed a session for this manual run. The shrink guard skips a
+        # session that isn't the repo's own (scrape.sh): its files are copied in, nothing removed.
+        SCRAPE_SESSION_TYPED: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.session || '' }}
       run: |
         set -euo pipefail
         # Persist image for later steps (manifest)
@@ -165,7 +168,8 @@ runs:
           # after this change), it uses the nightly release's tarball, which only an accepted scrape
           # makes. No tarball either (a new repo, or the download failed): scrape.sh falls back to
           # the folder, and says so in its log.
-          if ! jq -e '.base.bills | numbers' "${{ github.workspace }}/.windycivi/shrink_guard.json" >/dev/null 2>&1; then
+          # The same check as scrape.sh's GUARD_BASE_JQ.
+          if ! jq -e '.base.bills | select(type == "number" and . >= 0) | floor' "${{ github.workspace }}/.windycivi/shrink_guard.json" >/dev/null 2>&1; then
             BASELINE_DIR="${RUNNER_TEMP}/shrink-guard-baseline"
             rm -rf "$BASELINE_DIR"; mkdir -p "$BASELINE_DIR"
             if gh release download nightly --repo "$GH_REPO" --pattern scrape-snapshot-nightly.tgz --dir "$BASELINE_DIR" 2>&1; then
@@ -350,9 +354,12 @@ runs:
           ${{ github.workspace }}/scrape-snapshot-nightly.tgz
           ${{ github.workspace }}/scrape-manifest.json
 
-    # Only download the nightly if we did NOT produce a fresh local tarball
+    # Only download the nightly if we did NOT produce a fresh local tarball. When this run still
+    # brought its files into _data (a held scrape merged in, or files copied in), a repo with no
+    # nightly release yet (fl-2025, wi-2025 on 2027-01-02) goes on to the commit.
     - name: Download nightly artifact (fallback)
       if: env.SCRAPE_TARBALL != 'present'
+      continue-on-error: ${{ env.SCRAPE_MERGED_DATA == 'true' || env.SCRAPE_COPIED_DATA == 'true' }}
       uses: Xotl/cool-github-releases@v1
       with:
         mode: download
@@ -366,6 +373,10 @@ runs:
       run: |
         set -euo pipefail
         if [ ! -f "${GITHUB_WORKSPACE}/scrape-snapshot-nightly.tgz" ]; then
+          if [ "${SCRAPE_MERGED_DATA:-}" = "true" ] || [ "${SCRAPE_COPIED_DATA:-}" = "true" ]; then
+            echo "ℹ️ No nightly tarball to fall back on, but this run's files are in _data/${{ inputs.state }}: going on to the commit."
+            exit 0
+          fi
           echo "::error::No scrape tarball found (fresh scrape failed and nightly not available)."
           exit 1
         fi
@@ -769,10 +780,11 @@ runs:
           # The subject says which kind of commit this is, and the body's trailer whether
           # _data/<state> is now one complete scrape (format reads the trailer):
           # - accepted, _data replaced by the whole scrape: "🕷️ Scrape data for", yes;
-          # - held and merged (scrape.sh, merge_held_scrape.sh): "🧩 Merged scrape data for <state>
+          # - held and merged (scrape.sh, merge_scrape.sh): "🧩 Merged scrape data for <state>
           #   after shrink", no;
-          # - anything else (a failed or empty scrape, a held one that couldn't be merged): "🕷️
-          #   Scrape data for", no. The 30-minute auto-save (scrape.sh) is always no.
+          # - anything else (a failed or empty scrape; files copied in, nothing removed, because the
+          #   merge failed or a manual run scraped another session): "🕷️ Scrape data for", no.
+          #   The 30-minute auto-save (scrape.sh) is always no.
           SCRAPE_COMPLETE=no
           COMMIT_SUBJECT="🕷️ Scrape data for ${{ inputs.state }} - $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
           if [ "${SCRAPE_REPLACED_DATA:-}" = "true" ]; then
@@ -782,7 +794,11 @@ runs:
           fi
           export SCRAPE_COMPLETE
           echo "::group::📝 git commit summary (renamed/changed files)"
-          if ! git commit -m "$COMMIT_SUBJECT" -m "Scrape-Complete: ${SCRAPE_COMPLETE}"; then
+          # merge_scrape.sh's cleanup line (what it removed, with counts) goes before the trailer:
+          # git reads trailers only from the last paragraph.
+          BODY=()
+          [ -z "${SCRAPE_CLEANUP_LINE:-}" ] || BODY=(-m "$SCRAPE_CLEANUP_LINE")
+          if ! git commit -m "$COMMIT_SUBJECT" "${BODY[@]+"${BODY[@]}"}" -m "Scrape-Complete: ${SCRAPE_COMPLETE}"; then
             echo "::endgroup::"
             echo "❌ git commit failed" >&2
             exit 1
@@ -845,6 +861,16 @@ runs:
         else
           echo "::error::The nightly release (the fallback copy) wasn't updated: see \"Update nightly release (rolling)\" above."
         fi
+        exit 1
+
+    # The shrink guard has held this repo's scrape 3 nights in a row or more (scrape.sh set the
+    # mark). Each held night was merged and committed above; this only makes the run red, so a real
+    # drop that holds every night is seen. The reset is in the README ("Resetting the base").
+    - name: Fail the job if the shrink guard has held 3 nights in a row
+      if: ${{ !cancelled() && env.SHRINK_GUARD_HOLDING != '' }}
+      shell: bash
+      run: |
+        echo "::error title=Shrink guard holding::${SHRINK_GUARD_HOLDING}"
         exit 1
 
     # The scraper's Docker image couldn't be pulled and wasn't on the runner: no scrape ran,

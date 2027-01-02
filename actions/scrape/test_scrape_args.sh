@@ -78,6 +78,9 @@ chmod +x "$TMP/bin/sleep"
 
 run_case() {  # <name> <state> <session> <scrapers> [image] -> sets RC, ARGS, SUMMARY
   local d="$TMP/$1"; mkdir -p "$d/work" "$d/out"
+  # A checkout, as on a runner: merge_scrape.sh proves in git what it removes.
+  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    sh -c 'git init -q -b main "$1" && git -C "$1" commit -q --allow-empty -m start' _ "$d/out"
   export FAKE_DOCKER_LOG="$d/docker.log"; : > "$FAKE_DOCKER_LOG"
   : > "$d/github_env"
   PATH="$TMP/bin:$PATH" SCRAPE_AUTOSAVE_INTERVAL=100000 GITHUB_ENV="$d/github_env" \
