@@ -948,6 +948,102 @@
    "xml": "Utah marks the words a bill deletes with ea=\"erase\" on an <amend> element, and new words with ea=\"amend\". govbot's check for deleted words doesn't look for these marks, so every XML version is marked as having deleted and new words run together ('deleted_words_unmarked'), even one that deletes none. Read the original to tell them apart."
   }
  },
+ "pr": {
+  "checked_on": "2025-2028",
+  "rebuild": {
+   "*": "",
+   "2025-2028": "2027-01-02-pr-settings"
+  },
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "title",
+    "note": "Puerto Rico's title, in Spanish. For most bills it is the long title ('Para enmendar ...', 'To amend ...'), naming the laws and articles the bill changes; a nomination's names the person and the post."
+   }
+  },
+  "none_for_bill_types": [
+   {
+    "source": "sponsor_statement",
+    "classification": ["appointment"],
+    "note": "A nomination has no Exposición de Motivos (statement of reasons)."
+   },
+   {
+    "source": "amendment_text",
+    "classification": ["appointment"],
+    "note": "A nomination has no marked-up reprint (entirillado); an amended nomination ('Nombramiento enmendado') is shown with its texts."
+   }
+  ],
+  "version_sources": [
+   {
+    "match": "Votación Final|Cuerpo de Origen concurre|conforme a la Regla|^Confirmado por|aprueba informe|^Cuerpo recibe|^Se reconsider|viva voz",
+    "skip": true
+   },
+   {
+    "match": "^Nominado solicita|^Notificado a|^Nombramiento retirado|^Veto",
+    "skip": true
+   },
+   {
+    "match": "^Entirillado",
+    "source": "amendment_text"
+   },
+   {
+    "match": "Informe|^Comisión (no recomienda|concurre)",
+    "source": "committee_report"
+   }
+  ],
+  "document_sources": [],
+  "cut_from_text": [
+   {
+    "source": "sponsor_statement",
+    "label": "Exposición de Motivos (printed in the bill)",
+    "versions": "^(Radicado|Texto de Aprobación|Se dispone|Ley \\d|Res\\. Conj|Proyecto Sustitutivo)",
+    "start": "EXPOSICI[OÓ0]N DE MOTIVOS",
+    "end": "DECR[EÉ]T[AEÉ]\\s*S\\s*-?\\s*E|RES[UÚ][EÉ]L\\s*V[AE]\\s*SE"
+   }
+  ]
+ },
+ "ne": {
+  "checked_on": "109",
+  "rebuild": {
+   "*": "",
+   "109": "2027-01-02-ne-settings"
+  },
+  "fields": {
+   "title": {
+    "source": "state_title",
+    "label": "one-line title",
+    "note": "Nebraska's one-liner, not the formal title ('A BILL FOR AN ACT relating to ...'), which is only in the bill's PDF."
+   }
+  },
+  "version_sources": [
+   {
+    "match": "\\b(AM|FA|ER)\\d+",
+    "source": "amendment_text"
+   }
+  ],
+  "document_sources": [
+   {
+    "match": "^Statement of Intent",
+    "source": "sponsor_statement",
+    "label_note": "the introducer's statement of intent"
+   },
+   {
+    "match": "^Fiscal Note",
+    "source": "fiscal_note",
+    "label_note": "the Legislative Fiscal Office's page listing the bill's fiscal notes (a web page, not a PDF)"
+   },
+   {
+    "match": "^Committee Statement",
+    "source": "committee_report",
+    "label_note": "the committee's statement on the bill"
+   },
+   {
+    "match": "\\b(AM|FA)\\d+",
+    "source": "amendment_text",
+    "label_note": "an amendment listed on the bill's page with its outcome in the label (withdrawn, lost, not considered, divided, ...); adopted ones, where collected, are shown with the bill's texts"
+   }
+  ]
+ },
  "az": {
   "rebuild": {
    "*": "",
