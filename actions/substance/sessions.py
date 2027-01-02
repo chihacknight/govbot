@@ -40,6 +40,10 @@ def none_for_bill_types_from(states, st):
         if not ok:
             raise ValueError(f"states.json {st}: a none_for_bill_types rule is {{\"source\", \"classification\": "
                              f"[one or more], \"note\"}}, not {r!r}")
+    text = sorted({r["source"] for r in rules} & {"state_text", "pdf_text"})
+    if text:  # the builder decides those from the versions (not_needed, a PDF beside a text): no rule overrides that
+        raise ValueError(f"states.json {st}: none_for_bill_types can't name {', '.join(text)}: a bill's texts are "
+                         f"read from its versions")
     seen = [r["source"] for r in rules]
     if len(seen) != len(set(seen)):
         raise ValueError(f"states.json {st}: none_for_bill_types has two rules for one source; join their classifications")

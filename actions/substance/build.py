@@ -885,7 +885,7 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
     # 6. One line per source: the evidence lines, or a status line saying why there are none.
     out = []
     kinds = md.get("classification") or []
-    kinds = {kinds} if isinstance(kinds, str) else set(kinds)  # OpenStates gives a list; a lone string is one type
+    kinds = {kinds} if isinstance(kinds, str) else {k for k in kinds if isinstance(k, str)}  # a lone string is one type
     ruled = set()  # sources a none_for_bill_types rule decided: unsorted_fields leaves them as the rule says
     for s in SOURCES:
         rule = NONE_FOR_TYPES.get(s)
@@ -894,13 +894,18 @@ def build_bill(st, cfg, rows, bill_dir, rel_dir, bill_key, earlier, stats):
         elif rule and kinds & set(rule["classification"]):
             # The state publishes none for this type of bill (states.json none_for_bill_types): not "not collected",
             # which would send a reader to look for it. Said with the map's coverage, like any status line. It comes
-            # before the text sources' own branches below, so a rule should never name state_text or pdf_text.
+            # before the text sources' own branches below, so sessions refuses a rule for state_text or pdf_text.
             l = status_line(bill_key, s, rows[s], looked=s in looked)
             l["status"], l["where_to_get_it"] = "none_for_this_bill", None
             note = rule["note"].strip()
             if not note.endswith((".", "!", "?")):
                 note += "."
             l["state_note"] = f"{note} {l['state_note']}" if l["state_note"] else note
+            # With no settings, state_settings_unchecked says what the state publishes comes only from the source
+            # map: on this line the rule said it too (Substance's review of #709).
+            l["not_checked"] = [{**c, "says": c["says"].rstrip(".") + ", and from its rules by bill type in states.json "
+                                 "(none_for_bill_types), which decided this line."}
+                                if c["code"] == "state_settings_unchecked" else c for c in l["not_checked"]]
             out.append(l)
             ruled.add(s)
         elif s == "pdf_text" and not unread_versions and any(l["status"] == "have" for l in have_src["state_text"]):

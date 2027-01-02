@@ -253,7 +253,7 @@ class AnyRepo(RepoCase):
         self.assertEqual(sessions.settings_from(states, "ia"), {})  # still no settings: fields read by their names
         self.assertEqual(sessions.none_for_bill_types_from(states, "ia"), [rule])
         kinds = {"HR1": ["resolution"], "SCR101": ["concurrent resolution"], "HJR1": ["joint resolution"], "HF1": ["bill"],
-                 "HR2": ["resolution"], "HR3": ["resolution"], "HR4": "resolution"}
+                 "HR2": ["resolution"], "HR3": ["resolution"], "HR4": "resolution", "HR5": [{"x": 1}, "resolution"]}
         for b, k in kinds.items():
             make_bill(self.repo, "ia", "2025-2026", b)
             d = f"{self.repo}/country:us/state:ia/sessions/2025-2026/bills/{b}"
@@ -273,7 +273,7 @@ class AnyRepo(RepoCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         after = {b: self.lines("ia", "2025-2026", b) for b in kinds}
         summary = lambda ls: [l for l in ls if l["source"] == "state_summary"]
-        for b in ("HR1", "SCR101", "HR3", "HR4"):  # HR4's classification is a lone string
+        for b in ("HR1", "SCR101", "HR3", "HR4", "HR5"):  # HR4's classification is a lone string; HR5's holds a dict
             (l,) = summary(after[b])
             self.assertEqual((l["status"], l["where_to_get_it"]), ("none_for_this_bill", None))
             self.assertTrue(l["state_note"].startswith(rule["note"] + " Published for: every bill but"), l["state_note"])
@@ -281,6 +281,10 @@ class AnyRepo(RepoCase):
             self.assertEqual(was["status"], "unsure" if b == "HR3" else "not_collected")
             if b != "HR3":
                 self.assertIn("EXPLANATION", was["where_to_get_it"])
+            unchecked = [c["says"] for c in l["not_checked"] if c["code"] == "state_settings_unchecked"]
+            self.assertEqual(len(unchecked), 1)
+            self.assertTrue(unchecked[0].endswith("and from its rules by bill type in states.json "
+                                                  "(none_for_bill_types), which decided this line."), unchecked[0])
             # every other line is the same as with no rule
             self.assertEqual([x for x in after[b] if x["source"] != "state_summary"],
                              [x for x in before[b] if x["source"] != "state_summary"])
@@ -300,6 +304,9 @@ class AnyRepo(RepoCase):
         with self.assertRaises(ValueError):  # not a list of rules
             sessions.none_for_bill_types_from({"ia": {"none_for_bill_types": {"source": "state_summary"}}}, "ia")
         two = {"source": "state_summary", "classification": ["resolution"], "note": "x"}
+        for src in ("state_text", "pdf_text"):
+            with self.assertRaisesRegex(ValueError, "can't name " + src):
+                sessions.none_for_bill_types_from({"ia": {"none_for_bill_types": [{**two, "source": src}]}}, "ia")
         with self.assertRaisesRegex(ValueError, "two rules for one source"):
             sessions.none_for_bill_types_from({"ia": {"none_for_bill_types": [two, two]}}, "ia")
         self.assertEqual(sessions.none_for_bill_types_from({"ia": {}}, "ia"), [])
