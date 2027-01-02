@@ -56,6 +56,11 @@ the scraper repo and `templates/openstates-to-ocd-files` for the data repo, with
   - It prints `started first scrape on <repo>` and the workflow's page.
   - It never runs on an update, never for a `schedule: manual` pair, and never when the data repo
     wasn't made.
+  - It never runs for a pair with `repo_secrets` (DC, IL, IN, NY): those secrets are set by hand first.
+    `apply` says which secrets go on which repo, then gives the `gh workflow run` line to use after, and
+    `plan` says "no first scrape until <secrets> are set by hand".
+  - When this run made only the data repo (an earlier apply made the scraper repo and stopped), it
+    dispatches nothing and prints the `gh workflow run` line for a hand start.
   - If the dispatch fails, it warns with the `gh workflow run` line to start it by hand, and the apply
     still finishes.
   - `plan` shows `would start first scrape` for a new pair.

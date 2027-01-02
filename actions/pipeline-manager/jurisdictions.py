@@ -754,20 +754,38 @@ def main(argv=None):
                 else:
                     ok[full] = update_repo(full, folder, old, data=full == pair["data_full"])
         # The first scrape: only for a scraper repo this run created (and pushed its workflow to), after the data
-        # repo (and its seed) is done, so the scrape's format has somewhere to go. Never on an update.
-        new_pair = statuses.get(pair["scraper_full"]) == "missing" and pair["schedule"] != "manual"
-        if args.command == "plan" and new_pair:
-            print(f"\n  on creation: would start first scrape on {pair['scraper_full']} "
-                  f"({FIRST_SCRAPE_WORKFLOW}, its default inputs)")
-        elif args.command == "plan" and statuses.get(pair["scraper_full"]) == "missing":
-            print(f"\n  on creation: no first scrape (schedule: manual)")
-        if args.command == "apply" and new_pair and ok.get(pair["scraper_full"]):
-            if ok.get(pair["data_full"]):
-                start_first_scrape(pair)
-            else:
-                print(f"  ⚠️  not starting the first scrape on {pair['scraper_full']}: {pair['data_full']} wasn't "
-                      f"made or updated. Once it is: gh workflow run {FIRST_SCRAPE_WORKFLOW} "
-                      f"-R {pair['scraper_full']} --ref main")
+        # repo (and its seed) is done, so the scrape's format has somewhere to go. Never on an update, never for a
+        # manual pair, and never before a secret set by hand is there (ny-2027-2028, 01-02: its key went in first).
+        scraper, data = pair["scraper_full"], pair["data_full"]
+        by_hand = f"gh workflow run {FIRST_SCRAPE_WORKFLOW} -R {scraper} --ref main"
+        secrets = ", ".join(pair["repo_secrets"])
+        manual = pair["schedule"] == "manual"
+        scraper_new, data_new = statuses.get(scraper) == "missing", statuses.get(data) == "missing"
+        if args.command == "plan":
+            if scraper_new and manual:
+                print("\n  on creation: no first scrape (schedule: manual)")
+            elif scraper_new and secrets:
+                print(f"\n  on creation: no first scrape until {secrets} are set by hand on {scraper}; then: {by_hand}")
+            elif scraper_new:
+                print(f"\n  on creation: would start first scrape on {scraper} ({FIRST_SCRAPE_WORKFLOW}, its default inputs)")
+            elif data_new and not manual:
+                print(f"\n  on creation of {data}: no first scrape started ({scraper} is already there); "
+                      f"to start it by hand: {by_hand}")
+        if args.command == "apply" and not manual:
+            if scraper_new and ok.get(scraper):
+                if secrets:
+                    print(f"  ⚠️  not starting the first scrape on {scraper}: set {secrets} on it by hand first "
+                          f"(gh secret set <NAME> -R {scraper}), then: {by_hand}")
+                elif ok.get(data):
+                    start_first_scrape(pair)
+                else:
+                    print(f"  ⚠️  not starting the first scrape on {scraper}: {data} wasn't made or updated. "
+                          f"Once it is: {by_hand}")
+            elif not scraper_new and data_new and ok.get(data):
+                # an earlier apply stopped halfway: the scraper repo is there already (it may have run); never
+                # dispatched here
+                print(f"  ℹ️  created {data}, but {scraper} was already there, so its first scrape isn't started "
+                      f"here. If it hasn't run yet, start it by hand: {by_hand}")
         if args.command == "plan" and pair["seed_from"]:
             print(f"\n  on creation: seed {pair['data_full']} with sessions/{pair['session']} from {pair['seed_from']}")
         if args.command == "plan" and pair["repo_secrets"]:
